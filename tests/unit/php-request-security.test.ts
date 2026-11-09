@@ -106,4 +106,31 @@ echo 'body read';
 			validate: true
 		});
 	});
+
+	it('leaves safe-method action requests unaffected by the body limit', () => {
+		const safe = runSecurityProbe(
+			`
+$_SERVER['REQUEST_METHOD'] = 'GET';
+$_SERVER['CONTENT_LENGTH'] = '999999999';
+sk_validate_action_origin();
+echo 'passed';
+`,
+			{ SK_ORIGIN: 'https://app.example' }
+		);
+		expect(safe).toBe('passed');
+	});
+
+	it('still enforces the body limit on state-changing methods', () => {
+		const unsafe = runSecurityProbe(
+			`
+$_SERVER['REQUEST_METHOD'] = 'POST';
+$_SERVER['HTTP_ORIGIN'] = 'https://app.example';
+$_SERVER['CONTENT_LENGTH'] = '999999999';
+sk_validate_action_origin();
+echo 'passed';
+`,
+			{ SK_ORIGIN: 'https://app.example' }
+		);
+		expect(unsafe).toBe('Payload Too Large');
+	});
 });

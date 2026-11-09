@@ -1630,7 +1630,8 @@ function sk_check_action_origin(): void {
 if (!function_exists('sk_validate_action_origin')) {
 function sk_validate_action_origin(): void {
     sk_check_action_origin();
-    sk_read_limited_body();
+    // Safe methods keep their previous behavior: no body read, no body-limit enforcement.
+    if (!in_array($_SERVER['REQUEST_METHOD'] ?? 'GET', ['GET', 'HEAD', 'OPTIONS'], true)) sk_read_limited_body();
 }
 }
 `;
