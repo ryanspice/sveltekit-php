@@ -52,7 +52,9 @@ require __DIR__ . '/__action.php';
 echo json_encode(['native' => $GLOBALS['__SK_ACTION_RESULT'] ?? null]);`
 	);
 	const origin = `http://127.0.0.1:${await port()}`;
-	await start(f, 'php', ['-n', '-S', origin.slice(7), '-t', f.root, 'router.php'], origin);
+	await start(f, 'php', ['-n', '-S', origin.slice(7), '-t', f.root, 'router.php'], origin, {
+		SK_ORIGIN: origin
+	});
 	const post = (url: string, value: string, enhanced = true, originHeader = origin) =>
 		fetch(origin + url, {
 			method: 'POST',

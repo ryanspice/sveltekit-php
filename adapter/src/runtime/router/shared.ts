@@ -6,7 +6,8 @@ export function getRouterSharedPhp(base: string) {
 
 require_once __DIR__ . '/_runtime/compat.php';
 
-$path = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
+$request_target = preg_replace('#^/+#', '/', (string)($_SERVER['REQUEST_URI'] ?? '/'));
+$path = parse_url($request_target, PHP_URL_PATH);
 if (!is_string($path) || $path === '') $path = '/';
 $path = preg_replace('#/+#', '/', $path);
 $uri_raw = rawurldecode($path);

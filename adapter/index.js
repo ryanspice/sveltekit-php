@@ -1307,7 +1307,8 @@ function getRouterSharedPhp(base) {
 
 require_once __DIR__ . '/_runtime/compat.php';
 
-$path = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
+$request_target = preg_replace('#^/+#', '/', (string)($_SERVER['REQUEST_URI'] ?? '/'));
+$path = parse_url($request_target, PHP_URL_PATH);
 if (!is_string($path) || $path === '') $path = '/';
 $path = preg_replace('#/+#', '/', $path);
 $uri_raw = rawurldecode($path);
@@ -1523,11 +1524,13 @@ if (preg_match('#^/_protected(?:/|$)#i', $uri) || ($base !== '' && preg_match('#
 // adapter/src/runtime/php-templates.ts
 function getPhpRequestSecurity() {
   return String.raw`
-if (!function_exists('sk_normalize_origin')) {
+if (!function_exists('sk_is_ascii_digits')) {
 function sk_is_ascii_digits(string $value): bool {
     // ctype is optional; numeric request limits must work without shared extensions.
     return $value !== '' && strspn($value, '0123456789') === strlen($value);
 }
+}
+if (!function_exists('sk_normalize_origin')) {
 function sk_normalize_origin($value): ?string {
     if (!is_string($value) || $value === '' || preg_match('/[\x00-\x20\x7f,\\\\]/', $value)) return null;
     $parts = parse_url($value);
@@ -1542,6 +1545,8 @@ function sk_normalize_origin($value): ?string {
     $default = ($scheme === 'https' ? 443 : 80);
     return $scheme . '://' . $host . ($port !== null && $port !== $default ? ':' . $port : '');
 }
+}
+if (!function_exists('sk_trust_proxy_headers')) {
 function sk_trust_proxy_headers(): bool {
     if (getenv('SK_TRUSTED_PROXY_HEADERS') !== 'true') return false;
     $remote = $_SERVER['REMOTE_ADDR'] ?? '';
@@ -1549,6 +1554,8 @@ function sk_trust_proxy_headers(): bool {
     $trusted = explode(',', getenv('SK_TRUSTED_PROXY_IPS') ?: '127.0.0.1,::1');
     return in_array($remote, array_map('trim', $trusted), true);
 }
+}
+if (!function_exists('sk_request_origin')) {
 function sk_request_origin(): ?string {
     $configured = getenv('SK_ORIGIN');
     if ($configured !== false && $configured !== '') return sk_normalize_origin($configured);
@@ -1560,6 +1567,15 @@ function sk_request_origin(): ?string {
     }
     return sk_normalize_origin($scheme . '://' . $host);
 }
+}
+if (!function_exists('sk_request_origin_strict')) {
+function sk_request_origin_strict(): ?string {
+    $configured = getenv('SK_ORIGIN');
+    if ($configured === false || $configured === '') return null;
+    return sk_normalize_origin($configured);
+}
+}
+if (!function_exists('sk_client_address')) {
 function sk_client_address(): string {
     $remote = $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1';
     if (!sk_trust_proxy_headers() || !isset($_SERVER['HTTP_X_FORWARDED_FOR'])) return $remote;
@@ -1569,6 +1585,8 @@ function sk_client_address(): string {
     $index = count($chain) - (int)$depth;
     return $index >= 0 && filter_var($chain[$index], FILTER_VALIDATE_IP) !== false ? $chain[$index] : $remote;
 }
+}
+if (!function_exists('sk_read_limited_body')) {
 function sk_read_limited_body(): string {
     static $body = null;
     if ($body !== null) return $body;
@@ -1591,9 +1609,12 @@ function sk_read_limited_body(): string {
     }
     return $body;
 }
-function sk_validate_action_origin(): void {
-    if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') return;
-    $expected = sk_request_origin();
+}
+if (!function_exists('sk_check_action_origin')) {
+function sk_check_action_origin(): void {
+    $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+    if (in_array($method, ['GET', 'HEAD', 'OPTIONS'], true)) return;
+    $expected = sk_request_origin_strict();
     if ($expected === null) {
         http_response_code(400);
         exit('Invalid request origin configuration');
@@ -1602,8 +1623,13 @@ function sk_validate_action_origin(): void {
     $allowMissing = $origin === null && getenv('SK_ALLOW_MISSING_ORIGIN') === '1';
     if (!$allowMissing && ($origin === null || sk_normalize_origin($origin) !== $expected)) {
         http_response_code(403);
-        exit('Cross-site POST form submissions are forbidden');
+        exit('Cross-site form submissions are forbidden');
     }
+}
+}
+if (!function_exists('sk_validate_action_origin')) {
+function sk_validate_action_origin(): void {
+    sk_check_action_origin();
     sk_read_limited_body();
 }
 }
@@ -3288,8 +3314,11 @@ if ($publicOrigin === null) {
 $base = '${base}';
 
 $method = $_SERVER['REQUEST_METHOD'];
+if (!in_array($method, ['GET', 'HEAD', 'OPTIONS'], true)) {
+    sk_check_action_origin();
+}
 $uri = $_SERVER['REQUEST_URI'];
-$path = parse_url($uri, PHP_URL_PATH);
+$path = parse_url(preg_replace('#^/+#', '/', (string)$uri), PHP_URL_PATH);
 $hasBody = !in_array($method, ['GET', 'HEAD'], true);
 $contentLengthHeader = $_SERVER['CONTENT_LENGTH'] ?? null;
 $contentLength = is_numeric($contentLengthHeader) ? (int)$contentLengthHeader : null;

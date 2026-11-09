@@ -70,4 +70,40 @@ echo 'body read';
 			expect(result).toBe('Payload Too Large:413');
 		}
 	);
+
+	it('defines each helper independently when one is pre-defined', () => {
+		const result = spawnSync(
+			'php',
+			[
+				'-n',
+				'-r',
+				'function sk_is_ascii_digits(string $value): bool { return true; }' +
+					getPhpRequestSecurity() +
+					`echo json_encode([
+  'predefined' => sk_is_ascii_digits('abc'),
+  'normalize' => function_exists('sk_normalize_origin'),
+  'trusted' => function_exists('sk_trust_proxy_headers'),
+  'request_origin' => function_exists('sk_request_origin'),
+  'client_address' => function_exists('sk_client_address'),
+  'read_body' => function_exists('sk_read_limited_body'),
+  'validate' => function_exists('sk_validate_action_origin'),
+]);`
+			],
+			{
+				encoding: 'utf8',
+				env: { ...process.env, SK_BODY_SIZE_LIMIT: '' }
+			}
+		);
+		expect(result.error).toBeUndefined();
+		expect(result.status, result.stderr || result.stdout).toBe(0);
+		expect(JSON.parse(result.stdout)).toEqual({
+			predefined: true,
+			normalize: true,
+			trusted: true,
+			request_origin: true,
+			client_address: true,
+			read_body: true,
+			validate: true
+		});
+	});
 });

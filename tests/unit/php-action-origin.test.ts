@@ -9,7 +9,7 @@ import {
 } from '../../adapter/src/runtime/php-templates';
 
 describe('PHP action origin enforcement before imports and handlers', () => {
-	async function actionFixture(env: NodeJS.ProcessEnv = {}) {
+	async function actionFixture(env: NodeJS.ProcessEnv = {}, origin?: string) {
 		const f = fixture();
 		mkdirSync(path.join(f.root, '_runtime'));
 		writeFileSync(path.join(f.root, '_runtime/compat.php'), '<?php');
@@ -43,12 +43,22 @@ function fixture_action_save($event) { return fixture_action_default($event); }`
 			"<?php return [['re' => '~^/$~', 'type' => 'page', 'shim' => '/index.php']];"
 		);
 		writeFileSync(path.join(f.root, 'router.php'), getRouterPhp('', 'php-static', false));
-		const origin = `http://127.0.0.1:${await port()}`;
-		await start(f, 'php', ['-n', '-S', origin.slice(7), '-t', f.root, 'router.php'], origin, env);
-		return { ...f, origin };
+		const serverOrigin = origin ?? `http://127.0.0.1:${await port()}`;
+		await start(
+			f,
+			'php',
+			['-n', '-S', serverOrigin.slice(7), '-t', f.root, 'router.php'],
+			serverOrigin,
+			{
+				...(origin ? { SK_ORIGIN: origin } : {}),
+				...env
+			}
+		);
+		return { ...f, origin: serverOrigin };
 	}
 	it('rejects cross-site, null and missing origins before any user include, across direct/rewrite/page paths', async () => {
-		const f = await actionFixture();
+		const origin = `http://127.0.0.1:${await port()}`;
+		const f = await actionFixture({}, origin);
 		for (const route of ['/__action.php', '/__action', '/']) {
 			for (const supplied of ['https://attacker.example', 'null', undefined]) {
 				const headers: Record<string, string> = {
@@ -67,6 +77,33 @@ function fixture_action_save($event) { return fixture_action_default($event); }`
 			}
 		}
 	}, 15000);
+	it('refuses Host-only origin when SK_ORIGIN is unset', async () => {
+		const f = await actionFixture();
+		const response = await fetch(f.origin + '/__action', {
+			method: 'POST',
+			headers: { Origin: f.origin, Accept: 'application/json' },
+			body: 'note=test'
+		});
+		expect(response.status).toBe(400);
+		expect(existsSync(path.join(f.root, 'included.marker'))).toBe(false);
+		expect(existsSync(path.join(f.root, 'action.marker'))).toBe(false);
+	}, 15000);
+	it.each(['PUT', 'PATCH', 'DELETE'] as const)(
+		'rejects cross-site %s on state-changing methods',
+		async (method) => {
+			const origin = `http://127.0.0.1:${await port()}`;
+			const f = await actionFixture({}, origin);
+			const response = await fetch(f.origin + '/', {
+				method,
+				headers: { Origin: 'https://attacker.example' },
+				body: 'x=1'
+			});
+			expect(response.status).toBe(403);
+			expect(existsSync(path.join(f.root, 'included.marker'))).toBe(false);
+			expect(existsSync(path.join(f.root, 'action.marker'))).toBe(false);
+		},
+		15000
+	);
 	it('accepts same-origin named/multipart actions and a canonical TLS origin', async () => {
 		const f = await actionFixture({ SK_ORIGIN: 'https://forms.example:443' });
 		const body = new FormData();
@@ -81,7 +118,8 @@ function fixture_action_save($event) { return fixture_action_default($event); }`
 		expect(existsSync(path.join(f.root, 'action.marker'))).toBe(true);
 	}, 15000);
 	it('requires explicit opt-in for missing Origin and still rejects null Origin', async () => {
-		const f = await actionFixture({ SK_ALLOW_MISSING_ORIGIN: '1' });
+		const origin = `http://127.0.0.1:${await port()}`;
+		const f = await actionFixture({ SK_ALLOW_MISSING_ORIGIN: '1' }, origin);
 		expect(
 			(await fetch(f.origin + '/__action', { method: 'POST', headers: { Origin: 'null' } })).status
 		).toBe(403);
@@ -100,7 +138,8 @@ function fixture_action_save($event) { return fixture_action_default($event); }`
 	it.each(['0', '-1', 'unbounded', '9223372036854775807'])(
 		'rejects invalid configured body limit %s before dispatch',
 		async (limit) => {
-			const f = await actionFixture({ SK_BODY_SIZE_LIMIT: limit });
+			const origin = `http://127.0.0.1:${await port()}`;
+			const f = await actionFixture({ SK_BODY_SIZE_LIMIT: limit }, origin);
 			const response = await fetch(f.origin + '/__action', {
 				method: 'POST',
 				headers: { Origin: f.origin },
@@ -113,7 +152,8 @@ function fixture_action_save($event) { return fixture_action_default($event); }`
 		15000
 	);
 	it('rejects oversized PHP action bodies before user includes or handler dispatch', async () => {
-		const f = await actionFixture({ SK_BODY_SIZE_LIMIT: '4' });
+		const origin = `http://127.0.0.1:${await port()}`;
+		const f = await actionFixture({ SK_BODY_SIZE_LIMIT: '4' }, origin);
 		const response = await fetch(f.origin + '/__action', {
 			method: 'POST',
 			headers: { Origin: f.origin, 'Content-Type': 'application/json' },

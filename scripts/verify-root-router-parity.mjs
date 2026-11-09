@@ -202,6 +202,21 @@ function createFixtures(base) {
 		},
 		{ name: 'protected', path: withBase('/_protected/secret.txt'), headers: { accept: '*/*' } },
 		{
+			name: 'double-slash-protected',
+			path: withBase('//_protected/private.txt'),
+			headers: { accept: '*/*' }
+		},
+		{
+			name: 'double-slash-runtime',
+			path: withBase('//_runtime/compat.php'),
+			headers: { accept: '*/*' }
+		},
+		{
+			name: 'double-slash-delegation',
+			path: withBase('//foo/bar'),
+			headers: { accept: '*/*' }
+		},
+		{
 			name: 'missing-route',
 			path: withBase('/definitely-missing'),
 			headers: { accept: 'text/html' }

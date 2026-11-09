@@ -366,8 +366,11 @@ if ($publicOrigin === null) {
 $base = '${base}';
 
 $method = $_SERVER['REQUEST_METHOD'];
+if (!in_array($method, ['GET', 'HEAD', 'OPTIONS'], true)) {
+    sk_check_action_origin();
+}
 $uri = $_SERVER['REQUEST_URI'];
-$path = parse_url($uri, PHP_URL_PATH);
+$path = parse_url(preg_replace('#^/+#', '/', (string)$uri), PHP_URL_PATH);
 $hasBody = !in_array($method, ['GET', 'HEAD'], true);
 $contentLengthHeader = $_SERVER['CONTENT_LENGTH'] ?? null;
 $contentLength = is_numeric($contentLengthHeader) ? (int)$contentLengthHeader : null;

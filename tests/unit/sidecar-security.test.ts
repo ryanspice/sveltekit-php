@@ -95,6 +95,54 @@ return Response.json({ url: request.url, address: options.getClientAddress(), bo
 		expect(data.body).toBe('proxy-body');
 		expect(data.address).toBe('127.0.0.1');
 	}, 15000);
+	it('refuses Host-only origin on the PHP proxy when SK_ORIGIN is unset', async () => {
+		const f = await sidecarFixture({ SK_ORIGIN: 'https://public.example' });
+		const publicRoot = path.join(f.root, 'public');
+		mkdirSync(path.join(publicRoot, '_runtime'), { recursive: true });
+		writeFileSync(path.join(publicRoot, '_runtime/compat.php'), '<?php');
+		writeFileSync(path.join(publicRoot, 'index.php'), getPhpProxy(f.origin));
+		const phpOrigin = `http://127.0.0.1:${await port()}`;
+		await start(
+			f,
+			'php',
+			['-n', '-S', phpOrigin.slice(7), '-t', publicRoot, path.join(publicRoot, 'index.php')],
+			phpOrigin,
+			{ PHP_SIDECAR_URL: f.origin }
+		);
+		const rejected = await fetch(phpOrigin + '/live', {
+			method: 'POST',
+			headers: { Origin: phpOrigin },
+			body: 'x=1'
+		});
+		expect(rejected.status).toBe(400);
+		expect(existsSync(path.join(f.root, 'dispatched.marker'))).toBe(false);
+	}, 15000);
+	it('rejects cross-site state-changing origins on the PHP proxy before forwarding', async () => {
+		const f = await sidecarFixture({ SK_ORIGIN: 'https://public.example' });
+		const publicRoot = path.join(f.root, 'public');
+		mkdirSync(path.join(publicRoot, '_runtime'), { recursive: true });
+		writeFileSync(path.join(publicRoot, '_runtime/compat.php'), '<?php');
+		writeFileSync(path.join(publicRoot, 'index.php'), getPhpProxy(f.origin));
+		const phpOrigin = `http://127.0.0.1:${await port()}`;
+		await start(
+			f,
+			'php',
+			['-n', '-S', phpOrigin.slice(7), '-t', publicRoot, path.join(publicRoot, 'index.php')],
+			phpOrigin,
+			{ PHP_SIDECAR_URL: f.origin, SK_ORIGIN: 'https://public.example' }
+		);
+		for (const method of ['POST', 'PUT', 'DELETE'] as const) {
+			const rejected = await fetch(phpOrigin + '/live', {
+				method,
+				headers: { Origin: 'https://attacker.example' },
+				body: 'x=1'
+			});
+			expect(rejected.status, method).toBe(403);
+		}
+		expect(existsSync(path.join(f.root, 'dispatched.marker'))).toBe(false);
+		const getResponse = await fetch(phpOrigin + '/live');
+		expect(getResponse.status).toBe(200);
+	}, 15000);
 	it('rejects oversized declared and streamed bodies before dispatch', async () => {
 		const f = await sidecarFixture({ SK_BODY_SIZE_LIMIT: '4' });
 		const declared = await fetch(f.origin + '/route', { method: 'POST', body: '12345' });
