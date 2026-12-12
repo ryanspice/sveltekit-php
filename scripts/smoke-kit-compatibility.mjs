@@ -129,7 +129,7 @@ async function fixture(root, lane) {
 		adapter: adapter({ mode: process.env.FIXTURE_MODE, out: 'build', assets: 'build', fallback: false, precompress: true }),
 		files: { routes: 'src/marketing-routes' },
 		paths: { base: process.env.FIXTURE_BASE || '', relative: false }, appDir: 'cos-app',
-		prerender: { entries: ['/', '/marketing', '/feed.json'], crawl: false }
+		prerender: { entries: ['/', '/marketing', '/feed.json', '/briefs/example', '/fr/example'], crawl: false }
 		${kit3 ? '' : ", experimental: { instrumentation: { server: process.env.FIXTURE_MODE === 'js-ssr' } }"}
 	}`;
 	if (!kit3)
@@ -211,6 +211,29 @@ async function fixture(root, lane) {
 		'src/marketing-routes/node-api/+server.js',
 		'import { readFile } from "node:fs/promises";\nexport async function GET({ cookies }) { cookies.set("fixture", "yes", { path: "/" }); return new Response(await readFile("private.txt"), { headers: { "Content-Type": "text/plain" } }); }\nexport async function POST({ request }) { return new Response(await request.text(), { status: 201 }); }'
 	);
+	// Overlapping patterns. Only one page owns this prerender after Kit resolves the language.
+	await put(
+		root,
+		kit3 ? 'src/params.js' : 'src/params/lang.js',
+		kit3
+			? "import { defineParams } from '@sveltejs/kit/params'; export const params = defineParams({ lang: (p) => p === 'fr' ? p : undefined });"
+			: "export const match = (p) => p === 'fr';"
+	);
+	for (const route of ['briefs/[slug]', '[lang=lang]/[slug]']) {
+		const dir = 'src/marketing-routes/' + route;
+		await put(
+			root,
+			dir + '/+page.svelte',
+			'<script>let { data } = $props();</script>\n<h1 data-route>{data.title}</h1>'
+		);
+		await put(
+			root,
+			dir + '/+page.server.js',
+			'export const prerender = true; export function load() { return { title: ' +
+				JSON.stringify(route) +
+				' }; }'
+		);
+	}
 	await put(root, 'private.txt', 'repo-file-byte-proof\n');
 }
 async function acceptance(root, mode, base) {
@@ -255,6 +278,23 @@ async function acceptance(root, mode, base) {
 					assert(html.includes(`${base}/logo.svg`));
 					assert(html.includes(`${base}/marketing`));
 				}
+				const url = origin + base + '/briefs/example';
+				const french = await fetch(origin + base + '/fr/example');
+				assert.equal(french.status, 200);
+				assert.match(await french.text(), /\[lang=lang\]\/\[slug\]/);
+				const detail = await fetch(url);
+				assert.equal(detail.status, 200);
+				assert.match(await detail.text(), /briefs\/\[slug\]/);
+				const page = emitted.find((f) => f.endsWith(path.join('briefs', 'example', 'index.php')));
+				assert(page);
+				assert.match(
+					await readFile(page, 'utf8'),
+					/\$dataPayload = '/,
+					'precomputed matcher overlap'
+				);
+				const data = await fetch(url + '/__data.json');
+				assert.equal(data.status, 200);
+				assert.match(JSON.stringify(await data.json()), /briefs\/\[slug\]/);
 				const phpResponse = await fetch(origin + base + '/php-api');
 				assert.equal(phpResponse.status, 200);
 				assert.match(await phpResponse.text(), /phpEndpoint/);

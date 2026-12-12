@@ -5,4 +5,5 @@ export declare function replaceInlineConstData(html: string): string | null;
 export declare function rewriteInlineData(html: string): {
     html: string;
     mode: 'nodes' | 'payload';
+    nodeIds?: number[];
 } | null;

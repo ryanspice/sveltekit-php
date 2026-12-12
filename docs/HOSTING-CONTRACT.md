@@ -63,6 +63,13 @@ actions retain their public handlers. Debug requests, dynamic base paths,
 unsupported data types, streaming and oversized payloads keep runtime
 hydration. Setting `omitUnusedBridges: false` also disables this shortcut.
 
+When parameter matchers create overlapping routes, the adapter can confirm the
+selected page by comparing the literal hydration node IDs with the ordered
+layouts and page in Kit's full server manifest. The manifest stays on the
+build machine. A missing manifest, an unknown format or a conflicting page
+keeps runtime hydration. This check neither runs application matchers again
+nor changes PHP dispatch or the rules for omitting bridges.
+
 `precomputeHydration` defaults to `true`. Set it to `false` to retain runtime
 hydration, or pass a synchronous predicate such as
 `precomputeHydration: (pathname) => !pathname.startsWith('/briefs/')`.

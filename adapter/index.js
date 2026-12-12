@@ -393,9 +393,9 @@ var require_tiny_glob = __commonJS(function(exports, module) {
 
 // adapter/src/index.ts
 var import_tiny_glob = __toESM(require_tiny_glob(), 1);
-import path6 from "node:path";
+import path7 from "node:path";
 import { fileURLToPath } from "node:url";
-import { readFile as readFile4, writeFile, rename, stat as stat2, readdir as readdir3 } from "node:fs/promises";
+import { readFile as readFile5, writeFile, rename, stat as stat2, readdir as readdir3 } from "node:fs/promises";
 
 // adapter/src/utils/paths.ts
 import path from "node:path";
@@ -3194,6 +3194,20 @@ function closeGroup(ts, start) {
   }
   return -1;
 }
+function literalNodeIds(tokens, [start, end]) {
+  if (end - start < 3 || tokens[end - 1].text !== "]" || (end - start) % 2 === 0)
+    return;
+  const ids = [];
+  for (let i = start + 1;i < end - 1; i += 2) {
+    if (i > start + 1 && tokens[i - 1].text !== ",")
+      return;
+    const raw = tokens[i].text;
+    if (!/^(0|[1-9]\d*)$/.test(raw) || !Number.isSafeInteger(Number(raw)))
+      return;
+    ids.push(Number(raw));
+  }
+  return ids;
+}
 function findInlineData(html) {
   const matches = [];
   for (const script of inlineScripts(html)) {
@@ -3255,7 +3269,10 @@ function findInlineData(html) {
             }
             if (!["[", "{"].includes(ts[start].text) || closeGroup(ts, start) !== finish - 1)
               break;
+            const error = fields.get("error");
+            const success = error && error[1] === error[0] + 1 && ts[error[0]].text === "null";
             matches.push({
+              nodeIds: success ? literalNodeIds(ts, ids) : undefined,
               start: script.offset + ts[start].start,
               end: script.offset + ts[finish - 1].end,
               mode: ts[start].text === "[" ? "nodes" : "payload"
@@ -3274,7 +3291,67 @@ function rewriteInlineData(html) {
     return null;
   return {
     html: html.slice(0, data.start) + "(function(){ const d = <?php echo $dataPayload; ?>; return d; })()" + html.slice(data.end),
-    mode: data.mode
+    mode: data.mode,
+    nodeIds: data.nodeIds
+  };
+}
+
+// adapter/src/utils/prerender-route.ts
+import { createHash as createHash2 } from "node:crypto";
+import { readFile as readFile2 } from "node:fs/promises";
+import path3 from "node:path";
+import { pathToFileURL } from "node:url";
+function confirmsRenderedRoute(routes, matches, selected, nodeIds) {
+  let matcher = false;
+  let owners = 0;
+  for (const candidate of matches) {
+    const entry = routes.get(candidate.id);
+    if (!entry?.page || entry.pattern.source !== candidate.pattern.source || entry.pattern.flags !== candidate.pattern.flags)
+      return false;
+    matcher ||= entry.params.some((p) => !!p.matcher);
+    const { layouts, leaf } = entry.page;
+    const chain = [...layouts.filter((id) => id !== undefined), leaf];
+    if (chain.length === nodeIds.length && chain.every((id, i) => id === nodeIds[i])) {
+      if (candidate.id !== selected.id)
+        return false;
+      owners++;
+    }
+  }
+  return matcher && owners === 1;
+}
+async function readKitRoutes(builder) {
+  try {
+    if (!builder.getServerDirectory)
+      return null;
+    const file = path3.join(builder.getServerDirectory(), "manifest-full.js");
+    const url = pathToFileURL(file);
+    url.searchParams.set("build", createHash2("sha256").update(await readFile2(file)).digest("hex"));
+    const { manifest } = await import(url.href);
+    const entries = (manifest._ ?? manifest).routes;
+    const routes = new Map;
+    for (const entry of entries) {
+      if (routes.has(entry.id) || !(entry.pattern instanceof RegExp) || !Array.isArray(entry.params))
+        return null;
+      if (entry.page && (!Array.isArray(entry.page.layouts) || entry.page.layouts.some((id) => id !== undefined && !Number.isSafeInteger(id)) || !Number.isSafeInteger(entry.page.leaf)))
+        return null;
+      if (entry.params.some((p) => !p || p.matcher !== undefined && typeof p.matcher !== "string"))
+        return null;
+      routes.set(entry.id, entry);
+    }
+    return routes;
+  } catch {
+    return null;
+  }
+}
+function createPrerenderProof(builder) {
+  let pending;
+  return async (matches, selected, ids) => {
+    if (matches.length === 1)
+      return matches[0].id === selected.id;
+    if (!ids?.length || !matches.some((route) => route.id.includes("=")))
+      return false;
+    const routes = await (pending ??= readKitRoutes(builder));
+    return !!routes && confirmsRenderedRoute(routes, matches, selected, ids);
   };
 }
 
@@ -4208,7 +4285,7 @@ function htaccessTrailingSlashBlock(options) {
 }
 
 // adapter/src/utils/options.ts
-import path3 from "node:path";
+import path4 from "node:path";
 var CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/;
 var VALID_MODES = ["php-static", "js-ssr"];
 var VALID_BASE_MODES = ["fixed", "auto"];
@@ -4275,11 +4352,11 @@ function normalizeFallbackOption(value) {
     throw new Error("sveltekit-php: fallback must not have leading or trailing whitespace.");
   }
   assertNoControlCharacters(value, "fallback");
-  if (value.includes("\\") || value.includes("?") || value.includes("#") || path3.posix.isAbsolute(value) || path3.win32.isAbsolute(value) || /^[a-zA-Z][a-zA-Z\d+.-]*:/.test(value)) {
+  if (value.includes("\\") || value.includes("?") || value.includes("#") || path4.posix.isAbsolute(value) || path4.win32.isAbsolute(value) || /^[a-zA-Z][a-zA-Z\d+.-]*:/.test(value)) {
     throw new Error("sveltekit-php: fallback must be a relative URL path without a scheme, drive, query, fragment, or backslash.");
   }
   const decoded = decodeForValidation(value, "fallback");
-  if (decoded.includes("\\") || decoded.includes("?") || decoded.includes("#") || decoded.split("/").length !== value.split("/").length || path3.posix.isAbsolute(decoded) || path3.win32.isAbsolute(decoded)) {
+  if (decoded.includes("\\") || decoded.includes("?") || decoded.includes("#") || decoded.split("/").length !== value.split("/").length || path4.posix.isAbsolute(decoded) || path4.win32.isAbsolute(decoded)) {
     throw new Error("sveltekit-php: fallback must not contain encoded separators or reserved characters.");
   }
   const segments = decoded.split("/");
@@ -4289,10 +4366,10 @@ function normalizeFallbackOption(value) {
   return value;
 }
 function resolveContainedOutputPath(root, relativePath, label) {
-  const resolvedRoot = path3.resolve(root);
-  const resolvedTarget = path3.resolve(resolvedRoot, relativePath);
-  const relative = path3.relative(resolvedRoot, resolvedTarget);
-  if (relative === ".." || relative.startsWith(`..${path3.sep}`) || path3.isAbsolute(relative)) {
+  const resolvedRoot = path4.resolve(root);
+  const resolvedTarget = path4.resolve(resolvedRoot, relativePath);
+  const relative = path4.relative(resolvedRoot, resolvedTarget);
+  if (relative === ".." || relative.startsWith(`..${path4.sep}`) || path4.isAbsolute(relative)) {
     throw new Error(`sveltekit-php: ${label} escaped its output root.`);
   }
   return resolvedTarget;
@@ -4512,15 +4589,15 @@ function normalizeBuilder(input) {
 }
 
 // adapter/src/utils/bridges.ts
-import path4 from "node:path";
-import { readdir, readFile as readFile2 } from "node:fs/promises";
+import path5 from "node:path";
+import { readdir, readFile as readFile3 } from "node:fs/promises";
 async function canOmitPageBridges(route, routesRoot) {
   if (!route || route.prerender !== true)
     return false;
   let csr = true;
   let ssr = true;
   for (const segment of buildLayoutChainCandidates(route.id).reverse()) {
-    const dir = path4.join(routesRoot, segment);
+    const dir = path5.join(routesRoot, segment);
     const entries = await readdir(dir).catch(() => null);
     if (!entries)
       return false;
@@ -4541,7 +4618,7 @@ async function canOmitPageBridges(route, routesRoot) {
         continue;
       if (!/\.(?:js|ts)$/.test(file))
         return false;
-      let source = await readFile2(path4.join(dir, file), "utf8");
+      let source = await readFile3(path5.join(dir, file), "utf8");
       source = source.replace(/\/\*[\s\S]*?\*\/|\/\/[^\r\n]*/g, " ").trim();
       while (source) {
         const match = source.match(/^export\s+const\s+(csr|ssr|prerender|trailingSlash)\s*=\s*(true|false|'auto'|"auto"|'always'|"always"|'never'|"never"|'ignore'|"ignore")\s*(?:;|$|(?=\r?\n))/);
@@ -4581,9 +4658,9 @@ if ($method === 'HEAD') exit;
 }
 
 // adapter/src/utils/guards.ts
-import path5 from "node:path";
+import path6 from "node:path";
 import os from "node:os";
-import { readdir as readdir2, stat, readFile as readFile3 } from "node:fs/promises";
+import { readdir as readdir2, stat, readFile as readFile4 } from "node:fs/promises";
 var DEFAULT_BUILD_IDENTITY_EXTENSIONS = [".php", ".html", ".json"];
 var RESERVED_ROUTE_SEGMENTS = new Set([
   "_app",
@@ -4603,11 +4680,11 @@ var REMOTE_FUNCTIONS_ALPHA_POLICY_MARKER = "remote-functions-alpha-policy";
 var REMOTE_FUNCTIONS_UNSUPPORTED_MESSAGE = "sveltekit-php: SvelteKit remote functions are not supported by the PHP runtime in 1.0.2-alpha. Remote functions generate server HTTP endpoints that are not yet mapped through the PHP router. Disable kit.experimental.remoteFunctions and remove .remote.* files, or use a Node/edge adapter until remote-functions-alpha-policy has fixture proof.";
 var REMOTE_FUNCTION_FILE_RE = /\.remote(?:\.svelte)?\.(?:js|ts|mjs|mts|cjs|cts)$/i;
 function isInside(parent, child) {
-  const rel = path5.relative(parent, child);
-  return rel !== "" && !rel.startsWith("..") && !path5.isAbsolute(rel);
+  const rel = path6.relative(parent, child);
+  return rel !== "" && !rel.startsWith("..") && !path6.isAbsolute(rel);
 }
 function isInsideOrSame(parent, child) {
-  return path5.resolve(parent) === path5.resolve(child) || isInside(parent, child);
+  return path6.resolve(parent) === path6.resolve(child) || isInside(parent, child);
 }
 async function collectRemoteFunctionFiles(root) {
   const files = [];
@@ -4619,7 +4696,7 @@ async function collectRemoteFunctionFiles(root) {
       return;
     }
     for (const entry of entries) {
-      const abs = path5.join(dir, entry.name);
+      const abs = path6.join(dir, entry.name);
       if (entry.isDirectory()) {
         if (entry.name === "node_modules" || entry.name === ".git" || entry.name === ".svelte-kit" || entry.name === "build") {
           continue;
@@ -4636,13 +4713,13 @@ async function collectRemoteFunctionFiles(root) {
 async function assertRemoteFunctionsUnsupported(builder) {
   const kit = builder.config.kit;
   const remoteFunctionsEnabled = kit.experimental?.remoteFunctions === true;
-  const cwd = path5.resolve(process.cwd());
+  const cwd = path6.resolve(process.cwd());
   const roots = Array.from(new Set([
-    path5.join(cwd, "src"),
-    kit.files?.routes ? path5.resolve(kit.files.routes) : "",
-    kit.files?.lib ? path5.resolve(kit.files.lib) : ""
+    path6.join(cwd, "src"),
+    kit.files?.routes ? path6.resolve(kit.files.routes) : "",
+    kit.files?.lib ? path6.resolve(kit.files.lib) : ""
   ].filter(Boolean)));
-  const remoteFiles = (await Promise.all(roots.map((root) => collectRemoteFunctionFiles(root)))).flat().map((file) => path5.relative(cwd, file).replaceAll(path5.sep, "/")).sort();
+  const remoteFiles = (await Promise.all(roots.map((root) => collectRemoteFunctionFiles(root)))).flat().map((file) => path6.relative(cwd, file).replaceAll(path6.sep, "/")).sort();
   const uniqueRemoteFiles = Array.from(new Set(remoteFiles));
   if (!remoteFunctionsEnabled && uniqueRemoteFiles.length === 0)
     return;
@@ -4685,10 +4762,10 @@ function normalizeSafeExternalRoots(value) {
   try {
     const parsed = JSON.parse(trimmed);
     if (Array.isArray(parsed)) {
-      return parsed.filter((item) => typeof item === "string").map((item) => item.trim()).filter(Boolean).map((item) => path5.resolve(item));
+      return parsed.filter((item) => typeof item === "string").map((item) => item.trim()).filter(Boolean).map((item) => path6.resolve(item));
     }
   } catch {}
-  return trimmed.split(";").map((item) => item.trim()).filter(Boolean).map((item) => path5.resolve(item));
+  return trimmed.split(";").map((item) => item.trim()).filter(Boolean).map((item) => path6.resolve(item));
 }
 function resolveBuildIdentityContract(buildIdentity) {
   if (buildIdentity === false)
@@ -4721,12 +4798,12 @@ async function verifyBuildIdentityContract(outDir, contract, builder) {
       return;
     }
     for (const entry of entries) {
-      const file = path5.join(dir, entry);
+      const file = path6.join(dir, entry);
       try {
         const info = await stat(file);
         if (info.isDirectory()) {
           await collectTextFiles(file);
-        } else if (info.isFile() && extensions.has(path5.extname(file).toLowerCase())) {
+        } else if (info.isFile() && extensions.has(path6.extname(file).toLowerCase())) {
           textFiles.push(file);
         }
       } catch {}
@@ -4736,9 +4813,9 @@ async function verifyBuildIdentityContract(outDir, contract, builder) {
   let corpus = "";
   for (const file of textFiles) {
     corpus += `
-/* ${path5.relative(outDir, file)} */
+/* ${path6.relative(outDir, file)} */
 `;
-    corpus += await readFile3(file, "utf8");
+    corpus += await readFile4(file, "utf8");
   }
   const missing = contract.required.filter((marker) => !corpus.includes(marker));
   const presentForbidden = contract.forbidden.filter((marker) => corpus.includes(marker));
@@ -4784,17 +4861,17 @@ function validateReservedRouteIds(routes, strict, builder) {
   builder.log.warn(message);
 }
 function assertSafeBuildTarget(target, label, routesRoot) {
-  const resolved = path5.resolve(target);
-  const cwd = path5.resolve(process.cwd());
-  const home = path5.resolve(os.homedir());
-  const temp = path5.resolve(os.tmpdir());
-  const root = path5.parse(resolved).root;
+  const resolved = path6.resolve(target);
+  const cwd = path6.resolve(process.cwd());
+  const home = path6.resolve(os.homedir());
+  const temp = path6.resolve(os.tmpdir());
+  const root = path6.parse(resolved).root;
   const sourceRoots = [
-    path5.join(cwd, "src"),
-    path5.join(cwd, "adapter", "src"),
-    path5.join(cwd, "scripts"),
-    path5.join(cwd, "tests"),
-    path5.resolve(routesRoot)
+    path6.join(cwd, "src"),
+    path6.join(cwd, "adapter", "src"),
+    path6.join(cwd, "scripts"),
+    path6.join(cwd, "tests"),
+    path6.resolve(routesRoot)
   ];
   const safeExternalRoots = normalizeSafeExternalRoots(process.env.SVELTEKIT_PHP_SAFE_EXTERNAL_ROOTS);
   if (resolved === root || resolved === cwd || resolved === home) {
@@ -4804,7 +4881,7 @@ function assertSafeBuildTarget(target, label, routesRoot) {
     throw new Error(`Unsafe build target for ${label}: ${resolved}`);
   }
   for (const safeRoot of safeExternalRoots) {
-    const safeRootFsRoot = path5.parse(safeRoot).root;
+    const safeRootFsRoot = path6.parse(safeRoot).root;
     if (safeRoot === safeRootFsRoot || safeRoot === cwd || safeRoot === home || sourceRoots.some((source) => safeRoot === source || isInside(source, safeRoot))) {
       throw new Error(`Unsafe configured external build root for ${label}: ${safeRoot}`);
     }
@@ -4812,14 +4889,14 @@ function assertSafeBuildTarget(target, label, routesRoot) {
   const exactDenyRoots = new Set([temp]);
   const subtreeDenyRoots = [
     ...process.platform === "win32" ? [
-      path5.resolve(process.env.SystemRoot || "C:\\Windows"),
-      path5.resolve(path5.join(process.env.SystemRoot || "C:\\Windows", "System32"))
+      path6.resolve(process.env.SystemRoot || "C:\\Windows"),
+      path6.resolve(path6.join(process.env.SystemRoot || "C:\\Windows", "System32"))
     ] : ["/etc", "/usr", "/var", "/opt", "/boot", "/dev", "/proc", "/sys"],
-    path5.join(home, "Documents"),
-    path5.join(home, "Downloads"),
-    path5.join(home, "Desktop"),
-    path5.join(home, "OneDrive")
-  ].map((entry) => path5.resolve(entry));
+    path6.join(home, "Documents"),
+    path6.join(home, "Downloads"),
+    path6.join(home, "Desktop"),
+    path6.join(home, "OneDrive")
+  ].map((entry) => path6.resolve(entry));
   if (exactDenyRoots.has(resolved)) {
     throw new Error(`Unsafe build target for ${label}: ${resolved} (denied directory)`);
   }
@@ -4833,7 +4910,7 @@ function assertSafeBuildTarget(target, label, routesRoot) {
 }
 
 // adapter/src/index.ts
-var ADAPTER_VERSION = "1.1.0-alpha.5";
+var ADAPTER_VERSION = "1.1.0-alpha.6";
 function buildStamp(mode, basePath, buildIdentity) {
   return {
     mode,
@@ -4941,13 +5018,13 @@ function sveltekitPhpAdapter(options = {}) {
       }
       const isUrlLike = (value) => /^[a-zA-Z][a-zA-Z\d+.-]*:\/\//.test(value);
       const assetsIsUrl = isUrlLike(assets);
-      const outDir = path6.resolve(out);
-      const assetsDir = assetsIsUrl ? outDir : path6.resolve(assets);
+      const outDir = path7.resolve(out);
+      const assetsDir = assetsIsUrl ? outDir : path7.resolve(assets);
       const privateServerDir = `${outDir}-server`;
       const tmpDir = builder.getBuildDirectory("sveltekit-php");
       const configuredBasePath = normalizeBasePathOption(configuredBasePathOption ?? builder.config.kit.paths.base ?? "") ?? "";
       const basePath = baseMode === "fixed" ? configuredBasePath : "";
-      const routesBasePath = path6.resolve(builder.config.kit.files.routes);
+      const routesBasePath = path7.resolve(builder.config.kit.files.routes);
       const trailingSlash = await readTrailingSlashFromRoute("/", routesBasePath) ?? "ignore";
       debug(`DEBUG: trailingSlash from root route: ${trailingSlash}`);
       const buildTimeBase = configuredBasePath;
@@ -4956,9 +5033,9 @@ function sveltekitPhpAdapter(options = {}) {
         fileURLToPath(new URL("./src/runtime/php-compat.php", import.meta.url))
       ];
       const compatSource = await exists(compatCandidates[0]) ? compatCandidates[0] : compatCandidates[1];
-      const compatPhp = await readFile4(compatSource, "utf8");
+      const compatPhp = await readFile5(compatSource, "utf8");
       const isDevProxyServerFile = async (abs) => {
-        const code = await readFile4(abs, "utf8");
+        const code = await readFile5(abs, "utf8");
         return code.includes("getPhpData") && code.includes("php-dev");
       };
       const isFile = async (abs) => {
@@ -4980,7 +5057,7 @@ function sveltekitPhpAdapter(options = {}) {
         if (emittedApi)
           modules["api.php"] = getSharedApiPhp();
         for (const [filename, source] of Object.entries(modules)) {
-          await writeFile(path6.join(outDir, "_runtime", filename), source, "utf8");
+          await writeFile(path7.join(outDir, "_runtime", filename), source, "utf8");
         }
       }
       builder.log.minor("Cleaning output/temp");
@@ -4994,8 +5071,8 @@ function sveltekitPhpAdapter(options = {}) {
         assertSafeBuildTarget(privateServerDir, "private server", builder.config.kit.files.routes);
         if (!assetsIsUrl) {
           const overlaps = (parent, child) => {
-            const rel = path6.relative(parent, child);
-            return rel === "" || !rel.startsWith(`..${path6.sep}`) && rel !== ".." && !path6.isAbsolute(rel);
+            const rel = path7.relative(parent, child);
+            return rel === "" || !rel.startsWith(`..${path7.sep}`) && rel !== ".." && !path7.isAbsolute(rel);
           };
           if (overlaps(assetsDir, privateServerDir) || overlaps(privateServerDir, assetsDir)) {
             throw new Error("sveltekit-php: private server output must not overlap public assets");
@@ -5026,14 +5103,14 @@ function sveltekitPhpAdapter(options = {}) {
         builder.writeClient(outDir);
       }
       builder.log.minor("Prerendering pages");
-      const prerenderedRoot = path6.join(tmpDir, "prerendered");
+      const prerenderedRoot = path7.join(tmpDir, "prerendered");
       builder.mkdirp(prerenderedRoot);
       builder.writePrerendered(prerenderedRoot);
       if (fallback) {
         const fallbackFile = typeof fallback === "string" ? fallback : "200.html";
         builder.log.minor(`Generating fallback page: ${fallbackFile}`);
         const fallbackSrc = resolveContainedOutputPath(prerenderedRoot, fallbackFile, "fallback source");
-        builder.mkdirp(path6.dirname(fallbackSrc));
+        builder.mkdirp(path7.dirname(fallbackSrc));
         await builder.generateFallback(fallbackSrc);
         const fallbackDest = resolveContainedOutputPath(outDir, fallbackFile, "fallback destination");
         await builder.copy(fallbackSrc, fallbackDest);
@@ -5045,7 +5122,7 @@ function sveltekitPhpAdapter(options = {}) {
           return rel.replace("/+layout.server@.php", "/+layout@.server.php");
         return rel;
       };
-      const routesBaseFs = path6.resolve(builder.config.kit.files.routes);
+      const routesBaseFs = path7.resolve(builder.config.kit.files.routes);
       const routesBasePosix = posixify(routesBaseFs);
       const phpServerFilesAll = await import_tiny_glob.default("**/+*.server.php", {
         cwd: routesBaseFs,
@@ -5169,10 +5246,10 @@ function sveltekitPhpAdapter(options = {}) {
         }
       }
       if (conflicts.length) {
-        const prefix = path6.relative(".", builder.config.kit.files.routes);
+        const prefix = path7.relative(".", builder.config.kit.files.routes);
         const errorLines = [
           "Conflicting PHP and TS/JS server modules detected:",
-          ...conflicts.map((c) => "- " + path6.posix.join(prefix, c))
+          ...conflicts.map((c) => "- " + path7.posix.join(prefix, c))
         ];
         if (strict) {
           builder.log.error(errorLines.join(`
@@ -5191,8 +5268,8 @@ function sveltekitPhpAdapter(options = {}) {
         if (!prefix) {
           throw new Error(`Missing PHP handler prefix for ${normalized}`);
         }
-        const absFs = path6.join(routesBaseFs, stripLeadingSlash(rel));
-        const src = await readFile4(absFs, "utf8");
+        const absFs = path7.join(routesBaseFs, stripLeadingSlash(rel));
+        const src = await readFile5(absFs, "utf8");
         const normalizedSource = normalizePhpHandlerSource(src, normalized, prefix);
         normalizedPhpSourceCache.set(normalized, normalizedSource);
       }
@@ -5267,7 +5344,7 @@ function sveltekitPhpAdapter(options = {}) {
         if (Array.isArray(metadata.page?.methods) && Array.isArray(metadata.api?.methods)) {
           return metadata.page.methods.length === 0 && metadata.api.methods.length > 0;
         }
-        const routeDir = path6.join(routesBaseFs, stripLeadingSlash(route.id));
+        const routeDir = path7.join(routesBaseFs, stripLeadingSlash(route.id));
         const entries = await readdir3(routeDir).catch(() => []);
         return entries.some((file) => /^\+server\.(?:[jt]s|php)$/.test(file)) && !entries.some((file) => /^\+page(?:@[^.]*)?\./.test(file));
       };
@@ -5276,21 +5353,22 @@ function sveltekitPhpAdapter(options = {}) {
       for (const [navPath] of prerenderedAssets ?? []) {
         const localPath = localPrerenderPath(navPath);
         const route = findRouteForNavPath(builder, localPath);
-        if (route && await isEndpointOnlyRoute(route) && await isFile(path6.join(prerenderedRoot, stripLeadingSlash(localPath)))) {
+        if (route && await isEndpointOnlyRoute(route) && await isFile(path7.join(prerenderedRoot, stripLeadingSlash(localPath)))) {
           prerenderedEndpointRoutes.add(route.id);
         }
       }
+      const confirmPrerender = createPrerenderProof(builder);
       const pending = [];
-      const runtimeDir = path6.join(prerenderedRoot, "_runtime");
+      const runtimeDir = path7.join(prerenderedRoot, "_runtime");
       const emittedLayouts = new Set;
       async function emitModule(targetDir, navPath, page) {
         builder.mkdirp(runtimeDir);
         if (page.layout && !emittedLayouts.has(page.layout.filename)) {
-          await writeFile(path6.join(runtimeDir, page.layout.filename), page.layout.source, "utf8");
+          await writeFile(path7.join(runtimeDir, page.layout.filename), page.layout.source, "utf8");
           emittedLayouts.add(page.layout.filename);
         }
-        await writeFile(path6.join(runtimeDir, page.filename), page.source, "utf8");
-        await writeFile(path6.join(targetDir, "__data.php"), page.dataEntry, "utf8");
+        await writeFile(path7.join(runtimeDir, page.filename), page.source, "utf8");
+        await writeFile(path7.join(targetDir, "__data.php"), page.dataEntry, "utf8");
         if (page.precomputed)
           builder.log.minor("Precomputed static hydration: " + navPath);
       }
@@ -5298,12 +5376,7 @@ function sveltekitPhpAdapter(options = {}) {
         const navPath = navPathRaw;
         builder.log.minor("Preparing PHP route: " + navPath);
         debug(`DEBUG: Processing prerendered route: ${navPath}`);
-        let routePath = navPath;
-        if (buildTimeBase && routePath.startsWith(buildTimeBase)) {
-          routePath = routePath.slice(buildTimeBase.length);
-          if (!routePath.startsWith("/"))
-            routePath = "/" + routePath;
-        }
+        const routePath = localPrerenderPath(navPath);
         const route = findRouteForNavPath(builder, routePath);
         const routeId = route?.id ?? routePath;
         if (await isEndpointOnlyRoute(route)) {
@@ -5320,9 +5393,9 @@ function sveltekitPhpAdapter(options = {}) {
         const { files: deps, loadMapItems } = getRouteDeps(routeId);
         for (const d of deps)
           usedServerFiles.add(d);
-        const htmlFs = path6.join(prerenderedRoot, filePath.file);
-        const htmlDir = path6.dirname(htmlFs);
-        const htmlBasename = path6.basename(htmlFs);
+        const htmlFs = path7.join(prerenderedRoot, filePath.file);
+        const htmlDir = path7.dirname(htmlFs);
+        const htmlBasename = path7.basename(htmlFs);
         if (!/\.(html|php)$/i.test(htmlBasename)) {
           debug(`DEBUG: Skipping non-page prerendered output: ${filePath.file}`);
           continue;
@@ -5333,7 +5406,7 @@ function sveltekitPhpAdapter(options = {}) {
           fallbackFile = fallback;
         const isFallback = htmlBasename === fallbackFile;
         if (isFallback) {
-          const fallbackDest = path6.join(outDir, htmlBasename);
+          const fallbackDest = path7.join(outDir, htmlBasename);
           await builder.copy(htmlFs, fallbackDest);
           continue;
         }
@@ -5342,8 +5415,8 @@ function sveltekitPhpAdapter(options = {}) {
         let requirePrefix = "";
         if (!isIndex && !isFallback) {
           const name = htmlBasename.replace(/\.(html|php)$/i, "");
-          targetDir = path6.join(htmlDir, name);
-          targetHtmlFs = path6.join(targetDir, "index.html");
+          targetDir = path7.join(htmlDir, name);
+          targetHtmlFs = path7.join(targetDir, "index.html");
           requirePrefix = "";
         }
         builder.mkdirp(targetDir);
@@ -5358,15 +5431,15 @@ function sveltekitPhpAdapter(options = {}) {
           continue;
         }
         const candidates = [
-          path6.join(prerenderedRoot, stripLeadingSlash(localPrerenderPath(navPath)), "__data.json"),
-          path6.join(prerenderedRoot, stripLeadingSlash(navPath), "__data.json")
+          path7.join(prerenderedRoot, stripLeadingSlash(localPrerenderPath(navPath)), "__data.json"),
+          path7.join(prerenderedRoot, stripLeadingSlash(navPath), "__data.json")
         ];
         if (!htmlFs.endsWith("index.html") && htmlFs.endsWith(".html")) {
-          const baseName = path6.basename(htmlFs, ".html");
-          candidates.push(path6.join(htmlDir, baseName, "__data.json"));
+          const baseName = path7.basename(htmlFs, ".html");
+          candidates.push(path7.join(htmlDir, baseName, "__data.json"));
         }
-        candidates.push(path6.join(htmlDir, "__data.json"));
-        let html = await readFile4(htmlFs, "utf8");
+        candidates.push(path7.join(htmlDir, "__data.json"));
+        let html = await readFile5(htmlFs, "utf8");
         const injectBaseHref = (html, basePath) => {
           if (baseMode === "auto") {
             html = html.replace(/<base\s[^>]*>/i, "");
@@ -5426,9 +5499,9 @@ function sveltekitPhpAdapter(options = {}) {
         const inlineData = rewriteInlineData(html);
         const inlineMode = inlineData?.mode ?? "unknown";
         if (omitUnusedBridges && mode === "php-static" && matchingRoutes(builder, routePath).length === 1 && ssr && baseMode === "fixed" && !html.includes("__sveltekit_") && !(await Promise.all(candidates.map(exists))).some(Boolean) && await canOmitPageBridges(route, routesBaseFs)) {
-          targetDir = path6.join(prerenderedRoot, stripLeadingSlash(navPath));
+          targetDir = path7.join(prerenderedRoot, stripLeadingSlash(navPath));
           builder.mkdirp(targetDir);
-          const targetPhp = path6.join(targetDir, "index.php");
+          const targetPhp = path7.join(targetDir, "index.php");
           await writeFile(targetPhp, getBridgeFreePageGuard() + html, "utf8");
           if (htmlFs !== targetPhp)
             await builder.rimraf(htmlFs);
@@ -5446,7 +5519,7 @@ function sveltekitPhpAdapter(options = {}) {
         }
         if (templateJsonFs) {
           try {
-            templateJson = await readFile4(templateJsonFs, "utf8");
+            templateJson = await readFile5(templateJsonFs, "utf8");
           } catch (e) {
             builder.log.warn(`Failed to read ${templateJsonFs} despite existence check: ${e}. Using synthesized template.`);
             templateJsonFs = null;
@@ -5500,7 +5573,7 @@ function sveltekitPhpAdapter(options = {}) {
           nodeCount = 2;
         }
         const fsPath = navPath;
-        targetDir = path6.join(prerenderedRoot, stripLeadingSlash(fsPath));
+        targetDir = path7.join(prerenderedRoot, stripLeadingSlash(fsPath));
         builder.mkdirp(targetDir);
         const relToRoot = phpRelToRootFromNav(fsPath);
         const includes = deps.map((d) => {
@@ -5521,7 +5594,7 @@ function sveltekitPhpAdapter(options = {}) {
         const appHash = appHashMatch ? `__sveltekit_${appHashMatch[1]}` : "__sveltekit_unknown";
         const dataPhp = getDataPhp(includes, basePath, relToRoot).replace("PLACEHOLDER_ROUTE_ID", () => phpArrayString(navPath)).replace("PLACEHOLDER_TEMPLATE_B64", Buffer.from(templateJson, "utf8").toString("base64")).replace("PLACEHOLDER_ROUTE_REGEX", routeRegex).replace("PLACEHOLDER_ROUTE_PARAM_MAP", routeParamMapPhp).replace("PLACEHOLDER_LOAD_FNS", loadFnsPhp).replace("PLACEHOLDER_INLINE_MODE", JSON.stringify(inlineMode)).replaceAll("PLACEHOLDER_APP_ID", appHash);
         const missingAction = mode === "php-static" && !!omitUnusedBridges && route?.prerender === true && !deps.length && !pagePrefix;
-        const staticGet = !!(ssr && inlineData && missingAction && baseMode === "fixed" && inlineMode === "nodes" && !loadMapItems.length && matchingRoutes(builder, routePath).length === 1 && !html.includes("<?") && !html.includes(".resolve("));
+        const staticGet = !!(ssr && inlineData && missingAction && baseMode === "fixed" && inlineMode === "nodes" && !loadMapItems.length && !html.includes("<?") && !html.includes(".resolve(") && route && await confirmPrerender(matchingRoutes(builder, routePath), route, inlineData.nodeIds));
         const precompute = staticGet && (typeof precomputeHydration === "function" ? precomputeHydration(routePath) : precomputeHydration);
         if (typeof precompute !== "boolean")
           throw new Error("sveltekit-php: precomputeHydration must return a boolean.");
@@ -5529,8 +5602,8 @@ function sveltekitPhpAdapter(options = {}) {
         const dataDir = targetDir;
         requirePrefix = "";
         if (!ssr || !inlineData)
-          await writeFile(path6.join(dataDir, "__data.php"), dataPhp, "utf8");
-        await writeFile(path6.join(dataDir, "__action.php"), actionPhp, "utf8");
+          await writeFile(path7.join(dataDir, "__data.php"), dataPhp, "utf8");
+        await writeFile(path7.join(dataDir, "__action.php"), actionPhp, "utf8");
         emittedPageBridges = true;
         if (ssr) {
           debug(`DEBUG: SSR is enabled for ${navPath}. Converting HTML to PHP.`);
@@ -5556,7 +5629,7 @@ function sveltekitPhpAdapter(options = {}) {
           }
           if (templateJsonFs)
             await builder.rimraf(templateJsonFs);
-          const targetPhp = path6.join(targetDir, "index.php");
+          const targetPhp = path7.join(targetDir, "index.php");
           debug(`DEBUG: Writing converted PHP to ${targetPhp}`);
           await writeFile(targetPhp, html, "utf8");
           if (await exists(htmlFs)) {
@@ -5564,7 +5637,7 @@ function sveltekitPhpAdapter(options = {}) {
             await builder.rimraf(htmlFs);
           }
         } else {
-          const targetPhp = path6.join(targetDir, "index.php");
+          const targetPhp = path7.join(targetDir, "index.php");
           if (htmlFs !== targetPhp) {
             await rename(htmlFs, targetPhp);
           }
@@ -5574,38 +5647,38 @@ function sveltekitPhpAdapter(options = {}) {
       for (const [i, { targetDir, navPath }] of pending.entries()) {
         const page = pages[i];
         await emitModule(targetDir, navPath, page);
-        const file = path6.join(targetDir, "index.php");
-        await writeFile(file, page.bootstrap + await readFile4(file, "utf8"), "utf8");
+        const file = path7.join(targetDir, "index.php");
+        await writeFile(file, page.bootstrap + await readFile5(file, "utf8"), "utf8");
       }
       debugMinor(`DEBUG: About to check mode. Current mode: ${mode}`);
       debug(`DEBUG: About to check mode. Current mode: ${mode}`);
       if (mode === "js-ssr") {
         builder.log.minor("Generating JavaScript SSR sidecar output");
         builder.copy(prerenderedRoot, outDir);
-        const possibleRootPhp = path6.join(outDir, "index.php");
+        const possibleRootPhp = path7.join(outDir, "index.php");
         if (await exists(possibleRootPhp)) {
           builder.log.minor("Renaming prerendered root index.php to _home.php for js-ssr mode");
-          await rename(possibleRootPhp, path6.join(outDir, "_home.php"));
+          await rename(possibleRootPhp, path7.join(outDir, "_home.php"));
         }
-        builder.mkdirp(path6.join(outDir, "_runtime"));
-        await writeFile(path6.join(outDir, "_runtime", "compat.php"), compatPhp, "utf8");
+        builder.mkdirp(path7.join(outDir, "_runtime"));
+        await writeFile(path7.join(outDir, "_runtime", "compat.php"), compatPhp, "utf8");
         const serverDir = privateServerDir;
         builder.mkdirp(serverDir);
-        await writeFile(path6.join(serverDir, ".sveltekit-php-server"), `sveltekit-php private server output
+        await writeFile(path7.join(serverDir, ".sveltekit-php-server"), `sveltekit-php private server output
 `);
         builder.writeServer(serverDir);
         const serverInstance = typeof builder.generateServerInstance === "function";
         if (serverInstance) {
-          builder.generateServerInstance(path6.join(serverDir, "instance.js"), {
+          builder.generateServerInstance(path7.join(serverDir, "instance.js"), {
             serverDirectory: serverDir
           });
         } else {
           const manifest = builder.generateManifest({ relativePath: "." });
-          await writeFile(path6.join(serverDir, "manifest.js"), `export const manifest = ${manifest};
+          await writeFile(path7.join(serverDir, "manifest.js"), `export const manifest = ${manifest};
 `);
         }
         const handler = getNodeHandlerMjs(basePath, serverInstance);
-        await writeFile(path6.join(serverDir, "handler.mjs"), handler);
+        await writeFile(path7.join(serverDir, "handler.mjs"), handler);
         if (builder.hasServerInstrumentationFile?.()) {
           const initializer = builder.createInstrumentationInitializer?.({
             outputDirectory: serverDir,
@@ -5614,18 +5687,18 @@ function sveltekitPhpAdapter(options = {}) {
           if (!builder.instrument)
             throw new Error("sveltekit-php: builder cannot instrument the JavaScript sidecar");
           builder.instrument({
-            entrypoint: path6.join(serverDir, "handler.mjs"),
-            instrumentation: path6.join(serverDir, "instrumentation.server.js"),
-            start: path6.join(serverDir, "handler-start.mjs"),
+            entrypoint: path7.join(serverDir, "handler.mjs"),
+            instrumentation: path7.join(serverDir, "instrumentation.server.js"),
+            start: path7.join(serverDir, "handler-start.mjs"),
             ...initializer ? { initializer } : {},
             module: { exports: [] }
           });
         }
         const sidecarUrl = process.env.PHP_SIDECAR_URL || "http://127.0.0.1:3000";
         const proxy = getPhpProxy(sidecarUrl, basePath);
-        await writeFile(path6.join(outDir, "index.php"), proxy);
+        await writeFile(path7.join(outDir, "index.php"), proxy);
         const htaccess = getHtaccess("js-ssr", basePath || "", precompress, undefined, trailingSlash);
-        await writeFile(path6.join(outDir, ".htaccess"), htaccess.trim());
+        await writeFile(path7.join(outDir, ".htaccess"), htaccess.trim());
         if (precompress) {
           builder.log.minor("Compressing assets");
           await builder.compress(outDir);
@@ -5635,7 +5708,7 @@ function sveltekitPhpAdapter(options = {}) {
         }
         const phpApiFiles = await import_tiny_glob.default("**/+server.php", { cwd: routesBaseFs });
         for (const file of phpApiFiles) {
-          const srcFile = path6.join(routesBaseFs, file);
+          const srcFile = path7.join(routesBaseFs, file);
           const rel = posixify(srcFile);
           const sliced = rel.startsWith(routesBasePosix) ? rel.slice(routesBasePosix.length) : rel;
           const normalized = sliced.startsWith("/") ? sliced : "/" + sliced;
@@ -5643,16 +5716,16 @@ function sveltekitPhpAdapter(options = {}) {
             builder.log.minor(`Skipping shadowed/ignored PHP file: ${file}`);
             continue;
           }
-          const routeDir = path6.dirname(file);
-          const destDir = path6.join(outDir, routeDir);
+          const routeDir = path7.dirname(file);
+          const destDir = path7.join(outDir, routeDir);
           builder.mkdirp(destDir);
-          await builder.copy(srcFile, path6.join(destDir, "_server.php"));
+          await builder.copy(srcFile, path7.join(destDir, "_server.php"));
           const siblingPageCandidates = [
-            path6.join(routesBaseFs, routeDir, "+page.svelte"),
-            path6.join(routesBaseFs, routeDir, "+page.js"),
-            path6.join(routesBaseFs, routeDir, "+page.ts"),
-            path6.join(routesBaseFs, routeDir, "+page.server.js"),
-            path6.join(routesBaseFs, routeDir, "+page.server.ts")
+            path7.join(routesBaseFs, routeDir, "+page.svelte"),
+            path7.join(routesBaseFs, routeDir, "+page.js"),
+            path7.join(routesBaseFs, routeDir, "+page.ts"),
+            path7.join(routesBaseFs, routeDir, "+page.server.js"),
+            path7.join(routesBaseFs, routeDir, "+page.server.ts")
           ];
           let hasSiblingPage = false;
           for (const c of siblingPageCandidates) {
@@ -5661,23 +5734,23 @@ function sveltekitPhpAdapter(options = {}) {
               break;
             }
           }
-          const relToRoot = path6.relative(destDir, outDir).replace(/\\/g, "/");
+          const relToRoot = path7.relative(destDir, outDir).replace(/\\/g, "/");
           const possibleHtml = destDir + ".html";
           if (await exists(possibleHtml)) {
-            builder.log.minor(`Moving conflicting prerendered file ${possibleHtml} to ${path6.join(destDir, "index.html")}`);
-            await rename(possibleHtml, path6.join(destDir, "index.html"));
+            builder.log.minor(`Moving conflicting prerendered file ${possibleHtml} to ${path7.join(destDir, "index.html")}`);
+            await rename(possibleHtml, path7.join(destDir, "index.html"));
             hasSiblingPage = true;
           }
           const wrapper = getStandaloneApiPhp("_server.php", hasSiblingPage ? relToRoot : undefined);
-          await writeFile(path6.join(destDir, "index.php"), wrapper);
+          await writeFile(path7.join(destDir, "index.php"), wrapper);
         }
         builder.log.minor("Generating router.php");
         const router = getRouterPhp(basePath, "js-ssr", fallback);
-        await writeFile(path6.join(outDir, "router.php"), router, "utf8");
+        await writeFile(path7.join(outDir, "router.php"), router, "utf8");
         builder.log.minor("Writing build stamp");
         const stamp = buildStamp(mode, basePath, buildIdentity);
-        builder.mkdirp(path6.join(outDir, "_runtime"));
-        await writeFile(path6.join(outDir, "_runtime", "build-stamp.json"), JSON.stringify(stamp, null, 2), "utf8");
+        builder.mkdirp(path7.join(outDir, "_runtime"));
+        await writeFile(path7.join(outDir, "_runtime", "build-stamp.json"), JSON.stringify(stamp, null, 2), "utf8");
         if (mode === "js-ssr") {
           const jsSsrOutputRoot = outDir;
           if (strict !== false) {
@@ -5692,13 +5765,13 @@ function sveltekitPhpAdapter(options = {}) {
               return true;
             });
             if (trulyDynamic.length) {
-              const prefix = path6.relative(".", builder.config.kit.files.routes);
+              const prefix = path7.relative(".", builder.config.kit.files.routes);
               const errorLines = [
                 "Non-prerenderable routes detected:",
                 "This adapter will build, but these routes require a fallback strategy to render at runtime."
               ];
               trulyDynamic.forEach((r) => {
-                errorLines.push("- " + path6.posix.join(prefix, r.id));
+                errorLines.push("- " + path7.posix.join(prefix, r.id));
               });
               if (!fallback) {
                 errorLines.push("Set kit.prerender.fallback or adapter fallback if you want SPA-style fallback.");
@@ -5711,13 +5784,13 @@ function sveltekitPhpAdapter(options = {}) {
           builder.log.minor("Generating API endpoints");
           for (const relPosix of allServerRelPosix) {
             if (relPosix.endsWith("+server.php")) {
-              const routeDir = path6.dirname(relPosix);
+              const routeDir = path7.dirname(relPosix);
               const prefix = fnPrefixMap.get(relPosix);
               const protectedRel = protectedMap.get(relPosix);
               if (!prefix || !protectedRel)
                 continue;
               usedServerFiles.add(relPosix);
-              const outDir = path6.join(jsSsrOutputRoot, stripLeadingSlash(routeDir));
+              const outDir = path7.join(jsSsrOutputRoot, stripLeadingSlash(routeDir));
               if (await isFile(outDir)) {
                 builder.log.minor(`Skipping prerendered PHP endpoint file: ${routeDir}`);
                 continue;
@@ -5730,16 +5803,16 @@ function sveltekitPhpAdapter(options = {}) {
               const { phpRegex: routeRegex, phpMap: routeParamMapPhp } = compilePhpRouteMatcher(routeDir);
               emittedApi = true;
               const apiPhp = getApiPhp([include], prefix, basePath || "", routeRegex, routeParamMapPhp, relToRoot + "_runtime/compat.php");
-              const indexPhp = path6.join(outDir, "index.php");
+              const indexPhp = path7.join(outDir, "index.php");
               let pageFile = null;
               if (await exists(indexPhp)) {
                 pageFile = indexPhp;
               } else if (stripLeadingSlash(routeDir) !== "" && stripLeadingSlash(routeDir) !== ".") {
                 const buildRoot = prerenderedRoot;
-                const routeName = path6.basename(routeDir);
-                const routeParent = path6.dirname(routeDir);
-                const siblingPhp = path6.join(buildRoot, stripLeadingSlash(routeParent), routeName + ".php");
-                const siblingHtml = path6.join(buildRoot, stripLeadingSlash(routeParent), routeName + ".html");
+                const routeName = path7.basename(routeDir);
+                const routeParent = path7.dirname(routeDir);
+                const siblingPhp = path7.join(buildRoot, stripLeadingSlash(routeParent), routeName + ".php");
+                const siblingHtml = path7.join(buildRoot, stripLeadingSlash(routeParent), routeName + ".html");
                 if (await exists(siblingPhp)) {
                   pageFile = siblingPhp;
                 } else if (await exists(siblingHtml)) {
@@ -5750,10 +5823,10 @@ function sveltekitPhpAdapter(options = {}) {
               builder.log.minor(`Route dir: ${routeDir}, outDir: ${outDir}`);
               if (stripLeadingSlash(routeDir) !== "" && stripLeadingSlash(routeDir) !== ".") {
                 const buildRoot = prerenderedRoot;
-                const routeName = path6.basename(routeDir);
-                const routeParent = path6.dirname(routeDir);
-                const siblingPhp = path6.join(buildRoot, stripLeadingSlash(routeParent), routeName + ".php");
-                const siblingHtml = path6.join(buildRoot, stripLeadingSlash(routeParent), routeName + ".html");
+                const routeName = path7.basename(routeDir);
+                const routeParent = path7.dirname(routeDir);
+                const siblingPhp = path7.join(buildRoot, stripLeadingSlash(routeParent), routeName + ".php");
+                const siblingHtml = path7.join(buildRoot, stripLeadingSlash(routeParent), routeName + ".html");
                 builder.log.minor(`Sibling PHP check: ${siblingPhp}`);
                 builder.log.minor(`Sibling HTML check: ${siblingHtml}`);
               }
@@ -5761,12 +5834,12 @@ function sveltekitPhpAdapter(options = {}) {
               if (pageFile) {
                 builder.log.minor(`Collision found at ${pageFile}`);
                 if (pageFile === indexPhp) {
-                  await rename(pageFile, path6.join(outDir, "_page.php"));
+                  await rename(pageFile, path7.join(outDir, "_page.php"));
                 } else {
-                  let content = await readFile4(pageFile, "utf8");
+                  let content = await readFile5(pageFile, "utf8");
                   if (pageFile.endsWith(".html")) {
                     content = `<?php
-// Generated HTML content from ${path6.basename(pageFile)}
+// Generated HTML content from ${path7.basename(pageFile)}
 header('Content-Type: text/html; charset=utf-8');
 echo <<<'HTML'
 ${content}
@@ -5775,10 +5848,10 @@ HTML;
                   } else {
                     content = content.replace(/require_once __DIR__ \. '\//g, "require_once __DIR__ . '/../");
                   }
-                  await writeFile(path6.join(outDir, "_page.php"), content, "utf8");
+                  await writeFile(path7.join(outDir, "_page.php"), content, "utf8");
                   await builder.rimraf(pageFile);
                 }
-                await writeFile(path6.join(outDir, "_server_dispatch.php"), apiPhp, "utf8");
+                await writeFile(path7.join(outDir, "_server_dispatch.php"), apiPhp, "utf8");
                 const negotiationPhp = `<?php
 // SvelteKit-style Content Negotiation
 // Generated by sveltekit-php
@@ -5846,22 +5919,22 @@ if (sk_prefers_html($accept)) {
             }
           }
           builder.log.minor("Converting PHP server files");
-          const protectedRoot = path6.join(outDir, "_protected");
+          const protectedRoot = path7.join(outDir, "_protected");
           builder.mkdirp(protectedRoot);
-          await writeFile(path6.join(protectedRoot, ".htaccess"), `Require all denied
+          await writeFile(path7.join(protectedRoot, ".htaccess"), `Require all denied
 `, "utf8");
           const conversions = [];
           for (const relPosix of usedServerFiles) {
-            const absFs = path6.join(routesBaseFs, stripLeadingSlash(relPosix));
+            const absFs = path7.join(routesBaseFs, stripLeadingSlash(relPosix));
             const protectedRel = protectedMap.get(relPosix);
             const prefix = fnPrefixMap.get(relPosix);
             if (!protectedRel || !prefix)
               continue;
-            const outFs = path6.join(outDir, protectedRel.replace(/^\//, ""));
-            const protectedOutDir = path6.dirname(outFs);
+            const outFs = path7.join(outDir, protectedRel.replace(/^\//, ""));
+            const protectedOutDir = path7.dirname(outFs);
             builder.mkdirp(protectedOutDir);
             conversions.push((async () => {
-              let src = await readFile4(absFs, "utf8");
+              let src = await readFile5(absFs, "utf8");
               src = src.replace(/function\s+load\s*\(/m, "function " + prefix + "_load(");
               src = src.replace(/function\s+action_([A-Za-z0-9_]+)\s*\(/g, (_, name) => "function " + prefix + "_action_" + name + "(");
               src = src.replace(/function\s+(GET|POST|PUT|DELETE|PATCH|OPTIONS|HEAD)\s*\(/g, (_, name) => "function " + prefix + "_" + name + "(");
@@ -5876,9 +5949,9 @@ if (sk_prefers_html($accept)) {
           const manifestPhp = `<?php
 return ${phpArrayString(routeManifest)};
 `;
-          const manifestDir = path6.join(outDir, "adapter");
+          const manifestDir = path7.join(outDir, "adapter");
           builder.mkdirp(manifestDir);
-          await writeFile(path6.join(manifestDir, "route-manifest.php"), manifestPhp, "utf8");
+          await writeFile(path7.join(manifestDir, "route-manifest.php"), manifestPhp, "utf8");
         }
         await emitRuntime();
         if (buildIdentity) {
@@ -5910,8 +5983,8 @@ return ${phpArrayString(routeManifest)};
             const normalizedBase = buildTimeBase.startsWith("/") ? buildTimeBase : "/" + buildTimeBase;
             fsPath = normalizedBase + (routeId.startsWith("/") ? routeId : "/" + routeId);
           }
-          const outDirForRoute = path6.join(prerenderedRoot, stripLeadingSlash(fsPath));
-          const outIndexPhp = path6.join(outDirForRoute, "index.php");
+          const outDirForRoute = path7.join(prerenderedRoot, stripLeadingSlash(fsPath));
+          const outIndexPhp = path7.join(outDirForRoute, "index.php");
           const outSiblingPhp = outDirForRoute + ".php";
           const outSiblingHtml = outDirForRoute + ".html";
           if (await exists(outIndexPhp))
@@ -6083,14 +6156,14 @@ if (is_file($fallback_200)) {
           const pageDep = deps.find((d) => d.includes("+page.server"));
           const pagePrefix = pageDep ? fnPrefixMap.get(pageDep) : null;
           const actionPhp = getActionPhp(includes, routeId, pagePrefix ?? null, relToRoot);
-          await writeFile(path6.join(outDirForRoute, "__data.php"), dataPhp, "utf8");
-          await writeFile(path6.join(outDirForRoute, "__action.php"), actionPhp, "utf8");
+          await writeFile(path7.join(outDirForRoute, "__data.php"), dataPhp, "utf8");
+          await writeFile(path7.join(outDirForRoute, "__action.php"), actionPhp, "utf8");
           emittedPageBridges = true;
         }
         builder.log.minor("Generating API endpoints");
         for (const relPosix of allServerRelPosix) {
           if (relPosix.endsWith("+server.php")) {
-            const routeDir = path6.dirname(relPosix);
+            const routeDir = path7.dirname(relPosix);
             const prefix = fnPrefixMap.get(relPosix);
             const protectedRel = protectedMap.get(relPosix);
             if (!prefix || !protectedRel)
@@ -6102,7 +6175,7 @@ if (is_file($fallback_200)) {
               const routePart = routeDir.startsWith("/") ? routeDir : "/" + routeDir;
               fsPath = normalizedBase + routePart;
             }
-            const outDir = path6.join(prerenderedRoot, stripLeadingSlash(fsPath));
+            const outDir = path7.join(prerenderedRoot, stripLeadingSlash(fsPath));
             if (await isFile(outDir)) {
               builder.log.minor(`Skipping prerendered PHP endpoint file: ${routeDir}`);
               continue;
@@ -6115,9 +6188,9 @@ if (is_file($fallback_200)) {
             const { phpRegex: routeRegex, phpMap: routeParamMapPhp } = compilePhpRouteMatcher(routeDir);
             emittedApi = true;
             const apiPhp = getApiPhp([include], prefix, basePath || "", routeRegex, routeParamMapPhp, relToRoot + "_runtime/compat.php");
-            const indexPhp = path6.join(outDir, "index.php");
+            const indexPhp = path7.join(outDir, "index.php");
             let pageFile = null;
-            const indexHtml = path6.join(outDir, "index.html");
+            const indexHtml = path7.join(outDir, "index.html");
             if (await exists(indexPhp)) {
               pageFile = indexPhp;
             } else if (await exists(indexHtml)) {
@@ -6135,14 +6208,14 @@ if (is_file($fallback_200)) {
             if (pageFile) {
               builder.log.minor(`Collision found at ${pageFile}`);
               if (pageFile === indexPhp) {
-                await rename(pageFile, path6.join(outDir, "_page.php"));
+                await rename(pageFile, path7.join(outDir, "_page.php"));
               } else {
-                let content = await readFile4(pageFile, "utf8");
+                let content = await readFile5(pageFile, "utf8");
                 content = content.replace(/require_once __DIR__ \. '\//g, "require_once __DIR__ . '/../");
-                await writeFile(path6.join(outDir, "_page.php"), content, "utf8");
+                await writeFile(path7.join(outDir, "_page.php"), content, "utf8");
                 await builder.rimraf(pageFile);
               }
-              await writeFile(path6.join(outDir, "_server_dispatch.php"), apiPhp, "utf8");
+              await writeFile(path7.join(outDir, "_server_dispatch.php"), apiPhp, "utf8");
               const negotiationPhp = `<?php
 // SvelteKit-style Content Negotiation
 // Generated by sveltekit-php
@@ -6228,7 +6301,7 @@ if (sk_prefers_html($accept)) {
             debug(`Processing JS/TS endpoint: ${absPath}`);
             debugMinor(`DEBUG: Converted to normalized path: ${normalized}`);
             debug(`DEBUG: Converted to normalized path: ${normalized}`);
-            const routeDir = path6.dirname(normalized);
+            const routeDir = path7.dirname(normalized);
             if (prerenderedEndpointRoutes.has(routeDir)) {
               builder.log.minor(`Preserving static JS/TS endpoint output: ${routeDir}`);
               continue;
@@ -6251,7 +6324,7 @@ if (sk_prefers_html($accept)) {
               const routePart = routeDir.startsWith("/") ? routeDir : "/" + routeDir;
               fsPath = normalizedBase + routePart;
             }
-            const outDir = path6.join(prerenderedRoot, stripLeadingSlash(fsPath));
+            const outDir = path7.join(prerenderedRoot, stripLeadingSlash(fsPath));
             if (await isFile(outDir)) {
               builder.log.minor(`Skipping prerendered JS/TS endpoint file: ${routeDir}`);
               continue;
@@ -6262,7 +6335,7 @@ if (sk_prefers_html($accept)) {
             const { phpRegex: routeRegex, phpMap: routeParamMapPhp } = compilePhpRouteMatcher(routeDir);
             emittedApi = true;
             const apiPhp = getApiPhp([include], prefix, basePath || "", routeRegex, routeParamMapPhp, relToRoot + "_runtime/compat.php");
-            const indexPhp = path6.join(outDir, "index.php");
+            const indexPhp = path7.join(outDir, "index.php");
             let pageFile = null;
             if (await exists(indexPhp)) {
               pageFile = indexPhp;
@@ -6276,14 +6349,14 @@ if (sk_prefers_html($accept)) {
             if (pageFile) {
               builder.log.minor(`Collision found at ${pageFile} for JS/TS endpoint`);
               if (pageFile === indexPhp) {
-                await rename(pageFile, path6.join(outDir, "_page.php"));
+                await rename(pageFile, path7.join(outDir, "_page.php"));
               } else {
-                let content = await readFile4(pageFile, "utf8");
+                let content = await readFile5(pageFile, "utf8");
                 content = content.replace(/require_once __DIR__ \. '\//g, "require_once __DIR__ . '/../");
-                await writeFile(path6.join(outDir, "_page.php"), content, "utf8");
+                await writeFile(path7.join(outDir, "_page.php"), content, "utf8");
                 await builder.rimraf(pageFile);
               }
-              await writeFile(path6.join(outDir, "_server_dispatch.php"), apiPhp, "utf8");
+              await writeFile(path7.join(outDir, "_server_dispatch.php"), apiPhp, "utf8");
               const negotiationPhp = `<?php
 // SvelteKit-style Content Negotiation
 // Generated by sveltekit-php
@@ -6354,24 +6427,24 @@ if (sk_prefers_html($accept)) {
           }
         }
         builder.log.minor("Converting PHP server files");
-        const protectedRoot = path6.join(prerenderedRoot, "_protected");
+        const protectedRoot = path7.join(prerenderedRoot, "_protected");
         builder.mkdirp(protectedRoot);
-        await writeFile(path6.join(protectedRoot, ".htaccess"), `Require all denied
+        await writeFile(path7.join(protectedRoot, ".htaccess"), `Require all denied
 `, "utf8");
         const conversions = [];
         for (const relPosix of usedServerFiles) {
           if (!relPosix.endsWith(".php"))
             continue;
-          const absFs = path6.join(routesBaseFs, stripLeadingSlash(relPosix));
+          const absFs = path7.join(routesBaseFs, stripLeadingSlash(relPosix));
           const protectedRel = protectedMap.get(relPosix);
           const prefix = fnPrefixMap.get(relPosix);
           if (!protectedRel || !prefix)
             continue;
-          const outFs = path6.join(prerenderedRoot, protectedRel.replace(/^\//, ""));
-          const outDir = path6.dirname(outFs);
+          const outFs = path7.join(prerenderedRoot, protectedRel.replace(/^\//, ""));
+          const outDir = path7.dirname(outFs);
           builder.mkdirp(outDir);
           conversions.push((async () => {
-            const src = normalizedPhpSourceCache.get(relPosix) ?? normalizePhpHandlerSource(await readFile4(absFs, "utf8"), relPosix, prefix);
+            const src = normalizedPhpSourceCache.get(relPosix) ?? normalizePhpHandlerSource(await readFile5(absFs, "utf8"), relPosix, prefix);
             await writeFile(outFs, src, "utf8");
           })());
         }
@@ -6385,7 +6458,7 @@ if (sk_prefers_html($accept)) {
             if (!relPath)
               return false;
             const safeRel = relPath.startsWith("/") ? relPath.slice(1) : relPath;
-            return await exists(path6.join(prerenderedRoot, safeRel));
+            return await exists(path7.join(prerenderedRoot, safeRel));
           };
           let exists_ = true;
           if (entry.type === "page" || entry.type === "endpoint") {
@@ -6414,21 +6487,21 @@ if (sk_prefers_html($accept)) {
         const manifestPhp = `<?php
 return ${phpArrayString(filteredManifest)};
 `;
-        const manifestDir = path6.join(prerenderedRoot, "adapter");
+        const manifestDir = path7.join(prerenderedRoot, "adapter");
         builder.mkdirp(manifestDir);
-        await writeFile(path6.join(manifestDir, "route-manifest.php"), manifestPhp, "utf8");
+        await writeFile(path7.join(manifestDir, "route-manifest.php"), manifestPhp, "utf8");
         builder.log.minor("Copying build to output");
         builder.copy(prerenderedRoot, outDir);
-        builder.mkdirp(path6.join(outDir, "_runtime"));
-        await writeFile(path6.join(outDir, "_runtime", "compat.php"), compatPhp, "utf8");
+        builder.mkdirp(path7.join(outDir, "_runtime"));
+        await writeFile(path7.join(outDir, "_runtime", "compat.php"), compatPhp, "utf8");
         await emitRuntime();
         builder.log.minor("Generating .htaccess");
         const htaccess = getHtaccess("php-static", basePath || "", precompress, "router.php", trailingSlash, omitUnusedBridges ? emittedPageBridges ? "existing" : false : true);
-        await writeFile(path6.join(outDir, ".htaccess"), htaccess.trim(), "utf8");
+        await writeFile(path7.join(outDir, ".htaccess"), htaccess.trim(), "utf8");
         builder.log.minor("Generating router.php");
         const routerFallback = fallback;
         const router = getRouterPhp(basePath, "php-static", routerFallback);
-        await writeFile(path6.join(outDir, "router.php"), router, "utf8");
+        await writeFile(path7.join(outDir, "router.php"), router, "utf8");
         if (precompress) {
           builder.log.minor("Compressing assets");
           await builder.compress(outDir);
@@ -6442,7 +6515,7 @@ return ${phpArrayString(filteredManifest)};
         }
         builder.log.minor("Writing build stamp");
         const stamp = buildStamp(mode, basePath, buildIdentity);
-        await writeFile(path6.join(outDir, "_runtime", "build-stamp.json"), JSON.stringify(stamp, null, 2), "utf8");
+        await writeFile(path7.join(outDir, "_runtime", "build-stamp.json"), JSON.stringify(stamp, null, 2), "utf8");
       }
       builder.log.minor("Done");
     }

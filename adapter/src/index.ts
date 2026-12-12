@@ -26,6 +26,7 @@ import {
 	type ModuleInput
 } from './runtime/page-module.js';
 import { rewriteInlineData } from './utils/html.js';
+import { createPrerenderProof } from './utils/prerender-route.js';
 import { cleanBuildDirectory, exists } from './utils/fs.js';
 import {
 	getBridgeRuntime,
@@ -59,7 +60,7 @@ import {
 } from './utils/guards.js';
 import type { ResolvedBuildIdentityContract } from './utils/guards.js';
 
-const ADAPTER_VERSION = '1.1.0-alpha.5';
+const ADAPTER_VERSION = '1.1.0-alpha.6';
 
 function buildStamp(
 	mode: AdapterMode,
@@ -652,6 +653,7 @@ export default function sveltekitPhpAdapter(options: AdapterOptions = {}): Adapt
 				}
 			}
 
+			const confirmPrerender = createPrerenderProof(builder);
 			const pending: Array<{ targetDir: string; navPath: string; input: ModuleInput }> = [];
 			const runtimeDir = path.join(prerenderedRoot, '_runtime');
 			const emittedLayouts = new Set<string>();
@@ -677,11 +679,7 @@ export default function sveltekitPhpAdapter(options: AdapterOptions = {}): Adapt
 				debug(`DEBUG: Processing prerendered route: ${navPath}`);
 
 				// Adjust navPath for route matching if base path is present.
-				let routePath = navPath;
-				if (buildTimeBase && routePath.startsWith(buildTimeBase)) {
-					routePath = routePath.slice(buildTimeBase.length);
-					if (!routePath.startsWith('/')) routePath = '/' + routePath;
-				}
+				const routePath = localPrerenderPath(navPath);
 
 				const route = findRouteForNavPath(builder, routePath);
 				const routeId = route?.id ?? routePath; // fallback: best-effort
@@ -1030,9 +1028,10 @@ export default function sveltekitPhpAdapter(options: AdapterOptions = {}): Adapt
 					baseMode === 'fixed' &&
 					inlineMode === 'nodes' &&
 					!loadMapItems.length &&
-					matchingRoutes(builder, routePath).length === 1 &&
 					!html.includes('<?') &&
-					!html.includes('.resolve(')
+					!html.includes('.resolve(') &&
+					route &&
+					(await confirmPrerender(matchingRoutes(builder, routePath), route, inlineData.nodeIds))
 				);
 				const precompute =
 					staticGet &&

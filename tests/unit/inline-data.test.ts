@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
 	detectInlineDataModeFromHtml,
+	rewriteInlineData,
 	replaceInlineConstData
 } from '../../adapter/src/utils/html.ts';
 
@@ -8,6 +9,14 @@ const boot = (data = '[null, {type:"data", data:{message:"KIT"}}]') =>
 	`<script nonce="test">__sveltekit_test = {}; kit.start(app, element, {node_ids:[0, 2], data:${data}, form:null, error:null});</script>`;
 
 describe('inline Kit hydration data', () => {
+	it('only trusts literal node IDs from one successful bootstrap', () => {
+		expect(rewriteInlineData('<pre>node_ids:[7,8]</pre>' + boot())?.nodeIds).toEqual([0, 2]);
+		for (const ids of ['[]', '[0,,2]', '[0,2,]', '[0,1+1]', '[0,"2"]', '[0,9007199254740992]']) {
+			expect(rewriteInlineData(boot().replace('[0, 2]', ids))?.nodeIds).toBeUndefined();
+		}
+		expect(rewriteInlineData(boot().replace('error:null', 'error:{}'))?.nodeIds).toBeUndefined();
+		expect(rewriteInlineData(boot() + boot())).toBeNull();
+	});
 	it('replaces only bootstrap data after visible code samples', () => {
 		const sample = '<pre>const data = ["EXAMPLE"]; data: {example:true}</pre>';
 		const output = replaceInlineConstData(sample + boot());

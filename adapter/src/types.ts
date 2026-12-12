@@ -52,6 +52,7 @@ export interface Builder {
 	rimraf(dir: string): void;
 	mkdirp(dir: string): void;
 	getBuildDirectory(name: string): string;
+	getServerDirectory?(): string;
 	writeClient(dest: string): string[];
 	writePrerendered(dest: string): void;
 	copy(src: string, dest: string): void;

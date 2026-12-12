@@ -1,5 +1,5 @@
 type Token = { text: string; start: number; end: number };
-type InlineData = { start: number; end: number; mode: 'nodes' | 'payload' };
+type InlineData = { start: number; end: number; mode: 'nodes' | 'payload'; nodeIds?: number[] };
 
 /** Only executable inline scripts; comments, raw text and templates are inert. */
 function* inlineScripts(html: string) {
@@ -153,6 +153,19 @@ function closeGroup(ts: Token[], start: number): number {
 	return -1;
 }
 
+// Only integer literals in the exact options object that supplied the data.
+function literalNodeIds(tokens: Token[], [start, end]: [number, number]) {
+	if (end - start < 3 || tokens[end - 1].text !== ']' || (end - start) % 2 === 0) return;
+	const ids: number[] = [];
+	for (let i = start + 1; i < end - 1; i += 2) {
+		if (i > start + 1 && tokens[i - 1].text !== ',') return;
+		const raw = tokens[i].text;
+		if (!/^(0|[1-9]\d*)$/.test(raw) || !Number.isSafeInteger(Number(raw))) return;
+		ids.push(Number(raw));
+	}
+	return ids;
+}
+
 function findInlineData(html: string): InlineData | null {
 	const matches: InlineData[] = [];
 	for (const script of inlineScripts(html)) {
@@ -217,7 +230,10 @@ function findInlineData(html: string): InlineData | null {
 							[start, finish] = declarations[0];
 						}
 						if (!['[', '{'].includes(ts[start].text) || closeGroup(ts, start) !== finish - 1) break;
+						const error = fields.get('error');
+						const success = error && error[1] === error[0] + 1 && ts[error[0]].text === 'null';
 						matches.push({
+							nodeIds: success ? literalNodeIds(ts, ids) : undefined,
 							start: script.offset + ts[start].start,
 							end: script.offset + ts[finish - 1].end,
 							mode: ts[start].text === '[' ? 'nodes' : 'payload'
@@ -243,7 +259,7 @@ export function replaceInlineConstData(html: string): string | null {
 /** Share one selected range and mode when generating the PHP bridge and document. */
 export function rewriteInlineData(
 	html: string
-): { html: string; mode: 'nodes' | 'payload' } | null {
+): { html: string; mode: 'nodes' | 'payload'; nodeIds?: number[] } | null {
 	const data = findInlineData(html);
 	if (!data) return null;
 	return {
@@ -251,6 +267,7 @@ export function rewriteInlineData(
 			html.slice(0, data.start) +
 			'(function(){ const d = <?php echo $dataPayload; ?>; return d; })()' +
 			html.slice(data.end),
-		mode: data.mode
+		mode: data.mode,
+		nodeIds: data.nodeIds
 	};
 }
