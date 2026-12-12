@@ -8,7 +8,7 @@ PHP hosting is widely available, and many sites already have PHP endpoints, form
 
 The interesting engineering work lives at the boundary: matching routes, protecting server files, preserving cookies and base paths, and producing a package consumers can verify. The fixtures and hosting contract make those choices inspectable.
 
-**Current status:** local `1.1.0-alpha.3` candidate, unpublished. October 23 registry inspection found only `latest → 1.0.1`, with no `alpha` tag. Private sidecar output, PHP action-origin checks, and sidecar proxy/body boundaries are implemented in source. The working tree contains a Kit 3 development-app migration candidate; final multipart, generated-artifact and browser acceptance remain pending. See the [migration receipt](docs/security/kit3-migration-20261025.md) and earlier [security implementation receipt](docs/security/implementation-20261023.md). Hosted proof and publication remain open.
+**Current status:** local `1.1.0-alpha.4` candidate, unpublished. October 23 registry inspection found only `latest → 1.0.1`, with no `alpha` tag. Private sidecar output, PHP action-origin checks, and sidecar proxy/body boundaries are implemented in source. The working tree contains a Kit 3 development-app migration candidate; final multipart, generated-artifact and browser acceptance remain pending. See the [migration receipt](docs/security/kit3-migration-20261025.md) and earlier [security implementation receipt](docs/security/implementation-20261023.md). Hosted proof and publication remain open.
 
 ## Choose the host you actually need
 
@@ -49,7 +49,7 @@ For contributors and coding agents, begin with [INTENT.md](INTENT.md) and [AGENT
 
 This project implements a **SvelteKit adapter for PHP**, allowing you to deploy SvelteKit applications to standard PHP hosting environments (Apache, Nginx, Shared Hosting) while maintaining a modern development experience.
 
-Current package track: `1.1.0-alpha.3`. See [SvelteKit 2/3 compatibility and CoS integration](docs/SVELTEKIT-3-COMPATIBILITY.md).
+Current package track: `1.1.0-alpha.4`. See [SvelteKit 2/3 compatibility and CoS integration](docs/SVELTEKIT-3-COMPATIBILITY.md).
 
 ## Working in this repository
 
@@ -107,7 +107,7 @@ Mode choice:
 
 ### Select a source-candidate package
 
-Build and verify this checkout, then use a reviewed local package tarball in a disposable consumer. The October 23 registry has no `alpha` dist-tag; publication and hosted acceptance are still required. The published `1.0.1` package and this `1.1.0-alpha.3` source candidate have different evidence. The [compatibility guide](docs/SVELTEKIT-3-COMPATIBILITY.md) documents the packed-consumer fixture workflow.
+Build and verify this checkout, then use a reviewed local package tarball in a disposable consumer. The October 23 registry has no `alpha` dist-tag; publication and hosted acceptance are still required. The published `1.0.1` package and this `1.1.0-alpha.4` source candidate have different evidence. The [compatibility guide](docs/SVELTEKIT-3-COMPATIBILITY.md) documents the packed-consumer fixture workflow.
 
 For SvelteKit 2, configure `svelte.config.js` (Kit 3 uses `sveltekit({ adapter: adapter() })` in `vite.config.js`; see the compatibility guide):
 
@@ -155,7 +155,13 @@ For `php-static`, build with your project package manager, verify the generated 
 
 ### Automatic page bridge omission
 
-In `php-static`, retained pages share three PHP modules under `_runtime/`.
+In `php-static`, hydrated pages and their data wrappers pin private
+content-hashed PHP metadata. Deploy the entire `_runtime/` directory before
+switching pages and retain earlier modules during rollback. Eligible static
+GET and HEAD responses use precomputed hydration data. See the
+[hosting contract](docs/HOSTING-CONTRACT.md) for fallback behavior.
+
+Retained pages share three core PHP modules under `_runtime/`.
 The route files keep their existing URLs, route parameters, load mappings and
 template data. Only action requests need the action implementation. Static HTML
 shells without hydration data can serve GET and HEAD without loading these

@@ -68,13 +68,59 @@ function embeddedData(file: string) {
 	const php = fs.readFileSync(file, 'utf8');
 	expect(php).toContain('_runtime/bootstrap.php');
 	expect(php).not.toContain('base64_decode(');
-	const data = fs.readFileSync(path.join(path.dirname(file), '__data.php'), 'utf8');
+	const entry = fs.readFileSync(path.join(path.dirname(file), '__data.php'), 'utf8');
+	const modulePath = entry.match(/__DIR__ \. '\/([^']*_runtime\/page-[a-f0-9]{24}\.php)'/)?.[1];
+	expect(modulePath).toBeTruthy();
+	expect(php).toContain(modulePath!);
+	const data = fs.readFileSync(path.join(path.dirname(file), modulePath!), 'utf8');
 	const encoded = data.match(/\$skPageTemplate = '([^']+)'/)?.[1];
 	expect(encoded, file).toBeTruthy();
 	return JSON.parse(Buffer.from(encoded!, 'base64').toString('utf8'));
 }
 
 describe('prerendered data template selection', () => {
+	it.each(['', '/sites/demo'])(
+		'precomputes eligible GETs while retaining navigation and action dispatch at %s',
+		async (base) => {
+			const owned = fixture();
+			const out = path.join(owned.root, 'build');
+			const b = createBuilder(owned.root, base, false);
+			b.routes = [
+				{ id: '/', pattern: /^\/$/, prerender: true },
+				{ id: '/optional', pattern: /^\/optional\/?$/, prerender: true },
+				{ id: '/optional/test-id', pattern: /^\/optional\/test-id\/?$/, prerender: true }
+			] as Builder['routes'];
+			await adapter({ out, assets: out, basePath: base, baseMode: 'fixed', strict: false }).adapt(
+				b
+			);
+			const dir = path.join(out, base, 'optional/test-id');
+			const page = fs.readFileSync(path.join(dir, 'index.php'), 'utf8');
+			expect(page).toContain("$dataPayload = '");
+			expect(page).not.toContain("$skPageDirectory . '/__data.php'");
+			const origin = 'http://127.0.0.1:' + (await port());
+			await start(
+				owned,
+				'php',
+				['-n', '-S', origin.slice(7), '-t', out, path.join(out, 'router.php')],
+				origin,
+				{ SK_BASE_PATH: base, SK_ORIGIN: origin }
+			);
+			const url = origin + base + '/optional/test-id/';
+			expect(await (await fetch(url)).text()).toContain('"id":"CHILD"');
+			const head = await fetch(url, { method: 'HEAD' });
+			expect(head.status).toBe(200);
+			expect(await head.text()).toBe('');
+			expect(await (await fetch(url + '__data.json')).json()).toEqual(JSON.parse(payload('CHILD')));
+			expect(
+				(await fetch(url, { method: 'POST', headers: { Origin: 'https://foreign.invalid' } }))
+					.status
+			).toBe(403);
+			expect((await fetch(url, { method: 'POST', headers: { Origin: origin } })).status).toBe(404);
+			const file = page.match(/_runtime\/page-[a-f0-9]{24}\.php/)![0];
+			expect([403, 404]).toContain((await fetch(origin + '/' + file)).status);
+		}
+	);
+
 	for (const base of ['', '/sites/demo']) {
 		for (const baseMode of ['fixed', 'auto'] as const) {
 			it.each([undefined, false, true])(

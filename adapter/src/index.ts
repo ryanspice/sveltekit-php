@@ -19,13 +19,13 @@ import {
 	readTrailingSlashFromRoute,
 	type RouteManifestEntry
 } from './utils/routing.js';
+import { buildPageModule } from './runtime/page-module.js';
 import { rewriteInlineData } from './utils/html.js';
 import { cleanBuildDirectory, exists } from './utils/fs.js';
 import {
 	getBridgeRuntime,
 	getDataPhp,
 	getActionPhp,
-	getBootstrapPhp,
 	getMinimalBootstrapPhp,
 	getApiPhp,
 	getSharedApiPhp,
@@ -54,7 +54,7 @@ import {
 } from './utils/guards.js';
 import type { ResolvedBuildIdentityContract } from './utils/guards.js';
 
-const ADAPTER_VERSION = '1.1.0-alpha.3';
+const ADAPTER_VERSION = '1.1.0-alpha.4';
 
 function buildStamp(
 	mode: AdapterMode,
@@ -993,14 +993,37 @@ export default function sveltekitPhpAdapter(options: AdapterOptions = {}): Adapt
 					.replace('PLACEHOLDER_INLINE_MODE', JSON.stringify(inlineMode))
 					.replaceAll('PLACEHOLDER_APP_ID', appHash);
 
-				const actionPhp =
+				const missingAction =
 					mode === 'php-static' &&
-					omitUnusedBridges &&
+					!!omitUnusedBridges &&
 					route?.prerender === true &&
 					!deps.length &&
-					!pagePrefix
-						? getMissingActionPhp(relToRoot)
-						: getActionPhp(includes, navPath, pagePrefix ?? null, relToRoot);
+					!pagePrefix;
+				const pageModule =
+					ssr && inlineData
+						? buildPageModule({
+								dataPhp,
+								relToRoot,
+								templateJson,
+								staticGet:
+									missingAction &&
+									baseMode === 'fixed' &&
+									inlineMode === 'nodes' &&
+									!loadMapItems.length &&
+									matchingRoutes(builder, routePath).length === 1 &&
+									!html.includes('<?') &&
+									!html.includes('.resolve(')
+							})
+						: null;
+				if (pageModule) {
+					const runtimeDir = path.join(prerenderedRoot, '_runtime');
+					builder.mkdirp(runtimeDir);
+					await writeFile(path.join(runtimeDir, pageModule.filename), pageModule.source, 'utf8');
+					if (pageModule.precomputed) builder.log.minor('Precomputed static hydration: ' + navPath);
+				}
+				const actionPhp = missingAction
+					? getMissingActionPhp(relToRoot)
+					: getActionPhp(includes, navPath, pagePrefix ?? null, relToRoot);
 
 				// Write __data.php and __action.php
 				// We always write to targetDir
@@ -1008,7 +1031,7 @@ export default function sveltekitPhpAdapter(options: AdapterOptions = {}): Adapt
 				// requirePrefix is always empty now because data is alongside index.php
 				requirePrefix = '';
 
-				await writeFile(path.join(dataDir, '__data.php'), dataPhp, 'utf8');
+				await writeFile(path.join(dataDir, '__data.php'), pageModule?.dataEntry ?? dataPhp, 'utf8');
 				await writeFile(path.join(dataDir, '__action.php'), actionPhp, 'utf8');
 				emittedPageBridges = true;
 
@@ -1016,7 +1039,7 @@ export default function sveltekitPhpAdapter(options: AdapterOptions = {}): Adapt
 				if (ssr) {
 					debug(`DEBUG: SSR is enabled for ${navPath}. Converting HTML to PHP.`);
 					// Detect if the page has inline data (meaning it was SSR'd with data)
-					if (inlineData) {
+					if (inlineData && pageModule) {
 						html = inlineData.html;
 
 						html = html.replace(
@@ -1024,7 +1047,7 @@ export default function sveltekitPhpAdapter(options: AdapterOptions = {}): Adapt
 							''
 						);
 						emittedInlinePage = true;
-						const bootstrap = getBootstrapPhp(requirePrefix, relToRoot);
+						const bootstrap = pageModule.bootstrap;
 						const footer = getFooterPhp(relToRoot);
 
 						html = bootstrap + html.replace(/<\/body>/i, `${footer}\n</body>`);
@@ -1034,7 +1057,7 @@ export default function sveltekitPhpAdapter(options: AdapterOptions = {}): Adapt
 						html = bootstrap + html;
 					}
 
-					// The selected Kit payload is now embedded once in __data.php.
+					// The selected payload is in the data entry or its private metadata module.
 					// Only consume the generated staging file, never a source file.
 					if (templateJsonFs) await builder.rimraf(templateJsonFs);
 

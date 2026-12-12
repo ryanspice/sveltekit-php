@@ -553,6 +553,7 @@ function sk_set_payload_form(&$payload, $form): void {
 
 if (!function_exists('sk_apply_loads')) {
 function sk_apply_loads(string $routeid, array $loadFns, array &$payload, string $inline_mode, ?array &$deferreds = null): array {
+	if (!$loadFns && !sk_debug_enabled()) return $payload;
 	$base = [];
 	$server_results = [];
 	$next_chunk_id = 1;
@@ -665,22 +666,28 @@ function sk_decode_template_payload(string $templateJson): array {
 	$payload = json_decode($templateJson, true);
 	if (!is_array($payload)) return [];
 	// Retain object/list distinctions inside prerendered devalue tables, including {}.
-	$typedPayload = json_decode($templateJson);
+	$typedPayload = null;
 	$templateRef = sk_get_nodes_ref($payload);
 	if ($templateRef['kind'] === 'assoc') {
 		$templateNodes = &$payload[$templateRef['key']];
-		$typedNodes = $typedPayload->{$templateRef['key']};
 	} elseif ($templateRef['kind'] === 'index') {
 		$templateNodes = &$payload[$templateRef['idx']];
-		$typedNodes = $typedPayload[$templateRef['idx']];
 	} else {
 		$templateNodes = &$payload;
-		$typedNodes = $typedPayload;
 	}
-	foreach ($typedNodes as $i => $node) {
-		if (is_object($node) && isset($node->data) && is_array($node->data)) {
-			$templateNodes[$i]['data'] = $node->data;
+	// Most static routes have only null nodes. Decode a typed copy lazily,
+	// and only for a node that can contain a devalue table.
+	foreach ($templateNodes as $i => $node) {
+		if (!is_array($node) || !is_array($node['data'] ?? null)) continue;
+		if ($typedPayload === null) {
+			$typedPayload = json_decode($templateJson);
+			$typedNodes = match ($templateRef['kind']) {
+				'assoc' => $typedPayload->{$templateRef['key']},
+				'index' => $typedPayload[$templateRef['idx']],
+				default => $typedPayload
+			};
 		}
+		if (is_array($typedNodes[$i]->data ?? null)) $templateNodes[$i]['data'] = $typedNodes[$i]->data;
 	}
 	return $payload;
 }
@@ -1125,11 +1132,25 @@ try {
 `;
 }
 
-export function getBootstrapPhp(requirePrefix = '', relToRoot = './') {
+export function getBootstrapPhp(
+	requirePrefix = '',
+	relToRoot = './',
+	load = "require_once $skPageDirectory . '/__data.php';",
+	inline: string | null = null
+) {
+	const runtime = `$skPageDirectory = __DIR__ . '${requirePrefix}';
+${load}
+require __DIR__ . '/${relToRoot}_runtime/bootstrap.php';`;
+	if (inline === null) return `<?php\n${runtime}\n?>`;
+	// A PHP single-quoted string only interprets escaped apostrophes and backslashes.
+	const literal = inline.replaceAll('\\','\\\\').replaceAll("'", "\\'");
 	return `<?php
-$skPageDirectory = __DIR__ . '${requirePrefix}';
-require_once $skPageDirectory . '/__data.php';
-require __DIR__ . '/${relToRoot}_runtime/bootstrap.php';
+if (in_array($_SERVER['REQUEST_METHOD'] ?? '', ['GET','HEAD'], true) &&
+    getenv('SK_DEBUG') === false && getenv('ADAPTER_DEBUG') === false) {
+    $dataPayload = '${literal}';
+} else {
+${runtime}
+}
 ?>`;
 }
 

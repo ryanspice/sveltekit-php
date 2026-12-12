@@ -711,285 +711,8 @@ async function checkFileForTrailingSlash(dir, prefix) {
   return;
 }
 
-// adapter/src/utils/html.ts
-function* inlineScripts(html) {
-  const tags = /<!--[\s\S]*?(?:-->|$)|<\/?([a-z][\w:-]*)\b(?:[^"'<>]|"[^"]*"|'[^']*')*>/gi;
-  let templateDepth = 0;
-  for (let tag;tag = tags.exec(html); ) {
-    if (!tag[1])
-      continue;
-    const name = tag[1].toLowerCase();
-    const closing = tag[0].startsWith("</");
-    if (name === "template") {
-      templateDepth = Math.max(0, templateDepth + (closing ? -1 : 1));
-      continue;
-    }
-    if (closing)
-      continue;
-    if (name === "plaintext")
-      return;
-    if (![
-      "script",
-      "style",
-      "textarea",
-      "title",
-      "xmp",
-      "iframe",
-      "noembed",
-      "noframes",
-      "noscript"
-    ].includes(name))
-      continue;
-    const endTag = new RegExp(`</${name}\\s*>`, "gi");
-    endTag.lastIndex = tags.lastIndex;
-    const end = endTag.exec(html);
-    if (!end)
-      return;
-    if (name === "script" && templateDepth === 0) {
-      const attributes = new Map;
-      const attrs = /([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
-      const source = tag[0].slice("<script".length, -1);
-      for (let attr;attr = attrs.exec(source); ) {
-        const key = attr[1].toLowerCase();
-        if (!attributes.has(key))
-          attributes.set(key, attr[2] ?? attr[3] ?? attr[4] ?? "");
-      }
-      const type = (attributes.get("type") ?? "").trim().toLowerCase();
-      if (!attributes.has("src") && ["", "module", "text/javascript", "application/javascript"].includes(type)) {
-        yield { source: html.slice(tags.lastIndex, end.index), offset: tags.lastIndex };
-      }
-    }
-    tags.lastIndex = endTag.lastIndex;
-  }
-}
-function quotedEnd(source, start) {
-  const quote = source[start];
-  for (let i = start + 1;i < source.length; ) {
-    if (source[i] === "\\")
-      i += 2;
-    else if (source[i] === quote)
-      return i + 1;
-    else if (quote === "`" && source.startsWith("${", i)) {
-      const expression = scanTokens(source, i + 2, true);
-      if (expression.end < 0)
-        return -1;
-      i = expression.end;
-    } else
-      i++;
-  }
-  return -1;
-}
-function scanTokens(source, start = 0, stopAtBrace = false) {
-  const result = [];
-  let braceDepth = 0;
-  for (let i = start;i < source.length; ) {
-    const start = i;
-    const c = source[i];
-    if (/\s/.test(c)) {
-      i++;
-      continue;
-    }
-    if (source.startsWith("//", i)) {
-      const end = source.indexOf(`
-`, i + 2);
-      i = end < 0 ? source.length : end;
-      continue;
-    }
-    if (source.startsWith("/*", i)) {
-      const end = source.indexOf("*/", i + 2);
-      if (end < 0)
-        return { tokens: [], end: -1 };
-      i = end + 2;
-      continue;
-    }
-    if (c === '"' || c === "'" || c === "`") {
-      i = quotedEnd(source, i);
-      if (i < 0)
-        return { tokens: [], end: -1 };
-      result.push({ text: "<quoted>", start, end: i });
-      continue;
-    }
-    const previous = result.at(-1)?.text;
-    if (c === "/" && (!previous || /^[([{,:;=!?&|+*%~<>-]$/.test(previous) || ["return", "throw", "case"].includes(previous))) {
-      let inClass = false;
-      for (i++;i < source.length; i++) {
-        if (source[i] === "\\")
-          i++;
-        else if (source[i] === "[")
-          inClass = true;
-        else if (source[i] === "]")
-          inClass = false;
-        else if (source[i] === "/" && !inClass)
-          break;
-        else if (source[i] === `
-`)
-          return { tokens: [], end: -1 };
-      }
-      if (i >= source.length)
-        return { tokens: [], end: -1 };
-      i++;
-      while (/[a-z]/i.test(source[i] ?? "") && i < source.length)
-        i++;
-      result.push({ text: "<regexp>", start, end: i });
-      continue;
-    }
-    if (/[\w$]/.test(c)) {
-      while (i < source.length && /[\w$]/.test(source[i]))
-        i++;
-    } else
-      i++;
-    if (c === "{")
-      braceDepth++;
-    if (c === "}") {
-      if (stopAtBrace && braceDepth === 0)
-        return { tokens: result, end: i };
-      braceDepth--;
-    }
-    result.push({ text: source.slice(start, i), start, end: i });
-  }
-  return { tokens: result, end: stopAtBrace ? -1 : source.length };
-}
-function closeGroup(ts, start) {
-  const pairs = new Map([
-    ["[", "]"],
-    ["{", "}"],
-    ["(", ")"]
-  ]);
-  if (!pairs.has(ts[start]?.text))
-    return -1;
-  const stack = [];
-  for (let i = start;i < ts.length; i++) {
-    const text = ts[i].text;
-    if (pairs.has(text))
-      stack.push(pairs.get(text));
-    else if (["]", "}", ")"].includes(text)) {
-      if (stack.pop() !== text)
-        return -1;
-      if (stack.length === 0)
-        return i;
-    }
-  }
-  return -1;
-}
-function findInlineData(html) {
-  const matches = [];
-  for (const script of inlineScripts(html)) {
-    const ts = scanTokens(script.source).tokens;
-    for (let i = 2;i < ts.length; i++) {
-      if (ts[i].text !== "start" || ts[i - 1].text !== "." || !["kit", "app"].includes(ts[i - 2].text) || ts[i + 1]?.text !== "(")
-        continue;
-      const callEnd = closeGroup(ts, i + 1);
-      if (callEnd < 0)
-        continue;
-      for (let arg = i + 2;arg < callEnd; arg++) {
-        if (["[", "(", "{"].includes(ts[arg].text)) {
-          const end = closeGroup(ts, arg);
-          if (end < 0)
-            break;
-          if (ts[arg].text === "{" && end === callEnd - 1) {
-            const fields = new Map;
-            let valid = true;
-            for (let field = arg + 1;field < end; ) {
-              if (ts[field + 1]?.text !== ":") {
-                valid = false;
-                break;
-              }
-              const value = field + 2;
-              let valueEnd = value;
-              while (valueEnd < end && ts[valueEnd].text !== ",") {
-                if (["[", "(", "{"].includes(ts[valueEnd].text)) {
-                  const groupEnd = closeGroup(ts, valueEnd);
-                  if (groupEnd < 0)
-                    break;
-                  valueEnd = groupEnd;
-                }
-                valueEnd++;
-              }
-              if (fields.has(ts[field].text))
-                return null;
-              fields.set(ts[field].text, [value, valueEnd]);
-              field = valueEnd + 1;
-            }
-            if (!valid)
-              break;
-            const ids = fields.get("node_ids");
-            const data = fields.get("data");
-            if (!ids || ts[ids[0]].text !== "[" || !data)
-              break;
-            let [start, finish] = data;
-            if (finish === start + 1 && ts[start].text === "data") {
-              const declarations = [];
-              for (let d = 0;d < i; d++) {
-                if (["const", "let", "var"].includes(ts[d].text) && ts[d + 1]?.text === "data" && ts[d + 2]?.text === "=") {
-                  const end = closeGroup(ts, d + 3);
-                  if (end >= 0 && end < i && ts[end + 1]?.text === ";")
-                    declarations.push([d + 3, end + 1]);
-                }
-              }
-              if (declarations.length !== 1)
-                break;
-              [start, finish] = declarations[0];
-            }
-            if (!["[", "{"].includes(ts[start].text) || closeGroup(ts, start) !== finish - 1)
-              break;
-            matches.push({
-              start: script.offset + ts[start].start,
-              end: script.offset + ts[finish - 1].end,
-              mode: ts[start].text === "[" ? "nodes" : "payload"
-            });
-          }
-          arg = end;
-        }
-      }
-    }
-  }
-  return matches.length === 1 ? matches[0] : null;
-}
-function rewriteInlineData(html) {
-  const data = findInlineData(html);
-  if (!data)
-    return null;
-  return {
-    html: html.slice(0, data.start) + "(function(){ const d = <?php echo $dataPayload; ?>; return d; })()" + html.slice(data.end),
-    mode: data.mode
-  };
-}
-
-// adapter/src/utils/fs.ts
-import { access as access2 } from "node:fs/promises";
-import { existsSync, rmSync } from "node:fs";
-async function exists(p) {
-  try {
-    await access2(p);
-    return true;
-  } catch {
-    return false;
-  }
-}
-async function cleanBuildDirectory(dir, {
-  strict,
-  warn,
-  remove = rmSync,
-  pathExists = existsSync,
-  wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds))
-}) {
-  if (!pathExists(dir))
-    return;
-  try {
-    remove(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
-    return;
-  } catch {
-    await wait(200);
-  }
-  try {
-    remove(dir, { recursive: true, force: true });
-  } catch (error) {
-    const message = `Failed to clean ${dir}: ${String(error)}`;
-    if (!strict)
-      warn(`${message} Refusing to build into stale output.`);
-    throw new Error(message, { cause: error });
-  }
-}
+// adapter/src/runtime/page-module.ts
+import { createHash } from "node:crypto";
 
 // adapter/src/runtime/router/js-ssr.ts
 function getRouterJsSsrPhp() {
@@ -2217,6 +1940,7 @@ function sk_set_payload_form(&$payload, $form): void {
 
 if (!function_exists('sk_apply_loads')) {
 function sk_apply_loads(string $routeid, array $loadFns, array &$payload, string $inline_mode, ?array &$deferreds = null): array {
+	if (!$loadFns && !sk_debug_enabled()) return $payload;
 	$base = [];
 	$server_results = [];
 	$next_chunk_id = 1;
@@ -2329,22 +2053,28 @@ function sk_decode_template_payload(string $templateJson): array {
 	$payload = json_decode($templateJson, true);
 	if (!is_array($payload)) return [];
 	// Retain object/list distinctions inside prerendered devalue tables, including {}.
-	$typedPayload = json_decode($templateJson);
+	$typedPayload = null;
 	$templateRef = sk_get_nodes_ref($payload);
 	if ($templateRef['kind'] === 'assoc') {
 		$templateNodes = &$payload[$templateRef['key']];
-		$typedNodes = $typedPayload->{$templateRef['key']};
 	} elseif ($templateRef['kind'] === 'index') {
 		$templateNodes = &$payload[$templateRef['idx']];
-		$typedNodes = $typedPayload[$templateRef['idx']];
 	} else {
 		$templateNodes = &$payload;
-		$typedNodes = $typedPayload;
 	}
-	foreach ($typedNodes as $i => $node) {
-		if (is_object($node) && isset($node->data) && is_array($node->data)) {
-			$templateNodes[$i]['data'] = $node->data;
+	// Most static routes have only null nodes. Decode a typed copy lazily,
+	// and only for a node that can contain a devalue table.
+	foreach ($templateNodes as $i => $node) {
+		if (!is_array($node) || !is_array($node['data'] ?? null)) continue;
+		if ($typedPayload === null) {
+			$typedPayload = json_decode($templateJson);
+			$typedNodes = match ($templateRef['kind']) {
+				'assoc' => $typedPayload->{$templateRef['key']},
+				'index' => $typedPayload[$templateRef['idx']],
+				default => $typedPayload
+			};
 		}
+		if (is_array($typedNodes[$i]->data ?? null)) $templateNodes[$i]['data'] = $typedNodes[$i]->data;
 	}
 	return $payload;
 }
@@ -2780,11 +2510,22 @@ try {
 }
 `;
 }
-function getBootstrapPhp(requirePrefix = "", relToRoot = "./") {
+function getBootstrapPhp(requirePrefix = "", relToRoot = "./", load = "require_once $skPageDirectory . '/__data.php';", inline = null) {
+  const runtime = `$skPageDirectory = __DIR__ . '${requirePrefix}';
+${load}
+require __DIR__ . '/${relToRoot}_runtime/bootstrap.php';`;
+  if (inline === null)
+    return `<?php
+${runtime}
+?>`;
+  const literal = inline.replaceAll("\\", "\\\\").replaceAll("'", "\\'");
   return `<?php
-$skPageDirectory = __DIR__ . '${requirePrefix}';
-require_once $skPageDirectory . '/__data.php';
-require __DIR__ . '/${relToRoot}_runtime/bootstrap.php';
+if (in_array($_SERVER['REQUEST_METHOD'] ?? '', ['GET','HEAD'], true) &&
+    getenv('SK_DEBUG') === false && getenv('ADAPTER_DEBUG') === false) {
+    $dataPayload = '${literal}';
+} else {
+${runtime}
+}
 ?>`;
 }
 function getSharedBootstrapPhp() {
@@ -3122,6 +2863,371 @@ function getRouterPhp(base, mode, fallback) {
   const routerBody = mode === "php-static" ? getRouterPhpStaticPhp(fallback, fallbackFile) : getRouterJsSsrPhp();
   return `${shared}${routerBody}
 ?>`;
+}
+
+// adapter/src/runtime/page-module.ts
+var MAX_BYTES = 16 * 1024;
+var unsupported = new Error("Use the regular hydration runtime");
+function object(value) {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+function precomputeNodes(template) {
+  if (Buffer.byteLength(template) > MAX_BYTES)
+    return null;
+  try {
+    let visit = function(value, depth, table) {
+      if (depth > 64 || --remaining < 0)
+        throw unsupported;
+      function child(item) {
+        if (!table)
+          return visit(item, depth + 1);
+        if (typeof item !== "number" || !Number.isInteger(item) || item < 0 || item >= table.length)
+          throw unsupported;
+        return visit(table[item], depth + 1, table);
+      }
+      if (Array.isArray(value))
+        return value.map(child);
+      if (object(value)) {
+        const fields = Object.entries(value);
+        if (!table && !fields.length)
+          return [];
+        return Object.fromEntries(fields.map(([key, v]) => {
+          remaining -= key.length;
+          if (/^(?:\d+|__proto__)$/.test(key) || key.includes("\x00"))
+            throw unsupported;
+          return [key, child(v)];
+        }));
+      }
+      if (typeof value === "number" && (!Number.isFinite(value) || Math.abs(value) > Number.MAX_SAFE_INTEGER || value !== 0 && Math.abs(value) < 0.0001))
+        throw unsupported;
+      if (typeof value === "string")
+        remaining -= value.length;
+      if (remaining < 0)
+        throw unsupported;
+      return value;
+    };
+    const payload = JSON.parse(template);
+    if (!object(payload) || payload.type !== "data" || !Array.isArray(payload.nodes))
+      return null;
+    let remaining = MAX_BYTES;
+    const nodes = payload.nodes.map((node) => {
+      if (node === null)
+        return null;
+      if (!object(node) || node.type !== "data" || !Array.isArray(node.data))
+        throw unsupported;
+      const table = node.data;
+      if (Object.keys(node).some((k) => !["type", "data", "uses", "slash"].includes(k)))
+        throw unsupported;
+      return Object.fromEntries(Object.entries(node).map(([key, value]) => [
+        key,
+        key === "data" ? table.length ? visit(table[0], 0, table) : null : visit(value, 0)
+      ]));
+    });
+    const escaped = JSON.stringify(nodes).replace(/\\\\|\\"|[<>&'\u2028\u2029]/g, (s) => s === "\\\\" ? s : "\\u" + s.charCodeAt(s.length - 1).toString(16).toUpperCase().padStart(4, "0"));
+    return Buffer.byteLength(escaped) <= MAX_BYTES ? escaped : null;
+  } catch (error) {
+    if (error === unsupported || error instanceof SyntaxError)
+      return null;
+    throw error;
+  }
+}
+function buildPageModule({ dataPhp, relToRoot, templateJson, staticGet }) {
+  const entry = `<?php
+declare(strict_types=1);
+`;
+  if (!dataPhp.startsWith(entry) || !/^(?:\.\/)?(?:\.\.\/)*$/.test(relToRoot))
+    throw new Error("Unexpected generated page entry or relative path");
+  const source = entry + `if (!defined('SK_PAGE_ENTRY')) { http_response_code(404); exit; }
+` + dataPhp.slice(entry.length).replaceAll("__DIR__ . '/" + relToRoot + "_runtime/", "__DIR__ . '/").replaceAll("__DIR__ . '/" + relToRoot + "_protected/", "__DIR__ . '/../_protected/");
+  const filename = "page-" + createHash("sha256").update(source).digest("hex").slice(0, 24) + ".php";
+  const load = `if (!defined('SK_PAGE_ENTRY')) define('SK_PAGE_ENTRY', true);
+` + "require_once __DIR__ . '/" + relToRoot + "_runtime/" + filename + "';";
+  const dataEntry = `<?php
+` + load + `
+`;
+  const inline = staticGet ? precomputeNodes(templateJson) : null;
+  const bootstrap = getBootstrapPhp("", relToRoot, load, inline);
+  return { filename, source, dataEntry, bootstrap, precomputed: inline !== null };
+}
+
+// adapter/src/utils/html.ts
+function* inlineScripts(html) {
+  const tags = /<!--[\s\S]*?(?:-->|$)|<\/?([a-z][\w:-]*)\b(?:[^"'<>]|"[^"]*"|'[^']*')*>/gi;
+  let templateDepth = 0;
+  for (let tag;tag = tags.exec(html); ) {
+    if (!tag[1])
+      continue;
+    const name = tag[1].toLowerCase();
+    const closing = tag[0].startsWith("</");
+    if (name === "template") {
+      templateDepth = Math.max(0, templateDepth + (closing ? -1 : 1));
+      continue;
+    }
+    if (closing)
+      continue;
+    if (name === "plaintext")
+      return;
+    if (![
+      "script",
+      "style",
+      "textarea",
+      "title",
+      "xmp",
+      "iframe",
+      "noembed",
+      "noframes",
+      "noscript"
+    ].includes(name))
+      continue;
+    const endTag = new RegExp(`</${name}\\s*>`, "gi");
+    endTag.lastIndex = tags.lastIndex;
+    const end = endTag.exec(html);
+    if (!end)
+      return;
+    if (name === "script" && templateDepth === 0) {
+      const attributes = new Map;
+      const attrs = /([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
+      const source = tag[0].slice("<script".length, -1);
+      for (let attr;attr = attrs.exec(source); ) {
+        const key = attr[1].toLowerCase();
+        if (!attributes.has(key))
+          attributes.set(key, attr[2] ?? attr[3] ?? attr[4] ?? "");
+      }
+      const type = (attributes.get("type") ?? "").trim().toLowerCase();
+      if (!attributes.has("src") && ["", "module", "text/javascript", "application/javascript"].includes(type)) {
+        yield { source: html.slice(tags.lastIndex, end.index), offset: tags.lastIndex };
+      }
+    }
+    tags.lastIndex = endTag.lastIndex;
+  }
+}
+function quotedEnd(source, start) {
+  const quote = source[start];
+  for (let i = start + 1;i < source.length; ) {
+    if (source[i] === "\\")
+      i += 2;
+    else if (source[i] === quote)
+      return i + 1;
+    else if (quote === "`" && source.startsWith("${", i)) {
+      const expression = scanTokens(source, i + 2, true);
+      if (expression.end < 0)
+        return -1;
+      i = expression.end;
+    } else
+      i++;
+  }
+  return -1;
+}
+function scanTokens(source, start = 0, stopAtBrace = false) {
+  const result = [];
+  let braceDepth = 0;
+  for (let i = start;i < source.length; ) {
+    const start = i;
+    const c = source[i];
+    if (/\s/.test(c)) {
+      i++;
+      continue;
+    }
+    if (source.startsWith("//", i)) {
+      const end = source.indexOf(`
+`, i + 2);
+      i = end < 0 ? source.length : end;
+      continue;
+    }
+    if (source.startsWith("/*", i)) {
+      const end = source.indexOf("*/", i + 2);
+      if (end < 0)
+        return { tokens: [], end: -1 };
+      i = end + 2;
+      continue;
+    }
+    if (c === '"' || c === "'" || c === "`") {
+      i = quotedEnd(source, i);
+      if (i < 0)
+        return { tokens: [], end: -1 };
+      result.push({ text: "<quoted>", start, end: i });
+      continue;
+    }
+    const previous = result.at(-1)?.text;
+    if (c === "/" && (!previous || /^[([{,:;=!?&|+*%~<>-]$/.test(previous) || ["return", "throw", "case"].includes(previous))) {
+      let inClass = false;
+      for (i++;i < source.length; i++) {
+        if (source[i] === "\\")
+          i++;
+        else if (source[i] === "[")
+          inClass = true;
+        else if (source[i] === "]")
+          inClass = false;
+        else if (source[i] === "/" && !inClass)
+          break;
+        else if (source[i] === `
+`)
+          return { tokens: [], end: -1 };
+      }
+      if (i >= source.length)
+        return { tokens: [], end: -1 };
+      i++;
+      while (/[a-z]/i.test(source[i] ?? "") && i < source.length)
+        i++;
+      result.push({ text: "<regexp>", start, end: i });
+      continue;
+    }
+    if (/[\w$]/.test(c)) {
+      while (i < source.length && /[\w$]/.test(source[i]))
+        i++;
+    } else
+      i++;
+    if (c === "{")
+      braceDepth++;
+    if (c === "}") {
+      if (stopAtBrace && braceDepth === 0)
+        return { tokens: result, end: i };
+      braceDepth--;
+    }
+    result.push({ text: source.slice(start, i), start, end: i });
+  }
+  return { tokens: result, end: stopAtBrace ? -1 : source.length };
+}
+function closeGroup(ts, start) {
+  const pairs = new Map([
+    ["[", "]"],
+    ["{", "}"],
+    ["(", ")"]
+  ]);
+  if (!pairs.has(ts[start]?.text))
+    return -1;
+  const stack = [];
+  for (let i = start;i < ts.length; i++) {
+    const text = ts[i].text;
+    if (pairs.has(text))
+      stack.push(pairs.get(text));
+    else if (["]", "}", ")"].includes(text)) {
+      if (stack.pop() !== text)
+        return -1;
+      if (stack.length === 0)
+        return i;
+    }
+  }
+  return -1;
+}
+function findInlineData(html) {
+  const matches = [];
+  for (const script of inlineScripts(html)) {
+    const ts = scanTokens(script.source).tokens;
+    for (let i = 2;i < ts.length; i++) {
+      if (ts[i].text !== "start" || ts[i - 1].text !== "." || !["kit", "app"].includes(ts[i - 2].text) || ts[i + 1]?.text !== "(")
+        continue;
+      const callEnd = closeGroup(ts, i + 1);
+      if (callEnd < 0)
+        continue;
+      for (let arg = i + 2;arg < callEnd; arg++) {
+        if (["[", "(", "{"].includes(ts[arg].text)) {
+          const end = closeGroup(ts, arg);
+          if (end < 0)
+            break;
+          if (ts[arg].text === "{" && end === callEnd - 1) {
+            const fields = new Map;
+            let valid = true;
+            for (let field = arg + 1;field < end; ) {
+              if (ts[field + 1]?.text !== ":") {
+                valid = false;
+                break;
+              }
+              const value = field + 2;
+              let valueEnd = value;
+              while (valueEnd < end && ts[valueEnd].text !== ",") {
+                if (["[", "(", "{"].includes(ts[valueEnd].text)) {
+                  const groupEnd = closeGroup(ts, valueEnd);
+                  if (groupEnd < 0)
+                    break;
+                  valueEnd = groupEnd;
+                }
+                valueEnd++;
+              }
+              if (fields.has(ts[field].text))
+                return null;
+              fields.set(ts[field].text, [value, valueEnd]);
+              field = valueEnd + 1;
+            }
+            if (!valid)
+              break;
+            const ids = fields.get("node_ids");
+            const data = fields.get("data");
+            if (!ids || ts[ids[0]].text !== "[" || !data)
+              break;
+            let [start, finish] = data;
+            if (finish === start + 1 && ts[start].text === "data") {
+              const declarations = [];
+              for (let d = 0;d < i; d++) {
+                if (["const", "let", "var"].includes(ts[d].text) && ts[d + 1]?.text === "data" && ts[d + 2]?.text === "=") {
+                  const end = closeGroup(ts, d + 3);
+                  if (end >= 0 && end < i && ts[end + 1]?.text === ";")
+                    declarations.push([d + 3, end + 1]);
+                }
+              }
+              if (declarations.length !== 1)
+                break;
+              [start, finish] = declarations[0];
+            }
+            if (!["[", "{"].includes(ts[start].text) || closeGroup(ts, start) !== finish - 1)
+              break;
+            matches.push({
+              start: script.offset + ts[start].start,
+              end: script.offset + ts[finish - 1].end,
+              mode: ts[start].text === "[" ? "nodes" : "payload"
+            });
+          }
+          arg = end;
+        }
+      }
+    }
+  }
+  return matches.length === 1 ? matches[0] : null;
+}
+function rewriteInlineData(html) {
+  const data = findInlineData(html);
+  if (!data)
+    return null;
+  return {
+    html: html.slice(0, data.start) + "(function(){ const d = <?php echo $dataPayload; ?>; return d; })()" + html.slice(data.end),
+    mode: data.mode
+  };
+}
+
+// adapter/src/utils/fs.ts
+import { access as access2 } from "node:fs/promises";
+import { existsSync, rmSync } from "node:fs";
+async function exists(p) {
+  try {
+    await access2(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+async function cleanBuildDirectory(dir, {
+  strict,
+  warn,
+  remove = rmSync,
+  pathExists = existsSync,
+  wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds))
+}) {
+  if (!pathExists(dir))
+    return;
+  try {
+    remove(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+    return;
+  } catch {
+    await wait(200);
+  }
+  try {
+    remove(dir, { recursive: true, force: true });
+  } catch (error) {
+    const message = `Failed to clean ${dir}: ${String(error)}`;
+    if (!strict)
+      warn(`${message} Refusing to build into stale output.`);
+    throw new Error(message, { cause: error });
+  }
 }
 
 // adapter/src/runtime/js-ssr-templates.ts
@@ -4640,7 +4746,7 @@ function assertSafeBuildTarget(target, label, routesRoot) {
 }
 
 // adapter/src/index.ts
-var ADAPTER_VERSION = "1.1.0-alpha.3";
+var ADAPTER_VERSION = "1.1.0-alpha.4";
 function buildStamp(mode, basePath, buildIdentity) {
   return {
     mode,
@@ -5312,19 +5418,33 @@ function sveltekitPhpAdapter(options = {}) {
         const appHashMatch = html.match(/__sveltekit_(\w+)/);
         const appHash = appHashMatch ? `__sveltekit_${appHashMatch[1]}` : "__sveltekit_unknown";
         const dataPhp = getDataPhp(includes, basePath, relToRoot).replace("PLACEHOLDER_ROUTE_ID", () => phpArrayString(navPath)).replace("PLACEHOLDER_TEMPLATE_B64", Buffer.from(templateJson, "utf8").toString("base64")).replace("PLACEHOLDER_ROUTE_REGEX", routeRegex).replace("PLACEHOLDER_ROUTE_PARAM_MAP", routeParamMapPhp).replace("PLACEHOLDER_LOAD_FNS", loadFnsPhp).replace("PLACEHOLDER_INLINE_MODE", JSON.stringify(inlineMode)).replaceAll("PLACEHOLDER_APP_ID", appHash);
-        const actionPhp = mode === "php-static" && omitUnusedBridges && route?.prerender === true && !deps.length && !pagePrefix ? getMissingActionPhp(relToRoot) : getActionPhp(includes, navPath, pagePrefix ?? null, relToRoot);
+        const missingAction = mode === "php-static" && !!omitUnusedBridges && route?.prerender === true && !deps.length && !pagePrefix;
+        const pageModule = ssr && inlineData ? buildPageModule({
+          dataPhp,
+          relToRoot,
+          templateJson,
+          staticGet: missingAction && baseMode === "fixed" && inlineMode === "nodes" && !loadMapItems.length && matchingRoutes(builder, routePath).length === 1 && !html.includes("<?") && !html.includes(".resolve(")
+        }) : null;
+        if (pageModule) {
+          const runtimeDir = path6.join(prerenderedRoot, "_runtime");
+          builder.mkdirp(runtimeDir);
+          await writeFile(path6.join(runtimeDir, pageModule.filename), pageModule.source, "utf8");
+          if (pageModule.precomputed)
+            builder.log.minor("Precomputed static hydration: " + navPath);
+        }
+        const actionPhp = missingAction ? getMissingActionPhp(relToRoot) : getActionPhp(includes, navPath, pagePrefix ?? null, relToRoot);
         const dataDir = targetDir;
         requirePrefix = "";
-        await writeFile(path6.join(dataDir, "__data.php"), dataPhp, "utf8");
+        await writeFile(path6.join(dataDir, "__data.php"), pageModule?.dataEntry ?? dataPhp, "utf8");
         await writeFile(path6.join(dataDir, "__action.php"), actionPhp, "utf8");
         emittedPageBridges = true;
         if (ssr) {
           debug(`DEBUG: SSR is enabled for ${navPath}. Converting HTML to PHP.`);
-          if (inlineData) {
+          if (inlineData && pageModule) {
             html = inlineData.html;
             html = html.replace(/<script>__sveltekit_[A-Za-z0-9_]+\.resolve\([\s\S]*?<\/script>\s*/g, "");
             emittedInlinePage = true;
-            const bootstrap = getBootstrapPhp(requirePrefix, relToRoot);
+            const bootstrap = pageModule.bootstrap;
             const footer = getFooterPhp(relToRoot);
             html = bootstrap + html.replace(/<\/body>/i, `${footer}
 </body>`);

@@ -47,9 +47,21 @@ These option names are the 1.x public adapter surface. New options can be added 
 From alpha.3 onward, keep `_runtime/api.php` with generated PHP endpoints.
 Hydrated pages also require the generated `_runtime/bootstrap.php` and
 `_runtime/footer.php`. Protect these modules under the same private runtime
-rules as the other handlers. The route data entry is the only embedded copy
-of its template. No external template JSON is needed. Preserve each release
-as a set when deploying or rolling back.
+rules as the other handlers. No external template JSON is needed.
+
+From alpha.4, hydrated prerendered documents and their public data wrappers
+each require a protected, content-addressed `_runtime/page-<hash>.php` module.
+Ship these modules before activating new entry points. Keep the previous
+generation available for cached workers and rollback. A release-directory
+swap remains preferable when the host supports it. The content hash pins
+page metadata only. Shared runtime and application code still need a
+compatible deployment order.
+
+For fixed-base, unambiguous prerenders with no PHP dependencies, the adapter
+can precompute small JSON hydration arrays for GET and HEAD. Navigation and
+actions retain their public handlers. Debug requests, dynamic base paths,
+unsupported data types, streaming and oversized payloads keep runtime
+hydration. Setting `omitUnusedBridges: false` also disables this shortcut.
 
 Where a PHP page bridge is needed, ship `_runtime/request.php`, `_runtime/data.php`
 and `_runtime/action.php` alongside `_runtime/compat.php`. The tiny per-route PHP
