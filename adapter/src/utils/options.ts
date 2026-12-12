@@ -155,6 +155,9 @@ export function normalizeAdapterOptions(options: AdapterOptions = {}): AdapterOp
 	if (options.omitUnusedBridges !== 'auto') {
 		assertBoolean(options.omitUnusedBridges, 'omitUnusedBridges');
 	}
+	if (typeof options.precomputeHydration !== 'function') {
+		assertBoolean(options.precomputeHydration, 'precomputeHydration');
+	}
 	assertOptionalString(options.out, 'out');
 	assertOptionalString(options.assets, 'assets');
 

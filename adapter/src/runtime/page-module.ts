@@ -1,14 +1,23 @@
 import { createHash } from 'node:crypto';
 import { getBootstrapPhp } from './php-templates.js';
 
-type ModuleInput = {
+export type ModuleInput = {
 	dataPhp: string;
 	relToRoot: string;
 	templateJson: string;
 	staticGet: boolean;
+	precompute?: boolean;
 };
 
 const MAX_BYTES = 16 * 1024;
+const MIN_LAYOUT = 512;
+export function canShareLayout(input: ModuleInput) {
+	return (
+		input.staticGet &&
+		input.templateJson.length >= MIN_LAYOUT &&
+		input.templateJson.length <= MAX_BYTES
+	);
+}
 const unsupported = new Error('Use the regular hydration runtime');
 
 function object(value: unknown): value is Record<string, unknown> {
@@ -89,20 +98,41 @@ export function precomputeNodes(template: string): string | null {
 	}
 }
 
+type Layout = { filename: string; source: string };
+
+function hash(source: string) {
+	return createHash('sha256').update(source).digest('hex').slice(0, 24);
+}
+
 /** A page and its public data endpoint pin the same private metadata generation. */
-export function buildPageModule({ dataPhp, relToRoot, templateJson, staticGet }: ModuleInput) {
+function render(input: ModuleInput, inline: string | null, layout?: Layout, encodedPrefix = '') {
+	const { dataPhp, relToRoot, templateJson } = input;
 	const entry = '<?php\ndeclare(strict_types=1);\n';
 	if (!dataPhp.startsWith(entry) || !/^(?:\.\/)?(?:\.\.\/)*$/.test(relToRoot))
 		throw new Error('Unexpected generated page entry or relative path');
-	const source =
+	let source =
 		entry +
 		"if (!defined('SK_PAGE_ENTRY')) { http_response_code(404); exit; }\n" +
 		dataPhp
 			.slice(entry.length)
 			.replaceAll("__DIR__ . '/" + relToRoot + '_runtime/', "__DIR__ . '/")
 			.replaceAll("__DIR__ . '/" + relToRoot + '_protected/', "__DIR__ . '/../_protected/");
-	const filename =
-		'page-' + createHash('sha256').update(source).digest('hex').slice(0, 24) + '.php';
+	if (layout) {
+		const encoded = Buffer.from(templateJson).toString('base64');
+		const assignment = "$skPageTemplate = '" + encoded + "';";
+		if (!source.includes(assignment) || !encoded.startsWith(encodedPrefix))
+			throw new Error('Shared layout does not match generated data template');
+		source = source.replace(
+			assignment,
+			() =>
+				"$skPageTemplate = (require __DIR__ . '/" +
+				layout.filename +
+				"')[1] . '" +
+				encoded.slice(encodedPrefix.length) +
+				"';"
+		);
+	}
+	const filename = 'page-' + hash(source) + '.php';
 	const load =
 		"if (!defined('SK_PAGE_ENTRY')) define('SK_PAGE_ENTRY', true);\n" +
 		"require_once __DIR__ . '/" +
@@ -111,7 +141,88 @@ export function buildPageModule({ dataPhp, relToRoot, templateJson, staticGet }:
 		filename +
 		"';";
 	const dataEntry = '<?php\n' + load + '\n';
-	const inline = staticGet ? precomputeNodes(templateJson) : null;
-	const bootstrap = getBootstrapPhp('', relToRoot, load, inline);
-	return { filename, source, dataEntry, bootstrap, precomputed: inline !== null };
+	const bootstrap = getBootstrapPhp('', relToRoot, load, inline, layout?.filename);
+	return { filename, source, dataEntry, bootstrap, precomputed: inline !== null, layout };
+}
+
+export function buildPageModule(input: ModuleInput) {
+	const inline =
+		input.staticGet && input.precompute !== false ? precomputeNodes(input.templateJson) : null;
+	return render(input, inline);
+}
+
+// Use the exact emitted byte representations, including Kit escape choices. No
+// decoding or re-serialization on the PHP request path. Never split a surrogate pair.
+function commonPrefix(parts: string[]) {
+	const first = parts[0];
+	let length = first.length;
+	for (const part of parts) {
+		let i = 0;
+		while (i < length && first[i] === part[i]) i++;
+		length = i;
+	}
+	if (length && /[\uD800-\uDBFF]/.test(first[length - 1])) length--;
+	return first.slice(0, length);
+}
+
+function bytes(page: ReturnType<typeof render>) {
+	return (
+		Buffer.byteLength(page.bootstrap) +
+		Buffer.byteLength(page.source) +
+		Buffer.byteLength(page.dataEntry)
+	);
+}
+
+/** Factor only repeated, bounded, static layouts that yield a measurable net reduction. */
+export function buildPageModules(inputs: ModuleInput[]) {
+	const groups = new Map<string, number[]>();
+	const inline: string[] = [];
+	const pages = inputs.map((input, i) => {
+		if (!canShareLayout(input)) return buildPageModule(input);
+		const payload = precomputeNodes(input.templateJson);
+		if (!payload) return render(input, null);
+		const page = render(input, input.precompute === false ? null : payload);
+		const nodes = JSON.parse(payload);
+		if (nodes.length < 2) return page;
+		const ancestors = JSON.stringify(nodes.slice(0, -1));
+		if (Buffer.byteLength(ancestors) < MIN_LAYOUT) return page;
+		const key = (page.precomputed ? 'inline:' : 'data:') + ancestors;
+		const group = groups.get(key) ?? [];
+		group.push(i);
+		groups.set(key, group);
+		inline[i] = page.precomputed ? payload : '';
+		return page;
+	});
+	for (const group of groups.values()) {
+		if (group.length < 3) continue;
+		const encoded = commonPrefix(
+			group.map((i) => Buffer.from(inputs[i].templateJson).toString('base64'))
+		);
+		if (encoded.length < MIN_LAYOUT) continue;
+		const prefix = commonPrefix(group.map((i) => inline[i]));
+		const literal = prefix.replaceAll('\\', '\\\\').replaceAll("'", "\\'");
+		const source =
+			"<?php\nif (!defined('SK_PAGE_ENTRY')) { http_response_code(404); exit; }\n" +
+			"return ['" +
+			literal +
+			"','" +
+			encoded +
+			"'];\n";
+		const layout = { source, filename: 'layout-' + hash(source) + '.php' };
+		const shared = group.map((i) =>
+			render(
+				inputs[i],
+				pages[i].precomputed ? inline[i].slice(prefix.length) : null,
+				layout,
+				encoded
+			)
+		);
+		const before = group.reduce((sum, i) => sum + bytes(pages[i]), 0);
+		const after = shared.reduce((sum, page) => sum + bytes(page), Buffer.byteLength(source));
+		if (before - after >= 1024)
+			group.forEach((pageIndex, i) => {
+				pages[pageIndex] = shared[i];
+			});
+	}
+	return pages;
 }

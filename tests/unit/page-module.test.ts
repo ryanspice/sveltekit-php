@@ -4,7 +4,11 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, copyFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { stringify } from 'devalue';
-import { buildPageModule, precomputeNodes } from '../../adapter/src/runtime/page-module';
+import {
+	buildPageModule,
+	buildPageModules,
+	precomputeNodes
+} from '../../adapter/src/runtime/page-module';
 import {
 	getDataPhp,
 	getBridgeRuntime,
@@ -20,7 +24,7 @@ const value = {
 const payload = (data: unknown) =>
 	JSON.stringify({ type: 'data', nodes: [null, { type: 'data', data, uses: {} }] });
 const templateJson = payload(JSON.parse(stringify(value)));
-function make(template: string, staticGet: boolean) {
+function input(template: string, staticGet: boolean) {
 	const relToRoot = './../../';
 	const dataPhp = getDataPhp([], '/base', relToRoot)
 		.replaceAll('PLACEHOLDER_ROUTE_REGEX', '~^/notes/?$~')
@@ -30,10 +34,48 @@ function make(template: string, staticGet: boolean) {
 		.replaceAll('PLACEHOLDER_LOAD_FNS', '[]')
 		.replaceAll('PLACEHOLDER_APP_ID', '__sveltekit_fixture')
 		.replaceAll('PLACEHOLDER_INLINE_MODE', '"nodes"');
-	return buildPageModule({ dataPhp, staticGet, relToRoot, templateJson: template });
+	return { dataPhp, staticGet, relToRoot, templateJson: template };
+}
+function make(template: string, staticGet: boolean) {
+	return buildPageModule(input(template, staticGet));
 }
 
 describe('content addressed hydration', () => {
+	const repeated = (id: string, locale = 'fr') =>
+		input(
+			JSON.stringify({
+				type: 'data',
+				nodes: [
+					{ type: 'data', data: JSON.parse(stringify({ locale, ui: value.text.repeat(28) })) },
+					{ type: 'data', data: JSON.parse(stringify({ id })) }
+				]
+			}),
+			true
+		);
+	it('shares only profitable static groups and pins both data and inline generations', () => {
+		const group = ['🥕', '🥘', '🥝'].map((id) => repeated(id));
+		const other = repeated('other', 'en');
+		const batch = buildPageModules([...group, other, { ...group[0], staticGet: false }]);
+		const first = batch[0].layout!;
+		expect(first.filename).toBe(
+			'layout-' + createHash('sha256').update(first.source).digest('hex').slice(0, 24) + '.php'
+		);
+		expect(first.source).not.toContain('�');
+		for (const m of batch.slice(0, 3)) {
+			expect(m.layout).toEqual(first);
+			expect(m.bootstrap).toContain(first.filename);
+			expect(m.source).toContain(first.filename);
+		}
+		expect(batch[3]).toEqual(buildPageModule(other));
+		expect(batch[4].layout).toBeUndefined();
+		expect(buildPageModules(group.slice(0, 2))).toEqual(group.slice(0, 2).map(buildPageModule));
+		expect(buildPageModules([...group].reverse()).reverse()).toEqual(batch.slice(0, 3));
+		const off = buildPageModules(group.map((item) => ({ ...item, precompute: false })));
+		expect(off[0].source).toContain(off[0].layout!.filename);
+		expect(off[0].bootstrap).not.toContain('layout-');
+		expect(off[0].precomputed).toBe(false);
+		expect(off[0].filename).not.toBe(batch[0].filename);
+	});
 	it('keeps PHP serialization and script escaping for typed values', () => {
 		const json = precomputeNodes(templateJson)!;
 		expect(JSON.parse(json)).toEqual([null, { type: 'data', data: value, uses: [] }]);

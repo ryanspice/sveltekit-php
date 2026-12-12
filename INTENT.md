@@ -8,7 +8,7 @@ The project earns attention by making the difficult boundaries visible and verif
 
 ## Current limits
 
-Local package track is `1.1.0-alpha.4`. October 23 registry inspection found published `latest=1.0.1` and no alpha tag. Fresh packed Kit 2.70.3/3.1.0 fixtures passed both modes at root and `/sites/cos`; this establishes local compatibility, with hosted acceptance still open. Remote functions remain unsupported. Ordinary FPM-backed hosting is distinct from any proposed special PHP-FPM package mode.
+Local package track is `1.1.0-alpha.5`. October 23 registry inspection found published `latest=1.0.1` and no alpha tag. Fresh packed Kit 2.70.3/3.1.0 fixtures passed both modes at root and `/sites/cos`; this establishes local compatibility, with hosted acceptance still open. Remote functions remain unsupported. Ordinary FPM-backed hosting is distinct from any proposed special PHP-FPM package mode.
 
 The [modernization plan](docs/MODERNIZATION.md) owns the security queue and research inventory. A-01 through A-03 and compatible dependency patches are implemented locally; the [implementation receipt](docs/security/implementation-20261023.md) records that fix wave. The development-app working candidate uses Kit 3.1.0, Vite 8 and TypeScript 6; final multipart, generated-artifact and browser acceptance are pending. Its [migration receipt](docs/security/kit3-migration-20261025.md) separates application, adapter and agent evidence. Fresh host proof and publication remain open. Repository metadata does not replace the adapter's options, consumer API, or application data schema.
 

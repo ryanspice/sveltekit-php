@@ -2510,7 +2510,7 @@ try {
 }
 `;
 }
-function getBootstrapPhp(requirePrefix = "", relToRoot = "./", load = "require_once $skPageDirectory . '/__data.php';", inline = null) {
+function getBootstrapPhp(requirePrefix = "", relToRoot = "./", load = "require_once $skPageDirectory . '/__data.php';", inline = null, layoutFile) {
   const runtime = `$skPageDirectory = __DIR__ . '${requirePrefix}';
 ${load}
 require __DIR__ . '/${relToRoot}_runtime/bootstrap.php';`;
@@ -2519,10 +2519,14 @@ require __DIR__ . '/${relToRoot}_runtime/bootstrap.php';`;
 ${runtime}
 ?>`;
   const literal = inline.replaceAll("\\", "\\\\").replaceAll("'", "\\'");
+  if (layoutFile && !/^layout-[0-9a-f]{24}\.php$/.test(layoutFile))
+    throw new Error("Invalid shared layout filename");
+  const prefix = layoutFile ? `if (!defined('SK_PAGE_ENTRY')) define('SK_PAGE_ENTRY', true);
+    $dataPayload = (require __DIR__ . '/${relToRoot}_runtime/${layoutFile}')[0] . ` : "$dataPayload = ";
   return `<?php
 if (in_array($_SERVER['REQUEST_METHOD'] ?? '', ['GET','HEAD'], true) &&
     getenv('SK_DEBUG') === false && getenv('ADAPTER_DEBUG') === false) {
-    $dataPayload = '${literal}';
+    ${prefix}'${literal}';
 } else {
 ${runtime}
 }
@@ -2867,6 +2871,10 @@ function getRouterPhp(base, mode, fallback) {
 
 // adapter/src/runtime/page-module.ts
 var MAX_BYTES = 16 * 1024;
+var MIN_LAYOUT = 512;
+function canShareLayout(input) {
+  return input.staticGet && input.templateJson.length >= MIN_LAYOUT && input.templateJson.length <= MAX_BYTES;
+}
 var unsupported = new Error("Use the regular hydration runtime");
 function object(value) {
   return !!value && typeof value === "object" && !Array.isArray(value);
@@ -2931,23 +2939,99 @@ function precomputeNodes(template) {
     throw error;
   }
 }
-function buildPageModule({ dataPhp, relToRoot, templateJson, staticGet }) {
+function hash(source) {
+  return createHash("sha256").update(source).digest("hex").slice(0, 24);
+}
+function render(input, inline, layout, encodedPrefix = "") {
+  const { dataPhp, relToRoot, templateJson } = input;
   const entry = `<?php
 declare(strict_types=1);
 `;
   if (!dataPhp.startsWith(entry) || !/^(?:\.\/)?(?:\.\.\/)*$/.test(relToRoot))
     throw new Error("Unexpected generated page entry or relative path");
-  const source = entry + `if (!defined('SK_PAGE_ENTRY')) { http_response_code(404); exit; }
+  let source = entry + `if (!defined('SK_PAGE_ENTRY')) { http_response_code(404); exit; }
 ` + dataPhp.slice(entry.length).replaceAll("__DIR__ . '/" + relToRoot + "_runtime/", "__DIR__ . '/").replaceAll("__DIR__ . '/" + relToRoot + "_protected/", "__DIR__ . '/../_protected/");
-  const filename = "page-" + createHash("sha256").update(source).digest("hex").slice(0, 24) + ".php";
+  if (layout) {
+    const encoded = Buffer.from(templateJson).toString("base64");
+    const assignment = "$skPageTemplate = '" + encoded + "';";
+    if (!source.includes(assignment) || !encoded.startsWith(encodedPrefix))
+      throw new Error("Shared layout does not match generated data template");
+    source = source.replace(assignment, () => "$skPageTemplate = (require __DIR__ . '/" + layout.filename + "')[1] . '" + encoded.slice(encodedPrefix.length) + "';");
+  }
+  const filename = "page-" + hash(source) + ".php";
   const load = `if (!defined('SK_PAGE_ENTRY')) define('SK_PAGE_ENTRY', true);
 ` + "require_once __DIR__ . '/" + relToRoot + "_runtime/" + filename + "';";
   const dataEntry = `<?php
 ` + load + `
 `;
-  const inline = staticGet ? precomputeNodes(templateJson) : null;
-  const bootstrap = getBootstrapPhp("", relToRoot, load, inline);
-  return { filename, source, dataEntry, bootstrap, precomputed: inline !== null };
+  const bootstrap = getBootstrapPhp("", relToRoot, load, inline, layout?.filename);
+  return { filename, source, dataEntry, bootstrap, precomputed: inline !== null, layout };
+}
+function buildPageModule(input) {
+  const inline = input.staticGet && input.precompute !== false ? precomputeNodes(input.templateJson) : null;
+  return render(input, inline);
+}
+function commonPrefix(parts) {
+  const first = parts[0];
+  let length = first.length;
+  for (const part of parts) {
+    let i = 0;
+    while (i < length && first[i] === part[i])
+      i++;
+    length = i;
+  }
+  if (length && /[\uD800-\uDBFF]/.test(first[length - 1]))
+    length--;
+  return first.slice(0, length);
+}
+function bytes(page) {
+  return Buffer.byteLength(page.bootstrap) + Buffer.byteLength(page.source) + Buffer.byteLength(page.dataEntry);
+}
+function buildPageModules(inputs) {
+  const groups = new Map;
+  const inline = [];
+  const pages = inputs.map((input, i) => {
+    if (!canShareLayout(input))
+      return buildPageModule(input);
+    const payload = precomputeNodes(input.templateJson);
+    if (!payload)
+      return render(input, null);
+    const page = render(input, input.precompute === false ? null : payload);
+    const nodes = JSON.parse(payload);
+    if (nodes.length < 2)
+      return page;
+    const ancestors = JSON.stringify(nodes.slice(0, -1));
+    if (Buffer.byteLength(ancestors) < MIN_LAYOUT)
+      return page;
+    const key = (page.precomputed ? "inline:" : "data:") + ancestors;
+    const group = groups.get(key) ?? [];
+    group.push(i);
+    groups.set(key, group);
+    inline[i] = page.precomputed ? payload : "";
+    return page;
+  });
+  for (const group of groups.values()) {
+    if (group.length < 3)
+      continue;
+    const encoded = commonPrefix(group.map((i) => Buffer.from(inputs[i].templateJson).toString("base64")));
+    if (encoded.length < MIN_LAYOUT)
+      continue;
+    const prefix = commonPrefix(group.map((i) => inline[i]));
+    const literal = prefix.replaceAll("\\", "\\\\").replaceAll("'", "\\'");
+    const source = `<?php
+if (!defined('SK_PAGE_ENTRY')) { http_response_code(404); exit; }
+` + "return ['" + literal + "','" + encoded + `'];
+`;
+    const layout = { source, filename: "layout-" + hash(source) + ".php" };
+    const shared = group.map((i) => render(inputs[i], pages[i].precomputed ? inline[i].slice(prefix.length) : null, layout, encoded));
+    const before = group.reduce((sum, i) => sum + bytes(pages[i]), 0);
+    const after = shared.reduce((sum, page) => sum + bytes(page), Buffer.byteLength(source));
+    if (before - after >= 1024)
+      group.forEach((pageIndex, i) => {
+        pages[pageIndex] = shared[i];
+      });
+  }
+  return pages;
 }
 
 // adapter/src/utils/html.ts
@@ -4231,6 +4315,9 @@ function normalizeAdapterOptions(options = {}) {
   if (options.omitUnusedBridges !== "auto") {
     assertBoolean(options.omitUnusedBridges, "omitUnusedBridges");
   }
+  if (typeof options.precomputeHydration !== "function") {
+    assertBoolean(options.precomputeHydration, "precomputeHydration");
+  }
   assertOptionalString(options.out, "out");
   assertOptionalString(options.assets, "assets");
   return {
@@ -4746,7 +4833,7 @@ function assertSafeBuildTarget(target, label, routesRoot) {
 }
 
 // adapter/src/index.ts
-var ADAPTER_VERSION = "1.1.0-alpha.4";
+var ADAPTER_VERSION = "1.1.0-alpha.5";
 function buildStamp(mode, basePath, buildIdentity) {
   return {
     mode,
@@ -4771,6 +4858,7 @@ function sveltekitPhpAdapter(options = {}) {
     assets = "./build",
     precompress = false,
     omitUnusedBridges = "auto",
+    precomputeHydration = true,
     fallback,
     strict = true,
     baseMode,
@@ -5192,6 +5280,20 @@ function sveltekitPhpAdapter(options = {}) {
           prerenderedEndpointRoutes.add(route.id);
         }
       }
+      const pending = [];
+      const runtimeDir = path6.join(prerenderedRoot, "_runtime");
+      const emittedLayouts = new Set;
+      async function emitModule(targetDir, navPath, page) {
+        builder.mkdirp(runtimeDir);
+        if (page.layout && !emittedLayouts.has(page.layout.filename)) {
+          await writeFile(path6.join(runtimeDir, page.layout.filename), page.layout.source, "utf8");
+          emittedLayouts.add(page.layout.filename);
+        }
+        await writeFile(path6.join(runtimeDir, page.filename), page.source, "utf8");
+        await writeFile(path6.join(targetDir, "__data.php"), page.dataEntry, "utf8");
+        if (page.precomputed)
+          builder.log.minor("Precomputed static hydration: " + navPath);
+      }
       for (const [navPathRaw, filePath] of builder.prerendered.pages) {
         const navPath = navPathRaw;
         builder.log.minor("Preparing PHP route: " + navPath);
@@ -5419,32 +5521,32 @@ function sveltekitPhpAdapter(options = {}) {
         const appHash = appHashMatch ? `__sveltekit_${appHashMatch[1]}` : "__sveltekit_unknown";
         const dataPhp = getDataPhp(includes, basePath, relToRoot).replace("PLACEHOLDER_ROUTE_ID", () => phpArrayString(navPath)).replace("PLACEHOLDER_TEMPLATE_B64", Buffer.from(templateJson, "utf8").toString("base64")).replace("PLACEHOLDER_ROUTE_REGEX", routeRegex).replace("PLACEHOLDER_ROUTE_PARAM_MAP", routeParamMapPhp).replace("PLACEHOLDER_LOAD_FNS", loadFnsPhp).replace("PLACEHOLDER_INLINE_MODE", JSON.stringify(inlineMode)).replaceAll("PLACEHOLDER_APP_ID", appHash);
         const missingAction = mode === "php-static" && !!omitUnusedBridges && route?.prerender === true && !deps.length && !pagePrefix;
-        const pageModule = ssr && inlineData ? buildPageModule({
-          dataPhp,
-          relToRoot,
-          templateJson,
-          staticGet: missingAction && baseMode === "fixed" && inlineMode === "nodes" && !loadMapItems.length && matchingRoutes(builder, routePath).length === 1 && !html.includes("<?") && !html.includes(".resolve(")
-        }) : null;
-        if (pageModule) {
-          const runtimeDir = path6.join(prerenderedRoot, "_runtime");
-          builder.mkdirp(runtimeDir);
-          await writeFile(path6.join(runtimeDir, pageModule.filename), pageModule.source, "utf8");
-          if (pageModule.precomputed)
-            builder.log.minor("Precomputed static hydration: " + navPath);
-        }
+        const staticGet = !!(ssr && inlineData && missingAction && baseMode === "fixed" && inlineMode === "nodes" && !loadMapItems.length && matchingRoutes(builder, routePath).length === 1 && !html.includes("<?") && !html.includes(".resolve("));
+        const precompute = staticGet && (typeof precomputeHydration === "function" ? precomputeHydration(routePath) : precomputeHydration);
+        if (typeof precompute !== "boolean")
+          throw new Error("sveltekit-php: precomputeHydration must return a boolean.");
         const actionPhp = missingAction ? getMissingActionPhp(relToRoot) : getActionPhp(includes, navPath, pagePrefix ?? null, relToRoot);
         const dataDir = targetDir;
         requirePrefix = "";
-        await writeFile(path6.join(dataDir, "__data.php"), pageModule?.dataEntry ?? dataPhp, "utf8");
+        if (!ssr || !inlineData)
+          await writeFile(path6.join(dataDir, "__data.php"), dataPhp, "utf8");
         await writeFile(path6.join(dataDir, "__action.php"), actionPhp, "utf8");
         emittedPageBridges = true;
         if (ssr) {
           debug(`DEBUG: SSR is enabled for ${navPath}. Converting HTML to PHP.`);
-          if (inlineData && pageModule) {
+          if (inlineData) {
             html = inlineData.html;
             html = html.replace(/<script>__sveltekit_[A-Za-z0-9_]+\.resolve\([\s\S]*?<\/script>\s*/g, "");
             emittedInlinePage = true;
-            const bootstrap = pageModule.bootstrap;
+            const input = { dataPhp, relToRoot, templateJson, staticGet, precompute };
+            let bootstrap = "";
+            if (canShareLayout(input)) {
+              pending.push({ targetDir, navPath, input });
+            } else {
+              const page = buildPageModule(input);
+              await emitModule(targetDir, navPath, page);
+              bootstrap = page.bootstrap;
+            }
             const footer = getFooterPhp(relToRoot);
             html = bootstrap + html.replace(/<\/body>/i, `${footer}
 </body>`);
@@ -5467,6 +5569,13 @@ function sveltekitPhpAdapter(options = {}) {
             await rename(htmlFs, targetPhp);
           }
         }
+      }
+      const pages = buildPageModules(pending.map((p) => p.input));
+      for (const [i, { targetDir, navPath }] of pending.entries()) {
+        const page = pages[i];
+        await emitModule(targetDir, navPath, page);
+        const file = path6.join(targetDir, "index.php");
+        await writeFile(file, page.bootstrap + await readFile4(file, "utf8"), "utf8");
       }
       debugMinor(`DEBUG: About to check mode. Current mode: ${mode}`);
       debug(`DEBUG: About to check mode. Current mode: ${mode}`);

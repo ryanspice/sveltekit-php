@@ -79,6 +79,79 @@ function embeddedData(file: string) {
 }
 
 describe('prerendered data template selection', () => {
+	it.each([true, false])(
+		'shares layouts under a mount and preserves exact navigation data, inline=%s',
+		async (enabled) => {
+			const base = '/sites/demo',
+				owned = fixture(),
+				out = path.join(owned.root, 'out');
+			const b = createBuilder(owned.root, base, false);
+			const routes = ['/', '/optional', '/optional/test-id'];
+			b.routes = routes.map((id) => ({
+				id,
+				pattern: new RegExp('^' + id + '$'),
+				prerender: true
+			})) as Builder['routes'];
+			const data = routes.map((_, i) => ({
+				type: 'data',
+				nodes: [
+					{ type: 'data', data: [{ ui: 1 }, 'héllo \\ " & </script> 🎉'.repeat(90)] },
+					{ type: 'data', data: [{ id: 1 }, ['🥕', '🥘', '🥝'][i]] }
+				]
+			}));
+			const write = b.writePrerendered;
+			b.writePrerendered = (dir) => {
+				const result = write(dir);
+				routes.forEach((route, i) =>
+					fs.writeFileSync(path.join(dir, route, '__data.json'), JSON.stringify(data[i]))
+				);
+				return result;
+			};
+			const matched: string[] = [];
+			await adapter({
+				out,
+				assets: out,
+				basePath: base,
+				strict: false,
+				precomputeHydration: (route) => {
+					matched.push(route);
+					return enabled;
+				}
+			}).adapt(b);
+			expect(matched.sort()).toEqual(routes);
+			const layouts = fs
+				.readdirSync(path.join(out, '_runtime'))
+				.filter((n) => n.startsWith('layout-'));
+			expect(layouts).toHaveLength(1);
+			const origin = 'http://127.0.0.1:' + (await port());
+			await start(
+				owned,
+				'php',
+				['-n', '-S', origin.slice(7), '-t', out, path.join(out, 'router.php')],
+				origin,
+				{ SK_BASE_PATH: base, SK_ORIGIN: origin }
+			);
+			for (const [i, route] of routes.entries()) {
+				const file = fs.readFileSync(path.join(out, base, route, 'index.php'), 'utf8');
+				expect(file.includes(layouts[0])).toBe(enabled);
+				const url = origin + base + route + (route === '/' ? '' : '/');
+				const body = await (await fetch(url)).text();
+				expect(body).toContain(['🥕', '🥘', '🥝'][i]);
+				expect(body).toContain('\\u003C/script\\u003E');
+				expect(await (await fetch(url + '__data.json')).json()).toEqual(data[i]);
+				expect((await fetch(url, { method: 'HEAD' })).status).toBe(200);
+				expect((await fetch(url, { method: 'POST', headers: { Origin: origin } })).status).toBe(
+					404
+				);
+			}
+			expect([403, 404]).toContain((await fetch(origin + '/_runtime/' + layouts[0])).status);
+		}
+	);
+	it('rejects non-boolean policy options', () => {
+		expect(() => adapter({ precomputeHydration: 'always' as never })).toThrow(
+			/precomputeHydration/
+		);
+	});
 	it.each(['', '/sites/demo'])(
 		'precomputes eligible GETs while retaining navigation and action dispatch at %s',
 		async (base) => {

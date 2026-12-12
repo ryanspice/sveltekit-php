@@ -3,6 +3,8 @@ export interface AdapterOptions {
 	mode?: AdapterMode;
 	/** Omit bridges for proven static, no-CSR pages in php-static mode. Defaults to 'auto'. Set false to retain all bridges. */
 	omitUnusedBridges?: boolean | 'auto';
+	/** Precompute eligible static GET/HEAD hydration. The build-time predicate sees a base-relative pathname. Defaults to true. */
+	precomputeHydration?: boolean | ((pathname: string) => boolean);
 	/** @deprecated Runtime mode is selected with `mode`; retained for platform metadata compatibility. */
 	ssr?: boolean;
 	/** Generated route/runtime output directory. */

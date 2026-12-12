@@ -1136,7 +1136,8 @@ export function getBootstrapPhp(
 	requirePrefix = '',
 	relToRoot = './',
 	load = "require_once $skPageDirectory . '/__data.php';",
-	inline: string | null = null
+	inline: string | null = null,
+	layoutFile?: string
 ) {
 	const runtime = `$skPageDirectory = __DIR__ . '${requirePrefix}';
 ${load}
@@ -1144,10 +1145,16 @@ require __DIR__ . '/${relToRoot}_runtime/bootstrap.php';`;
 	if (inline === null) return `<?php\n${runtime}\n?>`;
 	// A PHP single-quoted string only interprets escaped apostrophes and backslashes.
 	const literal = inline.replaceAll('\\','\\\\').replaceAll("'", "\\'");
+	if (layoutFile && !/^layout-[0-9a-f]{24}\.php$/.test(layoutFile))
+		throw new Error('Invalid shared layout filename');
+	const prefix = layoutFile
+		? `if (!defined('SK_PAGE_ENTRY')) define('SK_PAGE_ENTRY', true);
+    $dataPayload = (require __DIR__ . '/${relToRoot}_runtime/${layoutFile}')[0] . `
+		: '$dataPayload = ';
 	return `<?php
 if (in_array($_SERVER['REQUEST_METHOD'] ?? '', ['GET','HEAD'], true) &&
     getenv('SK_DEBUG') === false && getenv('ADAPTER_DEBUG') === false) {
-    $dataPayload = '${literal}';
+    ${prefix}'${literal}';
 } else {
 ${runtime}
 }

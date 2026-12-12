@@ -4,7 +4,7 @@ export declare function getBridgeRuntime(inline?: boolean): Record<string, strin
 export declare function getDataPhp(includes: string[], base?: string, relToRoot?: string): string;
 export declare function getMissingActionPhp(relToRoot?: string): string;
 export declare function getActionPhp(includes: string[], routeId: string, pagePrefix: string | null, relToRoot?: string): string;
-export declare function getBootstrapPhp(requirePrefix?: string, relToRoot?: string, load?: string, inline?: string | null): string;
+export declare function getBootstrapPhp(requirePrefix?: string, relToRoot?: string, load?: string, inline?: string | null, layoutFile?: string): string;
 export declare function getFooterPhp(relToRoot?: string): string;
 export declare function getMinimalBootstrapPhp(requirePrefix?: string, relToRoot?: string): string;
 export declare function getApiPhp(includes: string[], prefix: string, base: string, routeRegex: string, routeParamMapPhp: string, compatRel?: string, relToRoot?: string): string;

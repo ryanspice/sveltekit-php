@@ -19,7 +19,12 @@ import {
 	readTrailingSlashFromRoute,
 	type RouteManifestEntry
 } from './utils/routing.js';
-import { buildPageModule } from './runtime/page-module.js';
+import {
+	buildPageModule,
+	buildPageModules,
+	canShareLayout,
+	type ModuleInput
+} from './runtime/page-module.js';
 import { rewriteInlineData } from './utils/html.js';
 import { cleanBuildDirectory, exists } from './utils/fs.js';
 import {
@@ -54,7 +59,7 @@ import {
 } from './utils/guards.js';
 import type { ResolvedBuildIdentityContract } from './utils/guards.js';
 
-const ADAPTER_VERSION = '1.1.0-alpha.4';
+const ADAPTER_VERSION = '1.1.0-alpha.5';
 
 function buildStamp(
 	mode: AdapterMode,
@@ -89,6 +94,7 @@ export default function sveltekitPhpAdapter(options: AdapterOptions = {}): Adapt
 		assets = './build',
 		precompress = false,
 		omitUnusedBridges = 'auto',
+		precomputeHydration = true,
 		fallback,
 		strict = true,
 		baseMode,
@@ -646,6 +652,24 @@ export default function sveltekitPhpAdapter(options: AdapterOptions = {}): Adapt
 				}
 			}
 
+			const pending: Array<{ targetDir: string; navPath: string; input: ModuleInput }> = [];
+			const runtimeDir = path.join(prerenderedRoot, '_runtime');
+			const emittedLayouts = new Set<string>();
+			async function emitModule(
+				targetDir: string,
+				navPath: string,
+				page: ReturnType<typeof buildPageModule>
+			) {
+				builder.mkdirp(runtimeDir);
+				if (page.layout && !emittedLayouts.has(page.layout.filename)) {
+					await writeFile(path.join(runtimeDir, page.layout.filename), page.layout.source, 'utf8');
+					emittedLayouts.add(page.layout.filename);
+				}
+				await writeFile(path.join(runtimeDir, page.filename), page.source, 'utf8');
+				await writeFile(path.join(targetDir, '__data.php'), page.dataEntry, 'utf8');
+				if (page.precomputed) builder.log.minor('Precomputed static hydration: ' + navPath);
+			}
+
 			// 4) For each prerendered page, generate runtime files + convert HTML->PHP
 			for (const [navPathRaw, filePath] of builder.prerendered.pages) {
 				const navPath = navPathRaw; // e.g. "/about/"
@@ -999,28 +1023,24 @@ export default function sveltekitPhpAdapter(options: AdapterOptions = {}): Adapt
 					route?.prerender === true &&
 					!deps.length &&
 					!pagePrefix;
-				const pageModule =
-					ssr && inlineData
-						? buildPageModule({
-								dataPhp,
-								relToRoot,
-								templateJson,
-								staticGet:
-									missingAction &&
-									baseMode === 'fixed' &&
-									inlineMode === 'nodes' &&
-									!loadMapItems.length &&
-									matchingRoutes(builder, routePath).length === 1 &&
-									!html.includes('<?') &&
-									!html.includes('.resolve(')
-							})
-						: null;
-				if (pageModule) {
-					const runtimeDir = path.join(prerenderedRoot, '_runtime');
-					builder.mkdirp(runtimeDir);
-					await writeFile(path.join(runtimeDir, pageModule.filename), pageModule.source, 'utf8');
-					if (pageModule.precomputed) builder.log.minor('Precomputed static hydration: ' + navPath);
-				}
+				const staticGet = !!(
+					ssr &&
+					inlineData &&
+					missingAction &&
+					baseMode === 'fixed' &&
+					inlineMode === 'nodes' &&
+					!loadMapItems.length &&
+					matchingRoutes(builder, routePath).length === 1 &&
+					!html.includes('<?') &&
+					!html.includes('.resolve(')
+				);
+				const precompute =
+					staticGet &&
+					(typeof precomputeHydration === 'function'
+						? precomputeHydration(routePath)
+						: precomputeHydration);
+				if (typeof precompute !== 'boolean')
+					throw new Error('sveltekit-php: precomputeHydration must return a boolean.');
 				const actionPhp = missingAction
 					? getMissingActionPhp(relToRoot)
 					: getActionPhp(includes, navPath, pagePrefix ?? null, relToRoot);
@@ -1031,7 +1051,7 @@ export default function sveltekitPhpAdapter(options: AdapterOptions = {}): Adapt
 				// requirePrefix is always empty now because data is alongside index.php
 				requirePrefix = '';
 
-				await writeFile(path.join(dataDir, '__data.php'), pageModule?.dataEntry ?? dataPhp, 'utf8');
+				if (!ssr || !inlineData) await writeFile(path.join(dataDir, '__data.php'), dataPhp, 'utf8');
 				await writeFile(path.join(dataDir, '__action.php'), actionPhp, 'utf8');
 				emittedPageBridges = true;
 
@@ -1039,7 +1059,7 @@ export default function sveltekitPhpAdapter(options: AdapterOptions = {}): Adapt
 				if (ssr) {
 					debug(`DEBUG: SSR is enabled for ${navPath}. Converting HTML to PHP.`);
 					// Detect if the page has inline data (meaning it was SSR'd with data)
-					if (inlineData && pageModule) {
+					if (inlineData) {
 						html = inlineData.html;
 
 						html = html.replace(
@@ -1047,7 +1067,17 @@ export default function sveltekitPhpAdapter(options: AdapterOptions = {}): Adapt
 							''
 						);
 						emittedInlinePage = true;
-						const bootstrap = pageModule.bootstrap;
+						const input = { dataPhp, relToRoot, templateJson, staticGet, precompute };
+						let bootstrap = '';
+						if (canShareLayout(input)) {
+							// Stage the body on disk. Retain only bounded metadata until we know
+							// whether a group of pages can profitably share a layout.
+							pending.push({ targetDir, navPath, input });
+						} else {
+							const page = buildPageModule(input);
+							await emitModule(targetDir, navPath, page);
+							bootstrap = page.bootstrap;
+						}
 						const footer = getFooterPhp(relToRoot);
 
 						html = bootstrap + html.replace(/<\/body>/i, `${footer}\n</body>`);
@@ -1085,6 +1115,14 @@ export default function sveltekitPhpAdapter(options: AdapterOptions = {}): Adapt
 						await rename(htmlFs, targetPhp);
 					}
 				}
+			}
+
+			const pages = buildPageModules(pending.map((p) => p.input));
+			for (const [i, { targetDir, navPath }] of pending.entries()) {
+				const page = pages[i];
+				await emitModule(targetDir, navPath, page);
+				const file = path.join(targetDir, 'index.php');
+				await writeFile(file, page.bootstrap + (await readFile(file, 'utf8')), 'utf8');
 			}
 
 			// 3) Mode-specific logic

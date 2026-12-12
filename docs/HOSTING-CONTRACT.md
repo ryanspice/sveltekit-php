@@ -63,6 +63,23 @@ actions retain their public handlers. Debug requests, dynamic base paths,
 unsupported data types, streaming and oversized payloads keep runtime
 hydration. Setting `omitUnusedBridges: false` also disables this shortcut.
 
+`precomputeHydration` defaults to `true`. Set it to `false` to retain runtime
+hydration, or pass a synchronous predicate such as
+`precomputeHydration: (pathname) => !pathname.startsWith('/briefs/')`.
+Eligible paths start with `/`, exclude the configured base and preserve the
+prerendered trailing slash. This is a build optimization only. It never
+disables a route, changes navigation data, or enforces access control.
+
+For groups of at least three eligible pages, the adapter can factor the
+identical layout prefix of the serialized data and any precomputed inline
+values into a private `_runtime/layout-<hash>.php` file. The compiler requires
+at least 1 KiB of net savings, counting the extra module and includes.
+The shared file adds a PHP include to affected requests. Deploy immutable
+layout modules first, then page modules, then the corresponding public
+entry points. Keep all referenced generations through rollback and OPcache
+expiry. A predicate returning false skips the inline copy while keeping
+the existing PHP data and action handlers.
+
 Where a PHP page bridge is needed, ship `_runtime/request.php`, `_runtime/data.php`
 and `_runtime/action.php` alongside `_runtime/compat.php`. The tiny per-route PHP
 entry points resolve these modules relative to their own directory. No user
