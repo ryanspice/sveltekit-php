@@ -42,6 +42,17 @@ These option names are the 1.x public adapter surface. New options can be added 
 | `baseMode` | `'fixed'` or `'auto'` | Controls whether base behavior is fixed by config or inferred for supported flows. |
 | `buildIdentity` | object or `false` | Optional required/forbidden marker contract for tenant/theme/static-shell validation. |
 
+## Shared page runtime
+
+Where a PHP page bridge is needed, ship `_runtime/request.php`, `_runtime/data.php`
+and `_runtime/action.php` alongside `_runtime/compat.php`. The tiny per-route PHP
+entry points resolve these modules relative to their own directory. No user
+input chooses the include path. Keep direct requests to these paths blocked.
+Both prerendered and dynamic handlers use the same modules. Omitted routes
+have no public data or action target, so replace the complete release directory
+to avoid exposing handlers left over from earlier builds. A site that expects
+every handler to exist can use `omitUnusedBridges: false`.
+
 ## Package exports and packed files
 
 The npm package export contract is:

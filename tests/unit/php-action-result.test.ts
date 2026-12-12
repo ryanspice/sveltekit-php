@@ -1,3 +1,4 @@
+import { getBridgeRuntime } from '../../adapter/src/runtime/php-templates';
 import { describe, expect, it } from 'vitest';
 import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -15,6 +16,9 @@ function deserialize(text: string) {
 async function actionFixture(base = '') {
 	const f = fixture();
 	mkdirSync(path.join(f.root, '_runtime'));
+	for (const [file, source] of Object.entries(getBridgeRuntime())) {
+		writeFileSync(path.join(f.root, '_runtime', file), source);
+	}
 	copyFileSync('adapter/src/runtime/php-compat.php', path.join(f.root, '_runtime/compat.php'));
 	writeFileSync(
 		path.join(f.root, '__data.php'),

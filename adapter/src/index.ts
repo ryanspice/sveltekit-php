@@ -22,6 +22,7 @@ import {
 import { rewriteInlineData } from './utils/html.js';
 import { cleanBuildDirectory, exists } from './utils/fs.js';
 import {
+	getBridgeRuntime,
 	getDataPhp,
 	getActionPhp,
 	getBootstrapPhp,
@@ -51,7 +52,7 @@ import {
 } from './utils/guards.js';
 import type { ResolvedBuildIdentityContract } from './utils/guards.js';
 
-const ADAPTER_VERSION = '1.1.0-alpha.1';
+const ADAPTER_VERSION = '1.1.0-alpha.2';
 
 function buildStamp(
 	mode: AdapterMode,
@@ -978,9 +979,8 @@ export default function sveltekitPhpAdapter(options: AdapterOptions = {}): Adapt
 				const appHash = appHashMatch ? `__sveltekit_${appHashMatch[1]}` : '__sveltekit_unknown';
 
 				// Generate PHP content
-				const compatRel = relToRoot + '_runtime/compat.php';
-				const dataPhp = getDataPhp(includes, basePath, compatRel, relToRoot)
-					.replace('PLACEHOLDER_ROUTE_ID', JSON.stringify(navPath))
+				const dataPhp = getDataPhp(includes, basePath, relToRoot)
+					.replace('PLACEHOLDER_ROUTE_ID', () => phpArrayString(navPath))
 					.replace('PLACEHOLDER_TEMPLATE_B64', Buffer.from(templateJson, 'utf8').toString('base64'))
 					.replace('PLACEHOLDER_ROUTE_REGEX', routeRegex)
 					.replace('PLACEHOLDER_ROUTE_PARAM_MAP', routeParamMapPhp)
@@ -988,7 +988,7 @@ export default function sveltekitPhpAdapter(options: AdapterOptions = {}): Adapt
 					.replace('PLACEHOLDER_INLINE_MODE', JSON.stringify(inlineMode))
 					.replaceAll('PLACEHOLDER_APP_ID', appHash);
 
-				const actionPhp = getActionPhp(includes, navPath, pagePrefix ?? null, compatRel);
+				const actionPhp = getActionPhp(includes, navPath, pagePrefix ?? null, relToRoot);
 
 				// Write __data.php and __action.php
 				// We always write to targetDir
@@ -1023,7 +1023,7 @@ export default function sveltekitPhpAdapter(options: AdapterOptions = {}): Adapt
 						html = bootstrap + html.replace(/<\/body>/i, `${footer}\n</body>`);
 					} else {
 						// SSR off (or no data): inject minimal bootstrap (actions only), no data embedding
-						const bootstrap = getMinimalBootstrapPhp(requirePrefix);
+						const bootstrap = getMinimalBootstrapPhp(requirePrefix, relToRoot);
 						html = bootstrap + html;
 					}
 
@@ -1636,6 +1636,8 @@ if (sk_prefers_html($accept)) {
 					const shimPhp = `<?php
 declare(strict_types = 1);
 
+require_once __DIR__ . '/${relToRoot}_runtime/request.php';
+sk_validate_action_origin();
 require_once __DIR__ . '/${compatRel}';
 
 if (!defined('SK_BASE_PATH')) {
@@ -1782,8 +1784,8 @@ if (is_file($fallback_200)) {
 					const inlineMode = 'unknown';
 					const appHash = '__sveltekit_unknown';
 
-					const dataPhp = getDataPhp(includes, basePath, compatRel, relToRoot)
-						.replace('PLACEHOLDER_ROUTE_ID', JSON.stringify(routeId))
+					const dataPhp = getDataPhp(includes, basePath, relToRoot)
+						.replace('PLACEHOLDER_ROUTE_ID', () => phpArrayString(routeId))
 						.replace(
 							'PLACEHOLDER_TEMPLATE_B64',
 							Buffer.from(templateJson, 'utf8').toString('base64')
@@ -1796,7 +1798,7 @@ if (is_file($fallback_200)) {
 
 					const pageDep = deps.find((d) => d.includes('+page.server'));
 					const pagePrefix = pageDep ? fnPrefixMap.get(pageDep) : null;
-					const actionPhp = getActionPhp(includes, routeId, pagePrefix ?? null, compatRel);
+					const actionPhp = getActionPhp(includes, routeId, pagePrefix ?? null, relToRoot);
 
 					await writeFile(path.join(outDirForRoute, '__data.php'), dataPhp, 'utf8');
 					await writeFile(path.join(outDirForRoute, '__action.php'), actionPhp, 'utf8');
@@ -2257,6 +2259,12 @@ if (sk_prefers_html($accept)) {
 				builder.copy(prerenderedRoot, outDir);
 				builder.mkdirp(path.join(outDir, '_runtime'));
 				await writeFile(path.join(outDir, '_runtime', 'compat.php'), compatPhp, 'utf8');
+
+				if (emittedPageBridges) {
+					for (const [filename, source] of Object.entries(getBridgeRuntime())) {
+						await writeFile(path.join(outDir, '_runtime', filename), source, 'utf8');
+					}
+				}
 
 				// 7) Generate .htaccess for Apache rewrites
 				builder.log.minor('Generating .htaccess');

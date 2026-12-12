@@ -307,7 +307,7 @@ async function acceptance(root, mode, base) {
 					'php',
 					['-S', `127.0.0.1:${phpPort}`, '-t', build, path.join(build, 'router.php')],
 					root,
-					{ SIDECAR_PORT: String(nodePort) },
+					{ SIDECAR_PORT: String(nodePort), SK_ORIGIN: phpOrigin },
 					async (phpReady) => {
 						const proxy = await phpReady(phpOrigin + base + '/live');
 						assert.equal(proxy.status, 200);

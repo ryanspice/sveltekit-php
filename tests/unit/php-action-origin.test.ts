@@ -1,3 +1,4 @@
+import { getBridgeRuntime } from '../../adapter/src/runtime/php-templates';
 import { describe, expect, it } from 'vitest';
 import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
@@ -12,6 +13,9 @@ describe('PHP action origin enforcement before imports and handlers', () => {
 	async function actionFixture(env: NodeJS.ProcessEnv = {}, origin?: string) {
 		const f = fixture();
 		mkdirSync(path.join(f.root, '_runtime'));
+		for (const [file, source] of Object.entries(getBridgeRuntime())) {
+			writeFileSync(path.join(f.root, '_runtime', file), source);
+		}
 		writeFileSync(path.join(f.root, '_runtime/compat.php'), '<?php');
 		writeFileSync(
 			path.join(f.root, '__data.php'),

@@ -1,3 +1,4 @@
+import { getBridgeRuntime } from '../../adapter/src/runtime/php-templates';
 import { describe, expect, it } from 'vitest';
 import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -24,6 +25,9 @@ const template = JSON.stringify({
 function generate(base: string, deferred = false) {
 	const owned = fixture();
 	mkdirSync(path.join(owned.root, '_runtime'));
+	for (const [file, source] of Object.entries(getBridgeRuntime())) {
+		writeFileSync(path.join(owned.root, '_runtime', file), source);
+	}
 	copyFileSync('adapter/src/runtime/php-compat.php', path.join(owned.root, '_runtime/compat.php'));
 	const includes = [
 		`function root_load($event) { return ['layout' => 'root', 'enabled' => true, 'nullable' => null]; }`,

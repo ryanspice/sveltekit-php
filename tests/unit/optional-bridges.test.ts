@@ -115,6 +115,21 @@ describe('optional page bridges', () => {
 					}
 				}
 				expect(fs.existsSync(path.join(out, '_runtime/compat.php'))).toBe(true);
+				for (const filename of ['request.php', 'data.php', 'action.php']) {
+					expect(fs.existsSync(path.join(out, '_runtime', filename))).toBe(!enabled);
+				}
+				if (!enabled) {
+					for (const route of ['', 'about']) {
+						const dir = path.join(out, base, route);
+						const data = fs.readFileSync(path.join(dir, '__data.php'), 'utf8');
+						const action = fs.readFileSync(path.join(dir, '__action.php'), 'utf8');
+						expect(data).toContain('_runtime/data.php');
+						expect(action).toContain('_runtime/action.php');
+						expect(data).not.toContain('function sk_apply_loads');
+						expect(action).not.toContain('function sk_action_serialize');
+						expect(data.length + action.length).toBeLessThan(3000);
+					}
+				}
 				const allFiles = (dir: string): string[] =>
 					fs
 						.readdirSync(dir, { withFileTypes: true })
@@ -134,6 +149,15 @@ describe('optional page bridges', () => {
 					origin,
 					{ SK_BASE_PATH: base }
 				);
+				for (const file of ['request.php', 'data.php', 'action.php']) {
+					const result = await fetch(origin + base + '/_runtime/' + file);
+					expect([403, 404]).toContain(result.status);
+				}
+				if (!enabled) {
+					const response = await fetch(origin + base + '/about/__data.json');
+					expect(response.status).toBe(200);
+					expect(await response.json()).toHaveProperty('type', 'data');
+				}
 				for (const route of ['/', '/about', '/about?hello=world']) {
 					const get = await fetch(origin + base + route);
 					expect(get.status).toBe(200);
