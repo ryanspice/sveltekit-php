@@ -3324,9 +3324,12 @@ async function readKitRoutes(builder) {
     if (!builder.getServerDirectory)
       return null;
     const file = path3.join(builder.getServerDirectory(), "manifest-full.js");
-    const url = pathToFileURL(file);
-    url.searchParams.set("build", createHash2("sha256").update(await readFile2(file)).digest("hex"));
-    const { manifest } = await import(url.href);
+    const native = process.platform === "win32" && process.versions.bun;
+    if (native && /[?#]/.test(file))
+      return null;
+    const location = native ? path3.resolve(file) : pathToFileURL(file).href;
+    const hash = createHash2("sha256").update(await readFile2(file)).digest("hex");
+    const { manifest } = await import(location + "?build=" + hash);
     const entries = (manifest._ ?? manifest).routes;
     const routes = new Map;
     for (const entry of entries) {

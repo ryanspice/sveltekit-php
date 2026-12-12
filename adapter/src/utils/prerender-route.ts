@@ -51,14 +51,15 @@ async function readKitRoutes(builder: Builder) {
 		// deployment manifest with reindexed nodes or omitted prerenders.
 		if (!builder.getServerDirectory) return null;
 		const file = path.join(builder.getServerDirectory(), 'manifest-full.js');
-		const url = pathToFileURL(file);
-		url.searchParams.set(
-			'build',
-			createHash('sha256')
-				.update(await readFile(file))
-				.digest('hex')
-		);
-		const { manifest } = await import(/* @vite-ignore */ url.href);
+		// Bun on Windows drops the query when resolving file: URLs. Use a
+		// native absolute path there so a rebuild cannot reuse the old table.
+		const native = process.platform === 'win32' && process.versions.bun;
+		if (native && /[?#]/.test(file)) return null;
+		const location = native ? path.resolve(file) : pathToFileURL(file).href;
+		const hash = createHash('sha256')
+			.update(await readFile(file))
+			.digest('hex');
+		const { manifest } = await import(/* @vite-ignore */ location + '?build=' + hash);
 		const entries: KitPage[] = (manifest._ ?? manifest).routes;
 		const routes = new Map<string, KitPage>();
 		for (const entry of entries) {
