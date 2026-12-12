@@ -8,7 +8,7 @@ PHP hosting is widely available, and many sites already have PHP endpoints, form
 
 The interesting engineering work lives at the boundary: matching routes, protecting server files, preserving cookies and base paths, and producing a package consumers can verify. The fixtures and hosting contract make those choices inspectable.
 
-**Current status:** local `1.1.0-alpha.0` candidate, unpublished. October 23 registry inspection found only `latest → 1.0.1`, with no `alpha` tag. Private sidecar output, PHP action-origin checks, and sidecar proxy/body boundaries are implemented in source. The working tree contains a Kit 3 development-app migration candidate; final multipart, generated-artifact and browser acceptance remain pending. See the [migration receipt](docs/security/kit3-migration-20261025.md) and earlier [security implementation receipt](docs/security/implementation-20261023.md). Hosted proof and publication remain open.
+**Current status:** local `1.1.0-alpha.1` candidate, unpublished. October 23 registry inspection found only `latest → 1.0.1`, with no `alpha` tag. Private sidecar output, PHP action-origin checks, and sidecar proxy/body boundaries are implemented in source. The working tree contains a Kit 3 development-app migration candidate; final multipart, generated-artifact and browser acceptance remain pending. See the [migration receipt](docs/security/kit3-migration-20261025.md) and earlier [security implementation receipt](docs/security/implementation-20261023.md). Hosted proof and publication remain open.
 
 ## Choose the host you actually need
 
@@ -49,7 +49,7 @@ For contributors and coding agents, begin with [INTENT.md](INTENT.md) and [AGENT
 
 This project implements a **SvelteKit adapter for PHP**, allowing you to deploy SvelteKit applications to standard PHP hosting environments (Apache, Nginx, Shared Hosting) while maintaining a modern development experience.
 
-Current package track: `1.1.0-alpha.0`. See [SvelteKit 2/3 compatibility and CoS integration](docs/SVELTEKIT-3-COMPATIBILITY.md).
+Current package track: `1.1.0-alpha.1`. See [SvelteKit 2/3 compatibility and CoS integration](docs/SVELTEKIT-3-COMPATIBILITY.md).
 
 ## Working in this repository
 
@@ -107,7 +107,7 @@ Mode choice:
 
 ### Select a source-candidate package
 
-Build and verify this checkout, then use a reviewed local package tarball in a disposable consumer. The October 23 registry has no `alpha` dist-tag; publication and hosted acceptance are still required. The published `1.0.1` package and this `1.1.0-alpha.0` source candidate have different evidence. The [compatibility guide](docs/SVELTEKIT-3-COMPATIBILITY.md) documents the packed-consumer fixture workflow.
+Build and verify this checkout, then use a reviewed local package tarball in a disposable consumer. The October 23 registry has no `alpha` dist-tag; publication and hosted acceptance are still required. The published `1.0.1` package and this `1.1.0-alpha.1` source candidate have different evidence. The [compatibility guide](docs/SVELTEKIT-3-COMPATIBILITY.md) documents the packed-consumer fixture workflow.
 
 For SvelteKit 2, configure `svelte.config.js` (Kit 3 uses `sveltekit({ adapter: adapter() })` in `vite.config.js`; see the compatibility guide):
 
@@ -152,6 +152,39 @@ function GET($event) {
 ```
 
 For `php-static`, build with your project package manager, verify the generated output locally, and deploy the reviewed public output to the PHP web root after the required security/host checks. Current `js-ssr` output separates its private server bundle into `<out>-server/`; keep that sibling outside every document root and complete host acceptance before deployment. Both `sveltekit-php` and the compatibility import `sveltekit-php/adapter` are supported and typed.
+
+### Automatic page bridge omission
+
+The default `omitUnusedBridges: 'auto'` skips unused handlers only on unambiguous
+static routes. `true` requests the same checks. Set `false` for applications or
+deployment scripts that depend on the legacy endpoints.
+
+```js
+adapter({ mode: 'php-static', omitUnusedBridges: 'auto' });
+```
+
+Omission currently requires `php-static`, fixed `baseMode`, the adapter's `ssr`
+enabled, and a fully prerendered route whose inherited page options establish
+`csr = false` and SSR enabled. The adapter accepts only option-only `+layout.js/ts`
+and `+page.js/ts` modules with literal `csr`, `ssr`, `prerender`, or `trailingSlash`
+exports. Imports, loads, re-exports, computed options, layout resets, server
+modules in either language, and page/endpoint overlaps retain bridges. So do
+Kit-emitted data files and HTML containing a Kit bootstrap marker. These checks
+are deliberately conservative; `prerender = true` or `csr = false` alone is
+insufficient. Unsupported configurations retain their existing output.
+
+Eligible pages omit `__data.php`, `__action.php`, and adapter data templates.
+They keep a small `index.php` that serves GET, sends an empty HEAD response, and
+rejects other methods with 405 and `Allow: GET, HEAD`. Required runtime files,
+including `_runtime/compat.php`, remain. Bridge rewrites are removed when no
+bridges are generated; mixed builds rewrite only to existing bridge files.
+`js-ssr` retains its existing proxy/sidecar behavior and output.
+
+Eligibility is recalculated on every build. Adding a server module, load or CSR
+re-emits the normal files. Deploy the complete fresh output with your reviewed
+deployment process: uploading over an older deployment without removing stale
+files can leave obsolete bridges accessible. This option does not perform remote
+cleanup or establish acceptance for your Apache/Nginx host.
 
 ### Contributing to this adapter
 

@@ -3,18 +3,20 @@ import type { Builder, Route } from '../types.js';
 import { readFile, access } from 'fs/promises';
 import path from 'path';
 
-export function findRouteForNavPath(builder: Builder, navPath: string): Route | null {
+export function matchingRoutes(builder: Builder, navPath: string): Route[] {
 	// navPath is usually "/foo/" from builder.prerendered.pages.
 	// Some patterns match with/without trailing slash, so try both.
 	const withSlash = navPath.endsWith('/') ? navPath : `${navPath}/`;
 	const withoutSlash = navPath.endsWith('/') ? navPath.slice(0, -1) : navPath;
 
-	// pick the most specific (longest id) matching route
-	const matches = builder.routes
-		.filter((r) => r.pattern?.test(withSlash) || r.pattern?.test(withoutSlash))
-		.sort((a, b) => (b.id?.length ?? 0) - (a.id?.length ?? 0));
+	// Preserve Kit priority. A dynamic ID can be longer than a literal route.
+	return builder.routes.filter((r) => r.pattern?.test(withSlash) || r.pattern?.test(withoutSlash));
+}
 
-	return matches[0] ?? null;
+export function findRouteForNavPath(builder: Builder, navPath: string): Route | null {
+	const matches = matchingRoutes(builder, navPath);
+	const literal = navPath.replace(/\/$/, '') || '/';
+	return matches.find((route) => route.id === literal) ?? matches[0] ?? null;
 }
 
 function escapeRegexSegment(s: string) {

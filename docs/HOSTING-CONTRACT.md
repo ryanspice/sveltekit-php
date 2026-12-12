@@ -31,6 +31,7 @@ These option names are the 1.x public adapter surface. New options can be added 
 | Option | Accepted values | Contract |
 | --- | --- | --- |
 | `mode` | `'php-static'` or `'js-ssr'` | Selects generated runtime mode. |
+| `omitUnusedBridges` | `boolean` or `auto`, default `auto` | Automatic omission for proven no-CSR static pages in `php-static` with fixed base and adapter SSR enabled. Server modules, loads, unknown/computed options, resets, endpoint overlaps, Kit data/bootstrap output and other modes retain existing generation. See [eligibility and deployment requirements](../README.md#automatic-page-bridge-omission). Eligible documents allow GET/HEAD and reject other methods with 405 and `Allow: GET, HEAD`. |
 | `ssr` | `boolean` | Legacy/compatibility SSR toggle; prefer explicit `mode` for release claims. |
 | `out` | `string` | Output directory for generated PHP/static build files. |
 | `assets` | `string` | Asset output path when separate from `out`. |
@@ -51,6 +52,22 @@ The npm package export contract is:
 | `sveltekit-php/adapter` | `./adapter/index.js` |
 
 The package allowlist intentionally contains only runtime adapter code plus release/user documentation: `adapter/index.js`, `adapter/src/runtime/php-compat.php`, `LICENSE`, `README.md`, `package.json`, `docs/ADAPTER-FEATURE-CATALOG.md`, `docs/ADAPTER-LANDSCAPE.md`, `docs/ALPHA-LATEST-SVELTEKIT-AUDIT.md`, `docs/ALPHA-READINESS.md`, `docs/ALPHA-RELEASE-CHECKLIST.md`, `docs/DEV-ADAPTER-BOUNDARY.md`, `docs/HOSTING-CONTRACT.md`, `docs/REMOTE-FUNCTIONS-ALPHA-POLICY.md`, `docs/recipes/composer-bootstrap.md`, and `docs/recipes/wordpress.md`.
+
+## Inline hydration data selection
+
+In `php-static`, PHP data embedding targets the array/object literal supplied to
+SvelteKit's inline `.start(..., options)` call with `node_ids` and `data` fields.
+Mode detection and replacement use the same selected bootstrap. Visible code
+samples, unrelated data variables, fetched JSON scripts, comments, raw-text
+elements, external scripts and inert templates are not replacement targets.
+Unrecognized or ambiguous bootstraps are left unchanged rather than guessing.
+
+This is a build-time correctness boundary, not a general HTML or JavaScript
+sanitizer. It does not change `__data.json`, action envelopes, bridge-omission
+eligibility or `js-ssr` delivery. Kit's split, single and inline start-call forms
+are covered by focused fixtures; actual browser and host acceptance remain
+separate checks. The primary contracts are [Kit loading data](https://svelte.dev/docs/kit/load)
+and [writing adapters](https://svelte.dev/docs/kit/writing-adapters).
 
 ## Streaming and deferred data boundary
 
@@ -78,9 +95,10 @@ The current source candidate implements these controls:
 | `SK_TRUSTED_PROXY_HEADERS` | Trust `X-Forwarded-Proto`, `X-Forwarded-Host`, and `X-Forwarded-For` from an allowed peer. | Disabled; only exact `true` opts in. |
 | `SK_TRUSTED_PROXY_IPS` | Comma-separated exact immediate-peer addresses. | `127.0.0.1,::1`; no CIDR expansion. Still requires the opt-in above. |
 | `SK_XFF_DEPTH` | Select client address from the right of a trusted `X-Forwarded-For` chain. | `1`; configure for the real trusted chain. |
-| `SK_BODY_SIZE_LIMIT` | Maximum buffered request body bytes for PHP actions and non-read Node sidecar requests. | `10485760` (10 MiB), positive integer. Configure separately in each process. |
+| `SK_BODY_SIZE_LIMIT` | Maximum buffered request body bytes for PHP actions, PHP API endpoints and non-read Node sidecar requests. | `10485760` (10 MiB), positive integer. Configure separately in each process. |
 | `MAX_BODY_BYTES` | Existing PHP-to-Node proxy request limit. | `10485760` (10 MiB). Separate from `SK_BODY_SIZE_LIMIT`; set both deliberately when changing the proxy/sidecar cap. |
-| `SK_ALLOW_MISSING_ORIGIN` | Permit a PHP action POST with no Origin header for an explicitly reviewed machine client. | Disabled; only `1` permits absent Origin. Null or mismatched origins still fail. |
+| `SK_ALLOW_MISSING_ORIGIN` | Permit a PHP action request with no Origin header (POST, PUT, PATCH or DELETE) for an explicitly reviewed machine client. | Disabled; only `1` permits absent Origin. Null or mismatched origins still fail. |
+| `SK_DEBUG_PAYLOAD_FILE` | Opt-in file that receives the hydration payload dump when `SK_DEBUG` is enabled. | Unset by default, so nothing is written. Set an absolute path outside every document root; the runtime no longer writes `debug_payload.json` into the request directory. |
 
 PHP action checks run before user handler includes for ordinary, named, enhanced and direct shim POSTs. Missing, literal `null`, malformed and cross-origin headers are rejected by default. This is a CSRF boundary; consumers still own authentication, authorization and input validation. The PHP proxy replaces inbound forwarding headers, validates a loopback sidecar URL, and preserves the configured public origin. The Node listener discards untrusted forwarding headers. Arbitrary protocol/host/address header-name overrides are not implemented.
 
@@ -125,7 +143,7 @@ PHP request body limits are controlled partly outside the adapter.
 | `upload_max_filesize` | PHP config | Caps individual uploaded files. |
 | `max_input_vars` | PHP config | Caps parsed form variables. |
 | `memory_limit` | PHP config | Caps memory available while parsing/serializing. |
-| `SK_BODY_SIZE_LIMIT` | PHP actions / Node sidecar | Bounds declared and readable raw action/non-read sidecar bodies; rejects oversize requests with 413 before dispatch. |
+| `SK_BODY_SIZE_LIMIT` | PHP actions / PHP API endpoints / Node sidecar | Bounds declared and readable raw action, endpoint and non-read sidecar bodies; rejects oversize requests with 413 before dispatch. Multipart uploads are additionally capped by PHP's `post_max_size`, so keep `post_max_size` at or below the body limit you intend to allow. |
 
 Set conservative web-server and PHP limits as well. PHP may parse multipart uploads before application code runs; these adapter limits do not replace ingress, `post_max_size`, `upload_max_filesize`, execution-time or memory limits. Standalone `+server.php` endpoint wrappers do not apply `SK_BODY_SIZE_LIMIT`; their consumers and ingress must enforce appropriate limits. The PHP proxy uses its existing `MAX_BODY_BYTES` setting; `SK_BODY_SIZE_LIMIT` does not configure that layer. Sidecar request bodies are buffered within the cap; response streaming remains supported.
 

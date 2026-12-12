@@ -101,6 +101,21 @@ async function post(
 	});
 }
 
+describe('PHP proxy path forwarding', () => {
+	it('forwards a leading double slash to the sidecar as a single-slash path', async () => {
+		const f = await proxyFixture();
+		// POST with the canonical origin: the capture sidecar cannot build a Request for GET bodies.
+		const response = await fetch(f.origin + '//probe/raw/x', {
+			method: 'POST',
+			headers: { 'Content-Type': 'text/plain', Origin: f.origin },
+			body: 'probe'
+		});
+		const text = await response.text();
+		expect(response.status, text).toBe(200);
+		expect(JSON.parse(text).url).toBe('/probe/raw/x');
+	});
+});
+
 describe('PHP multipart proxy forwarding', () => {
 	for (const transport of transports) {
 		for (const base of ['', '/sites/demo']) {

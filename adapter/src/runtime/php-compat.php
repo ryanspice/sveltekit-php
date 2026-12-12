@@ -230,9 +230,11 @@ final class SK_FetchResponse {
 	}
 }
 
-function sk_fetch_error_response(string $message): SK_FetchResponse {
-	sk_debug_log('sk_fetch failed: '.$message);
-	return new SK_FetchResponse(0, ['x-sveltekit-php-fetch-error: '.$message], '');
+// The response header carries only a fixed category so transport details (hosts, cURL messages)
+// cannot leak if app code forwards headers; the detail is logged when debugging is enabled.
+function sk_fetch_error_response(string $category, string $detail = ''): SK_FetchResponse {
+	sk_debug_log('sk_fetch failed: '.($detail !== '' ? $detail : $category));
+	return new SK_FetchResponse(0, ['x-sveltekit-php-fetch-error: '.$category], '');
 }
 
 function sk_fetch_with_curl(string $input, string $method, array $headerLines, $body, int $timeoutMs): ?SK_FetchResponse {
@@ -242,7 +244,7 @@ function sk_fetch_with_curl(string $input, string $method, array $headerLines, $
 
 	$curl = curl_init($input);
 	if ($curl === false) {
-		return sk_fetch_error_response('curl_init failed');
+		return sk_fetch_error_response('transport-failed', 'curl_init failed');
 	}
 
 	curl_setopt($curl, CURLOPT_RETURNTRANSFER, true);
@@ -260,7 +262,7 @@ function sk_fetch_with_curl(string $input, string $method, array $headerLines, $
 	if ($raw === false) {
 		$error = curl_error($curl) ?: 'curl_exec failed';
 		curl_close($curl);
-		return sk_fetch_error_response($error);
+		return sk_fetch_error_response('transport-failed', $error);
 	}
 
 	$status = (int)curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
@@ -320,10 +322,10 @@ function sk_fetch(string $input, array $init = []): SK_FetchResponse {
 		}
 
 		if (!$allowUrlFopen) {
-			return sk_fetch_error_response('allow_url_fopen is disabled and the curl extension is unavailable');
+			return sk_fetch_error_response('transport-unavailable', 'allow_url_fopen is disabled and the curl extension is unavailable');
 		}
 
-		return sk_fetch_error_response('file_get_contents failed and the curl extension is unavailable');
+		return sk_fetch_error_response('transport-unavailable', 'file_get_contents failed and the curl extension is unavailable');
 	}
 
 	$status = 0;

@@ -120,6 +120,19 @@ echo 'passed';
 		expect(safe).toBe('passed');
 	});
 
+	it('bounds endpoint request bodies by SK_BODY_SIZE_LIMIT before dispatch', () => {
+		const oversized = runSecurityProbe(
+			`
+register_shutdown_function(function () { echo ':' . http_response_code(); });
+$_SERVER['CONTENT_LENGTH'] = '999999999';
+sk_read_limited_body();
+echo 'body read';
+`,
+			{ SK_BODY_SIZE_LIMIT: '4' }
+		);
+		expect(oversized).toBe('Payload Too Large:413');
+	});
+
 	it('still enforces the body limit on state-changing methods', () => {
 		const unsafe = runSecurityProbe(
 			`

@@ -348,7 +348,9 @@ describe('runtime hardening templates', () => {
 	it('documents action raw-body fallback and serializer cycle guards in generated templates', () => {
 		const templates = fs.readFileSync(path.resolve('adapter/src/runtime/php-templates.ts'), 'utf8');
 		expect(templates).toContain('sk_action_parse_body');
-		expect(templates).toContain("file_get_contents('php://input')");
+		expect(templates).toContain(
+			"file_get_contents('php://input', false, null, 0, (int)$limit + 1)"
+		);
 		expect(templates).toContain("'rawBody' => sk_action_raw_body()");
 		expect(templates).toContain('Possible cyclic or too-deep JSON value');
 		expect(templates).toContain('Cannot serialize cyclic object graph');

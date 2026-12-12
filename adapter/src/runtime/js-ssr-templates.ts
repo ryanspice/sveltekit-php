@@ -369,8 +369,9 @@ $method = $_SERVER['REQUEST_METHOD'];
 if (!in_array($method, ['GET', 'HEAD', 'OPTIONS'], true)) {
     sk_check_action_origin();
 }
-$uri = $_SERVER['REQUEST_URI'];
-$path = parse_url(preg_replace('#^/+#', '/', (string)$uri), PHP_URL_PATH);
+// Collapse leading slashes before forwarding: the sidecar would otherwise read "//host/..." as an authority.
+$uri = preg_replace('#^/+#', '/', (string)$_SERVER['REQUEST_URI']);
+$path = parse_url($uri, PHP_URL_PATH);
 $hasBody = !in_array($method, ['GET', 'HEAD'], true);
 $contentLengthHeader = $_SERVER['CONTENT_LENGTH'] ?? null;
 $contentLength = is_numeric($contentLengthHeader) ? (int)$contentLengthHeader : null;
@@ -752,11 +753,11 @@ if (sk_prefers_html($accept)) {
  */
 ${negotiationLogic}
 require_once __DIR__ . '/${serverFilePath}';
-
-// Helper to access request body
+${getPhpRequestSecurity()}
+// Helper to access request body (bounded by SK_BODY_SIZE_LIMIT)
 if (!function_exists('sk_request_body')) {
 function sk_request_body(): string {
-    return file_get_contents('php://input') ?: '';
+    return sk_read_limited_body();
 }
 }
 

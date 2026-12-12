@@ -1,4 +1,5 @@
 import type { Builder, Route } from '../types.js';
+export declare function matchingRoutes(builder: Builder, navPath: string): Route[];
 export declare function findRouteForNavPath(builder: Builder, navPath: string): Route | null;
 export declare function compilePhpRouteMatcher(routeId: string): {
     phpRegex: string;

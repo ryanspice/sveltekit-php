@@ -12,13 +12,14 @@ import {
 import { normalizePhpHandlerSource } from './utils/php-handlers.js';
 import {
 	findRouteForNavPath,
+	matchingRoutes,
 	buildLayoutChainCandidates,
 	compilePhpRouteMatcher,
 	generateRouteManifest,
 	readTrailingSlashFromRoute,
 	type RouteManifestEntry
 } from './utils/routing.js';
-import { detectInlineDataModeFromHtml, replaceInlineConstData } from './utils/html.js';
+import { rewriteInlineData } from './utils/html.js';
 import { cleanBuildDirectory, exists } from './utils/fs.js';
 import {
 	getDataPhp,
@@ -34,6 +35,7 @@ import { getHtaccess } from './runtime/htaccess-templates.js';
 import type { AdapterMode, AdapterOptions } from './types.js';
 import type { Adapter } from '@sveltejs/kit';
 import { normalizeBuilder } from './utils/builder.js';
+import { canOmitPageBridges, getBridgeFreePageGuard } from './utils/bridges.js';
 import {
 	normalizeAdapterOptions,
 	normalizeBasePathOption,
@@ -49,7 +51,7 @@ import {
 } from './utils/guards.js';
 import type { ResolvedBuildIdentityContract } from './utils/guards.js';
 
-const ADAPTER_VERSION = '1.1.0-alpha.0';
+const ADAPTER_VERSION = '1.1.0-alpha.1';
 
 function buildStamp(
 	mode: AdapterMode,
@@ -83,6 +85,7 @@ export default function sveltekitPhpAdapter(options: AdapterOptions = {}): Adapt
 		out = './build',
 		assets = './build',
 		precompress = false,
+		omitUnusedBridges = 'auto',
 		fallback,
 		strict = true,
 		baseMode,
@@ -199,6 +202,12 @@ export default function sveltekitPhpAdapter(options: AdapterOptions = {}): Adapt
 			};
 
 			builder.log.minor(`Adapting for mode: ${mode}`);
+			if (omitUnusedBridges === true && (mode !== 'php-static' || baseMode !== 'fixed' || !ssr)) {
+				builder.log.warn(
+					'omitUnusedBridges retains bridges outside php-static with fixed baseMode and ssr enabled.'
+				);
+			}
+			let emittedPageBridges = false;
 			builder.log.minor('Cleaning output/temp');
 			await assertRemoteFunctionsUnsupported(builder);
 			validateReservedRouteIds(builder.routes, strict, builder);
@@ -739,7 +748,6 @@ export default function sveltekitPhpAdapter(options: AdapterOptions = {}): Adapt
 				candidates.push(path.join(htmlDir, '__data.json'));
 
 				let html = await readFile(htmlFs, 'utf8');
-				const inlineMode = detectInlineDataModeFromHtml(html);
 				const injectBaseHref = (html: string, basePath: string) => {
 					if (baseMode === 'auto') {
 						// Remove existing base tag if present to allow PHP injection
@@ -817,6 +825,29 @@ export default function sveltekitPhpAdapter(options: AdapterOptions = {}): Adapt
 				html = injectBaseHref(html, basePath);
 				html = rewriteAssetUrls(html);
 				html = patchBootConfig(html);
+				const inlineData = rewriteInlineData(html);
+				const inlineMode = inlineData?.mode ?? 'unknown';
+
+				if (
+					omitUnusedBridges &&
+					mode === 'php-static' &&
+					matchingRoutes(builder, routePath).length === 1 &&
+					ssr &&
+					baseMode === 'fixed' &&
+					!html.includes('__sveltekit_') &&
+					!(await Promise.all(candidates.map(exists))).some(Boolean) &&
+					(await canOmitPageBridges(route, routesBaseFs))
+				) {
+					// Keep a tiny PHP document for method enforcement, including direct hits.
+					// Pages with Kit-emitted data output retain the existing bridge path.
+					targetDir = path.join(prerenderedRoot, stripLeadingSlash(navPath));
+					builder.mkdirp(targetDir);
+					const targetPhp = path.join(targetDir, 'index.php');
+					await writeFile(targetPhp, getBridgeFreePageGuard() + html, 'utf8');
+					if (htmlFs !== targetPhp) await builder.rimraf(htmlFs);
+					builder.log.minor('Omitted unused page bridges: ' + navPath);
+					continue;
+				}
 
 				let templateJsonFs: string | null = null;
 				let templateJson = '{"type":"data","nodes":[]}';
@@ -967,18 +998,14 @@ export default function sveltekitPhpAdapter(options: AdapterOptions = {}): Adapt
 
 				await writeFile(path.join(dataDir, '__data.php'), dataPhp, 'utf8');
 				await writeFile(path.join(dataDir, '__action.php'), actionPhp, 'utf8');
+				emittedPageBridges = true;
 
 				// Patch HTML to PHP
 				if (ssr) {
 					debug(`DEBUG: SSR is enabled for ${navPath}. Converting HTML to PHP.`);
 					// Detect if the page has inline data (meaning it was SSR'd with data)
-					const replaced = replaceInlineConstData(html);
-
-					if (replaced) {
-						// Detect how data is inlined (SvelteKit 1.0 vs 2.0 styles vary, plus `inlineBody` option)
-						const inlineMode = detectInlineDataModeFromHtml(html); // 'nodes' | 'payload' | 'unknown'
-
-						html = replaced;
+					if (inlineData) {
+						html = inlineData.html;
 
 						html = html.replace(
 							/<script>__sveltekit_[A-Za-z0-9_]+\.resolve\([\s\S]*?<\/script>\s*/g,
@@ -1773,6 +1800,7 @@ if (is_file($fallback_200)) {
 
 					await writeFile(path.join(outDirForRoute, '__data.php'), dataPhp, 'utf8');
 					await writeFile(path.join(outDirForRoute, '__action.php'), actionPhp, 'utf8');
+					emittedPageBridges = true;
 				}
 
 				// 4.5) Handle API endpoints (+server.php, +server.js, +server.ts)
@@ -2237,7 +2265,8 @@ if (sk_prefers_html($accept)) {
 					basePath || '',
 					precompress,
 					'router.php',
-					trailingSlash
+					trailingSlash,
+					omitUnusedBridges ? (emittedPageBridges ? 'existing' : false) : true
 				);
 				await writeFile(path.join(outDir, '.htaccess'), htaccess.trim(), 'utf8');
 

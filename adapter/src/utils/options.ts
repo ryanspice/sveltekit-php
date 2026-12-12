@@ -152,6 +152,9 @@ export function normalizeAdapterOptions(options: AdapterOptions = {}): AdapterOp
 	assertBoolean(options.ssr, 'ssr');
 	assertBoolean(options.precompress, 'precompress');
 	assertBoolean(options.strict, 'strict');
+	if (options.omitUnusedBridges !== 'auto') {
+		assertBoolean(options.omitUnusedBridges, 'omitUnusedBridges');
+	}
 	assertOptionalString(options.out, 'out');
 	assertOptionalString(options.assets, 'assets');
 

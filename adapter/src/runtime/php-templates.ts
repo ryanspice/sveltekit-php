@@ -708,8 +708,10 @@ function sk_build_embed_data(string $routeid, array $loadFns, string $templateJs
 	}
 
 	$json = sk_json_encode($outputPayload);
-	if (sk_debug_enabled()) {
-		file_put_contents('debug_payload.json', $json . "\n", FILE_APPEND);
+	// Debug dumps are opt-in and go only to an operator-chosen file (SK_DEBUG_PAYLOAD_FILE, outside the document root).
+	$debugPayloadFile = getenv('SK_DEBUG_PAYLOAD_FILE');
+	if (sk_debug_enabled() && is_string($debugPayloadFile) && $debugPayloadFile !== '') {
+		file_put_contents($debugPayloadFile, $json . "\n", FILE_APPEND);
 	}
 
 	// Replace deferred placeholders with JS calls
@@ -1308,12 +1310,11 @@ function sk_extract_params(string $request_uri, string $base, string $regex, arr
 }
 }
 
-$__SK_RAW_BODY = null;
+${getPhpRequestSecurity()}
 if (!function_exists('sk_request_body')) {
 function sk_request_body(): string {
-	global $__SK_RAW_BODY;
-	if ($__SK_RAW_BODY === null) $__SK_RAW_BODY = file_get_contents('php://input') ?: '';
-	return $__SK_RAW_BODY;
+	// Bounded by SK_BODY_SIZE_LIMIT (413 before dispatch); the result is cached per request.
+	return sk_read_limited_body();
 }
 }
 

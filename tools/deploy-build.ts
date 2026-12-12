@@ -180,17 +180,32 @@ async function run(
 	});
 }
 
+// Private adapter area. Matches Windows alias forms such as "_protected." and "_protected ".
+function isPrivateDirName(name: string): boolean {
+	return name.replace(/[. ]+$/, '').toLowerCase() === '_protected';
+}
+
 async function walkFiles(rootAbs: string): Promise<string[]> {
 	const out: string[] = [];
+	let skipped = 0;
 	async function rec(dirAbs: string) {
 		const ents = await fs.readdir(dirAbs, { withFileTypes: true });
 		for (const e of ents) {
 			const pAbs = path.join(dirAbs, e.name);
-			if (e.isDirectory()) await rec(pAbs);
-			else if (e.isFile()) out.push(pAbs);
+			if (e.isDirectory()) {
+				if (isPrivateDirName(e.name)) {
+					skipped++;
+					continue;
+				}
+				await rec(pAbs);
+			} else if (e.isFile()) out.push(pAbs);
 		}
 	}
 	await rec(rootAbs);
+	if (skipped > 0)
+		console.log(
+			`Excluded ${skipped} private director${skipped === 1 ? 'y' : 'ies'} (_protected) from the deploy manifest.`
+		);
 	return out;
 }
 
