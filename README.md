@@ -8,7 +8,7 @@ PHP hosting is widely available, and many sites already have PHP endpoints, form
 
 The interesting engineering work lives at the boundary: matching routes, protecting server files, preserving cookies and base paths, and producing a package consumers can verify. The fixtures and hosting contract make those choices inspectable.
 
-**Current status:** local `1.1.0-alpha.2` candidate, unpublished. October 23 registry inspection found only `latest → 1.0.1`, with no `alpha` tag. Private sidecar output, PHP action-origin checks, and sidecar proxy/body boundaries are implemented in source. The working tree contains a Kit 3 development-app migration candidate; final multipart, generated-artifact and browser acceptance remain pending. See the [migration receipt](docs/security/kit3-migration-20261025.md) and earlier [security implementation receipt](docs/security/implementation-20261023.md). Hosted proof and publication remain open.
+**Current status:** local `1.1.0-alpha.3` candidate, unpublished. October 23 registry inspection found only `latest → 1.0.1`, with no `alpha` tag. Private sidecar output, PHP action-origin checks, and sidecar proxy/body boundaries are implemented in source. The working tree contains a Kit 3 development-app migration candidate; final multipart, generated-artifact and browser acceptance remain pending. See the [migration receipt](docs/security/kit3-migration-20261025.md) and earlier [security implementation receipt](docs/security/implementation-20261023.md). Hosted proof and publication remain open.
 
 ## Choose the host you actually need
 
@@ -49,7 +49,7 @@ For contributors and coding agents, begin with [INTENT.md](INTENT.md) and [AGENT
 
 This project implements a **SvelteKit adapter for PHP**, allowing you to deploy SvelteKit applications to standard PHP hosting environments (Apache, Nginx, Shared Hosting) while maintaining a modern development experience.
 
-Current package track: `1.1.0-alpha.2`. See [SvelteKit 2/3 compatibility and CoS integration](docs/SVELTEKIT-3-COMPATIBILITY.md).
+Current package track: `1.1.0-alpha.3`. See [SvelteKit 2/3 compatibility and CoS integration](docs/SVELTEKIT-3-COMPATIBILITY.md).
 
 ## Working in this repository
 
@@ -107,7 +107,7 @@ Mode choice:
 
 ### Select a source-candidate package
 
-Build and verify this checkout, then use a reviewed local package tarball in a disposable consumer. The October 23 registry has no `alpha` dist-tag; publication and hosted acceptance are still required. The published `1.0.1` package and this `1.1.0-alpha.2` source candidate have different evidence. The [compatibility guide](docs/SVELTEKIT-3-COMPATIBILITY.md) documents the packed-consumer fixture workflow.
+Build and verify this checkout, then use a reviewed local package tarball in a disposable consumer. The October 23 registry has no `alpha` dist-tag; publication and hosted acceptance are still required. The published `1.0.1` package and this `1.1.0-alpha.3` source candidate have different evidence. The [compatibility guide](docs/SVELTEKIT-3-COMPATIBILITY.md) documents the packed-consumer fixture workflow.
 
 For SvelteKit 2, configure `svelte.config.js` (Kit 3 uses `sveltekit({ adapter: adapter() })` in `vite.config.js`; see the compatibility guide):
 
@@ -196,6 +196,19 @@ re-emits the normal files. Deploy the complete fresh output with your reviewed
 deployment process: uploading over an older deployment without removing stale
 files can leave obsolete bridges accessible. This option does not perform remote
 cleanup or establish acceptance for your Apache/Nginx host.
+
+### Shared runtime layout in alpha.3
+
+Ship the generated `_runtime` directory with the matching entry points. The adapter
+writes one `api.php` for PHP endpoints. Hydrated pages share `bootstrap.php` and
+`footer.php`. Their HTML and navigation responses now use the same payload in
+`__data.php`. The footer is loaded only when there are deferred values.
+The build no longer emits a second `__data.template.json` file for each page.
+
+Prerendered pages that need data but have no PHP server modules keep a tiny
+`__action.php` compatibility entry. Safe methods return 405 without executing
+page code. POST requests still use the origin and size checks, and a missing
+action still returns the expected 404 envelope. This preserves existing rewrites.
 
 ### Contributing to this adapter
 

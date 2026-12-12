@@ -1300,7 +1300,9 @@ if (substr($uri, -strlen($action_suffix)) === $action_suffix) {
 // We use stripped URI but reconstructed path including base.
 $nested_path = __DIR__ . ($base === '/' ? '' : $base) . $uri;
 $nested_real = router_safe_path($root, $nested_path);
-if ($uri !== '/' && $nested_real !== null) {
+// A grouped or optional-language route can produce a concrete index
+// without a literal root manifest entry. Resolve only the exact mounted directory.
+if ($nested_real !== null) {
 	if (is_file($nested_real)) {
 		$ext = pathinfo($nested_real, PATHINFO_EXTENSION);
 
@@ -1787,7 +1789,7 @@ function sk_validate_action_origin(): void {
 }
 `;
 }
-function getBridgeRuntime() {
+function getBridgeRuntime(inline = true) {
   return {
     "request.php": `<?php
 declare(strict_types=1);
@@ -1816,7 +1818,8 @@ if (!defined('SK_HARDENED')) {
 }
 `,
     "data.php": getSharedDataPhp(),
-    "action.php": getSharedActionPhp()
+    "action.php": getSharedActionPhp(),
+    ...inline ? { "bootstrap.php": getSharedBootstrapPhp(), "footer.php": getSharedFooterPhp() } : {}
   };
 }
 function requestGuard(relToRoot) {
@@ -1829,13 +1832,10 @@ declare(strict_types=1);
 ${requestGuard(relToRoot)}
 sk_init_page_runtime();
 require_once __DIR__ . '/${relToRoot}_runtime/compat.php';
-// Define relative path to root for runtime base detection
 if (!defined('SK_REL_TO_ROOT')) {
 	define('SK_REL_TO_ROOT', '${relToRoot}');
 }
 
-// Allow env override for base path (e.g. for different dev/prod paths)
-// Fallback to build-time base
 if (!defined('SK_BASE_PATH')) {
 	define('SK_BASE_PATH', getenv('SK_BASE_PATH') ?: '${base}');
 }
@@ -1850,7 +1850,7 @@ ${includes.join(`
 `)}
 
 if (!defined('SK_PAGE_APP_ID')) define('SK_PAGE_APP_ID', 'PLACEHOLDER_APP_ID');
-if (basename($_SERVER['SCRIPT_FILENAME']) === '__data.php') {
+if (isset($skPageDirectory) || basename($_SERVER['SCRIPT_FILENAME']) === '__data.php') {
 	$skPageTemplate = 'PLACEHOLDER_TEMPLATE_B64';
 	$skPageLoads = PLACEHOLDER_LOAD_FNS;
 	$skPageRoute = PLACEHOLDER_ROUTE_ID;
@@ -2483,6 +2483,12 @@ if (basename($_SERVER['SCRIPT_FILENAME']) === '__data.php') {
 }
 `;
 }
+function getMissingActionPhp(relToRoot = "./") {
+  return `<?php
+$skMissingActionDirectory = __DIR__;
+require __DIR__ . '/${relToRoot}_runtime/action.php';
+`;
+}
 function getActionPhp(includes, routeId, pagePrefix, relToRoot = "./") {
   return `<?php
 declare(strict_types=1);
@@ -2499,6 +2505,16 @@ require __DIR__ . '/${relToRoot}_runtime/action.php';
 function getSharedActionPhp() {
   return `<?php
 declare(strict_types=1);
+if (isset($skMissingActionDirectory)) {
+    if (in_array($_SERVER['REQUEST_METHOD'] ?? 'GET', ['GET','HEAD','OPTIONS'], true)) {
+        http_response_code(405);
+        exit('Method Not Allowed');
+    }
+    // This import also validates Origin and enforces the request size limit.
+    require_once $skMissingActionDirectory . '/__data.php';
+    $skActionPrefix = '';
+    $skActionRoute = '';
+}
 if (!isset($skActionPrefix, $skActionRoute)) { http_response_code(404); exit; }
 // Helper for SvelteKit fail()
 if (!function_exists('sk_fail')) {
@@ -2764,31 +2780,32 @@ try {
 }
 `;
 }
-function getBootstrapPhp(routeId, loadFns, templateJson, inlineMode, requirePrefix = "") {
-  const templateB64 = Buffer.from(templateJson, "utf8").toString("base64");
+function getBootstrapPhp(requirePrefix = "", relToRoot = "./") {
   return `<?php
-require_once __DIR__ . '${requirePrefix}/__data.php';
-
+$skPageDirectory = __DIR__ . '${requirePrefix}';
+require_once $skPageDirectory . '/__data.php';
+require __DIR__ . '/${relToRoot}_runtime/bootstrap.php';
+?>`;
+}
+function getSharedBootstrapPhp() {
+  return `<?php
+if (!defined('SK_PAGE_APP_ID') || !isset($skPageDirectory, $skPageTemplate)) { http_response_code(404); exit; }
 ini_set('output_buffering', '0');
 ini_set('zlib.output_compression', '0');
 ini_set('implicit_flush', '1');
 while (ob_get_level()) ob_end_flush();
 
-// Handle Actions (POST)
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    sk_debug_log("DEBUG: index.php handling POST for " . $_SERVER['REQUEST_URI']);
-    if (file_exists(__DIR__ . '${requirePrefix}/__action.php')) {
-        require __DIR__ . '${requirePrefix}/__action.php';
-    } else {
-        sk_debug_log("DEBUG: __action.php not found in " . __DIR__ . '${requirePrefix}');
-    }
+    require $skPageDirectory . '/__action.php';
+} elseif (!in_array($_SERVER['REQUEST_METHOD'] ?? 'GET', ['GET','HEAD'], true)) {
+    http_response_code(405);
+    header('Allow: GET, HEAD');
+    exit('Method Not Allowed');
 }
-
-$routeId = ${JSON.stringify(routeId)};
-$loadFns = ${loadFns};
-$templateJson = base64_decode('${templateB64}');
-$inlineMode = ${JSON.stringify(inlineMode)};
-
+$routeId = $skPageRoute;
+$loadFns = $skPageLoads;
+$templateJson = base64_decode($skPageTemplate);
+$inlineMode = $skPageMode;
 // Build data with streaming support
 list($data, $sk_deferreds) = sk_build_embed_data($routeId, $loadFns, $templateJson, $inlineMode, true);
 
@@ -2797,8 +2814,12 @@ sk_debug_log("DEBUG: dataPayload=" . substr($dataPayload, 0, 500));
 
 ?>`;
 }
-function getFooterPhp(appId) {
+function getFooterPhp(relToRoot = "./") {
+  return `<?php if (!empty($sk_deferreds)) require __DIR__ . '/${relToRoot}_runtime/footer.php'; ?>`;
+}
+function getSharedFooterPhp() {
   return `<?php
+if (!defined('SK_PAGE_APP_ID') || !isset($skPageDirectory)) { http_response_code(404); exit; }
 // Footer to handle streaming
 // Flush HTML
 while (ob_get_level()) ob_end_flush();
@@ -2818,7 +2839,7 @@ if (!empty($sk_deferreds)) {
 		// For now, we use simple JSON encoding to avoid the need for unflattening on the client.
 		$serialized = sk_json_encode($data);
 
-		echo '<script>if(typeof ${appId} !== "undefined") { ${appId}.resolve('.$id. ', () => ['.$serialized.', null]); } else { globalThis.console.error("App ID undefined: ${appId}"); }</script>';
+		echo '<script>if(typeof '.SK_PAGE_APP_ID.' !== "undefined") { '.SK_PAGE_APP_ID.'.resolve('.$id. ', () => ['.$serialized.', null]); } else { globalThis.console.error("App ID undefined: '.SK_PAGE_APP_ID.'"); }</script>';
 		flush();
 	}
 }
@@ -2829,15 +2850,17 @@ function getMinimalBootstrapPhp(requirePrefix = "", relToRoot = "./") {
 if (!in_array($_SERVER['REQUEST_METHOD'] ?? 'GET', ['GET','HEAD','OPTIONS'], true)) {
 	${requestGuard(relToRoot)}
 }
-// Minimal bootstrap for actions only (SSR=false or no data)
-// Keep GET/HEAD page requests on the generated HTML shell; delegate only action posts.
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && file_exists(__DIR__ . '${requirePrefix}/__action.php')) {
-		require __DIR__ . '${requirePrefix}/__action.php';
-	}
+    require __DIR__ . '${requirePrefix}/__action.php';
+} elseif (!in_array($_SERVER['REQUEST_METHOD'] ?? 'GET', ['GET','HEAD'], true)) {
+    http_response_code(405);
+    header('Allow: GET, HEAD');
+    exit('Method Not Allowed');
+}
 ?>
 `;
 }
-function getApiPhp(includes, prefix, base, routeRegex, routeParamMapPhp, compatRel = "./_runtime/compat.php", relToRoot = "./") {
+function getApiPhp(includes, prefix, base, routeRegex, routeParamMapPhp, compatRel = "./_runtime/compat.php", relToRoot = compatRel.replace(/_runtime\/compat\.php$/, "")) {
   return `<?php
 /**
  * Generated by sveltekit-php
@@ -2847,7 +2870,6 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/${compatRel}';
 
-// Define relative path to root for runtime base detection
 if (!defined('SK_REL_TO_ROOT')) {
 	define('SK_REL_TO_ROOT', '${relToRoot}');
 }
@@ -2860,6 +2882,14 @@ const SK_ROUTE_PARAM_MAP = ${routeParamMapPhp};
 ${includes.join(`
 `)}
 
+const SK_API_PREFIX = ${phpArrayString(prefix)};
+require __DIR__ . '/${relToRoot}_runtime/api.php';
+`;
+}
+function getSharedApiPhp() {
+  return `<?php
+declare(strict_types=1);
+if (!defined('SK_API_PREFIX')) { http_response_code(404); exit; }
 if (!function_exists('sk_json_encode')) {
 function sk_json_encode($value): string {
 	$json = json_encode(
@@ -2997,7 +3027,7 @@ function sk_api_param(): array {
 		'cookies' => new SK_Cookies($_COOKIE),
 		'params' => sk_extract_params($_SERVER['REQUEST_URI'] ?? '', SK_BASE_PATH, SK_ROUTE_REGEX, SK_ROUTE_PARAM_MAP),
 		'route' => (object)[
-			'id' => '${prefix}'
+			'id' => SK_API_PREFIX
 		],
 		'locals' => &$locals,
 		'depends' => function(...$deps) {
@@ -3011,12 +3041,12 @@ function sk_api_param(): array {
 }
 
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
-$fn_name = '${prefix}_'.$method;
+$fn_name = SK_API_PREFIX.'_'.$method;
 
 if (!function_exists($fn_name)) {
 	// HEAD fallback to GET
-	if ($method === 'HEAD' && function_exists('${prefix}_GET')) {
-		$fn_name = '${prefix}_GET';
+	if ($method === 'HEAD' && function_exists(SK_API_PREFIX.'_GET')) {
+		$fn_name = SK_API_PREFIX.'_GET';
 	} else {
 		http_response_code(405);
 		exit;
@@ -4610,7 +4640,7 @@ function assertSafeBuildTarget(target, label, routesRoot) {
 }
 
 // adapter/src/index.ts
-var ADAPTER_VERSION = "1.1.0-alpha.2";
+var ADAPTER_VERSION = "1.1.0-alpha.3";
 function buildStamp(mode, basePath, buildIdentity) {
   return {
     mode,
@@ -4749,6 +4779,16 @@ function sveltekitPhpAdapter(options = {}) {
         builder.log.warn("omitUnusedBridges retains bridges outside php-static with fixed baseMode and ssr enabled.");
       }
       let emittedPageBridges = false;
+      let emittedInlinePage = false;
+      let emittedApi = false;
+      async function emitRuntime() {
+        const modules = emittedPageBridges ? getBridgeRuntime(emittedInlinePage) : {};
+        if (emittedApi)
+          modules["api.php"] = getSharedApiPhp();
+        for (const [filename, source] of Object.entries(modules)) {
+          await writeFile(path6.join(outDir, "_runtime", filename), source, "utf8");
+        }
+      }
       builder.log.minor("Cleaning output/temp");
       await assertRemoteFunctionsUnsupported(builder);
       validateReservedRouteIds(builder.routes, strict, builder);
@@ -5240,8 +5280,6 @@ function sveltekitPhpAdapter(options = {}) {
           const nodes = new Array(nodeCount).fill(null);
           const synthTemplate = { type: "data", nodes };
           templateJson = JSON.stringify(synthTemplate);
-          const synthPath = path6.join(htmlDir, "__data.template.json");
-          await writeFile(synthPath, templateJson);
         }
         if (nodeCount === 0) {
           const nodeIdsMatch = html.match(/node_ids:\s*\[([\d,\s]+)\]/);
@@ -5274,7 +5312,7 @@ function sveltekitPhpAdapter(options = {}) {
         const appHashMatch = html.match(/__sveltekit_(\w+)/);
         const appHash = appHashMatch ? `__sveltekit_${appHashMatch[1]}` : "__sveltekit_unknown";
         const dataPhp = getDataPhp(includes, basePath, relToRoot).replace("PLACEHOLDER_ROUTE_ID", () => phpArrayString(navPath)).replace("PLACEHOLDER_TEMPLATE_B64", Buffer.from(templateJson, "utf8").toString("base64")).replace("PLACEHOLDER_ROUTE_REGEX", routeRegex).replace("PLACEHOLDER_ROUTE_PARAM_MAP", routeParamMapPhp).replace("PLACEHOLDER_LOAD_FNS", loadFnsPhp).replace("PLACEHOLDER_INLINE_MODE", JSON.stringify(inlineMode)).replaceAll("PLACEHOLDER_APP_ID", appHash);
-        const actionPhp = getActionPhp(includes, navPath, pagePrefix ?? null, relToRoot);
+        const actionPhp = mode === "php-static" && omitUnusedBridges && route?.prerender === true && !deps.length && !pagePrefix ? getMissingActionPhp(relToRoot) : getActionPhp(includes, navPath, pagePrefix ?? null, relToRoot);
         const dataDir = targetDir;
         requirePrefix = "";
         await writeFile(path6.join(dataDir, "__data.php"), dataPhp, "utf8");
@@ -5285,25 +5323,17 @@ function sveltekitPhpAdapter(options = {}) {
           if (inlineData) {
             html = inlineData.html;
             html = html.replace(/<script>__sveltekit_[A-Za-z0-9_]+\.resolve\([\s\S]*?<\/script>\s*/g, "");
-            const bootstrap = getBootstrapPhp(navPath, loadFnsPhp, templateJson, inlineMode, requirePrefix).replace("PLACEHOLDER_APP_ID", appHash);
-            const footer = getFooterPhp(appHash);
+            emittedInlinePage = true;
+            const bootstrap = getBootstrapPhp(requirePrefix, relToRoot);
+            const footer = getFooterPhp(relToRoot);
             html = bootstrap + html.replace(/<\/body>/i, `${footer}
 </body>`);
           } else {
             const bootstrap = getMinimalBootstrapPhp(requirePrefix, relToRoot);
             html = bootstrap + html;
           }
-          if (templateJsonFs && await exists(templateJsonFs)) {
-            try {
-              await rename(templateJsonFs, path6.join(path6.dirname(templateJsonFs), "__data.template.json"));
-            } catch (error) {
-              const code = typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
-              if (code !== "ENOENT") {
-                throw error;
-              }
-              builder.log.warn(`Could not rename ${templateJsonFs} (ENOENT). Ignoring.`);
-            }
-          }
+          if (templateJsonFs)
+            await builder.rimraf(templateJsonFs);
           const targetPhp = path6.join(targetDir, "index.php");
           debug(`DEBUG: Writing converted PHP to ${targetPhp}`);
           await writeFile(targetPhp, html, "utf8");
@@ -5469,6 +5499,7 @@ function sveltekitPhpAdapter(options = {}) {
               const include = "require_once __DIR__ . '/" + relToRoot + protectedRel.replace(/^\//, "") + "';";
               builder.log.minor(`Generated include: ${include}`);
               const { phpRegex: routeRegex, phpMap: routeParamMapPhp } = compilePhpRouteMatcher(routeDir);
+              emittedApi = true;
               const apiPhp = getApiPhp([include], prefix, basePath || "", routeRegex, routeParamMapPhp, relToRoot + "_runtime/compat.php");
               const indexPhp = path6.join(outDir, "index.php");
               let pageFile = null;
@@ -5620,6 +5651,7 @@ return ${phpArrayString(routeManifest)};
           builder.mkdirp(manifestDir);
           await writeFile(path6.join(manifestDir, "route-manifest.php"), manifestPhp, "utf8");
         }
+        await emitRuntime();
         if (buildIdentity) {
           builder.log.minor("Verifying build identity contract (after js-ssr emission)");
           await verifyBuildIdentityContract(outDir, buildIdentity, builder);
@@ -5852,6 +5884,7 @@ if (is_file($fallback_200)) {
             const include = "require_once __DIR__ . '/" + relToRoot + protectedRel.replace(/^\//, "") + "';";
             builder.log.minor(`Generated include: ${include}`);
             const { phpRegex: routeRegex, phpMap: routeParamMapPhp } = compilePhpRouteMatcher(routeDir);
+            emittedApi = true;
             const apiPhp = getApiPhp([include], prefix, basePath || "", routeRegex, routeParamMapPhp, relToRoot + "_runtime/compat.php");
             const indexPhp = path6.join(outDir, "index.php");
             let pageFile = null;
@@ -5998,6 +6031,7 @@ if (sk_prefers_html($accept)) {
             const relToRoot = phpRelToRootFromNav(fsPath + "/");
             const include = "require_once __DIR__ . '/" + relToRoot + protectedRel.replace(/^\//, "") + "';";
             const { phpRegex: routeRegex, phpMap: routeParamMapPhp } = compilePhpRouteMatcher(routeDir);
+            emittedApi = true;
             const apiPhp = getApiPhp([include], prefix, basePath || "", routeRegex, routeParamMapPhp, relToRoot + "_runtime/compat.php");
             const indexPhp = path6.join(outDir, "index.php");
             let pageFile = null;
@@ -6158,11 +6192,7 @@ return ${phpArrayString(filteredManifest)};
         builder.copy(prerenderedRoot, outDir);
         builder.mkdirp(path6.join(outDir, "_runtime"));
         await writeFile(path6.join(outDir, "_runtime", "compat.php"), compatPhp, "utf8");
-        if (emittedPageBridges) {
-          for (const [filename, source] of Object.entries(getBridgeRuntime())) {
-            await writeFile(path6.join(outDir, "_runtime", filename), source, "utf8");
-          }
-        }
+        await emitRuntime();
         builder.log.minor("Generating .htaccess");
         const htaccess = getHtaccess("php-static", basePath || "", precompress, "router.php", trailingSlash, omitUnusedBridges ? emittedPageBridges ? "existing" : false : true);
         await writeFile(path6.join(outDir, ".htaccess"), htaccess.trim(), "utf8");

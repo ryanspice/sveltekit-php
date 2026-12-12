@@ -66,7 +66,10 @@ function createBuilder(root: string, base: string, directoryForm: boolean, pageH
 
 function embeddedData(file: string) {
 	const php = fs.readFileSync(file, 'utf8');
-	const encoded = php.match(/\$templateJson = base64_decode\('([^']+)'\)/)?.[1];
+	expect(php).toContain('_runtime/bootstrap.php');
+	expect(php).not.toContain('base64_decode(');
+	const data = fs.readFileSync(path.join(path.dirname(file), '__data.php'), 'utf8');
+	const encoded = data.match(/\$skPageTemplate = '([^']+)'/)?.[1];
 	expect(encoded, file).toBeTruthy();
 	return JSON.parse(Buffer.from(encoded!, 'base64').toString('utf8'));
 }

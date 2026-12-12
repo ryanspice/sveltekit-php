@@ -44,6 +44,13 @@ These option names are the 1.x public adapter surface. New options can be added 
 
 ## Shared page runtime
 
+From alpha.3 onward, keep `_runtime/api.php` with generated PHP endpoints.
+Hydrated pages also require the generated `_runtime/bootstrap.php` and
+`_runtime/footer.php`. Protect these modules under the same private runtime
+rules as the other handlers. The route data entry is the only embedded copy
+of its template. No external template JSON is needed. Preserve each release
+as a set when deploying or rolling back.
+
 Where a PHP page bridge is needed, ship `_runtime/request.php`, `_runtime/data.php`
 and `_runtime/action.php` alongside `_runtime/compat.php`. The tiny per-route PHP
 entry points resolve these modules relative to their own directory. No user

@@ -51,6 +51,108 @@ function builder(root: string, base: string) {
 }
 
 describe('optional page bridges', () => {
+	for (const base of ['', '/sites/demo']) {
+		it(
+			'serves a grouped or optional-language index with data-only POST compatibility under ' + base,
+			async () => {
+				const f = fixture();
+				const b = builder(f.root, base);
+				const out = path.join(f.root, 'build');
+				const dir = path.join(out, base);
+				b.routes[0] = { ...b.routes[0], id: '/(shop)/[[lang]]', pattern: /^\/(?:[a-z]{2}\/?)?$/ };
+				const emit = b.writePrerendered;
+				b.writePrerendered = (dest: string) => {
+					const res = emit(dest);
+					put(dest, '__data.json', '{"type":"data","nodes":[null,null]}');
+					return res;
+				};
+				await adapter({ out, assets: out, basePath: base }).adapt(b);
+				expect(fs.existsSync(path.join(dir, '__data.template.json'))).toBe(false);
+				expect(fs.existsSync(path.join(dir, '__data.json'))).toBe(false);
+				expect(fs.readFileSync(path.join(dir, '__action.php'), 'utf8')).toContain(
+					'$skMissingActionDirectory'
+				);
+				const origin = `http://127.0.0.1:${await port()}`;
+				await start(
+					f,
+					'php',
+					['-n', '-S', origin.slice(7), '-t', out, path.join(out, 'router.php')],
+					origin,
+					{ SK_BASE_PATH: base, SK_ORIGIN: origin }
+				);
+				const home = origin + base + '/';
+				expect(await (await fetch(home)).text()).toContain('HOME');
+				expect((await fetch(home + '__data.json')).status).toBe(200);
+				expect((await fetch(home + '__action')).status).toBe(405);
+				expect((await fetch(home + 'unlisted/')).status).toBe(404);
+				for (const target of [home, home + 'index.php', home + '__action']) {
+					const post = (requestOrigin: string) =>
+						fetch(target, {
+							method: 'POST',
+							headers: { Origin: requestOrigin, 'x-sveltekit-action': 'true' }
+						});
+					expect((await post('https://foreign.example')).status).toBe(403);
+					const denied = await post(origin);
+					expect(denied.status).toBe(404);
+					expect(await denied.json()).toMatchObject({
+						type: 'error',
+						status: 404,
+						error: { message: 'Action not found' }
+					});
+					expect((await fetch(target, { method: 'PUT', headers: { Origin: origin } })).status).toBe(
+						405
+					);
+				}
+			}
+		);
+		it('shares the endpoint implementation under ' + base, async () => {
+			const f = fixture();
+			const b = builder(f.root, base);
+			const out = path.join(f.root, 'build');
+			for (const part of ['catalog', 'nested/status']) {
+				put(
+					b.config.kit.files.routes,
+					part + '/+server.php',
+					`<?php function GET($event) { return ['body'=>['name'=>'${part}','id'=>$event['route']->id]]; }`
+				);
+				b.routes.push({
+					id: '/' + part,
+					pattern: new RegExp('^/' + part + '/?$'),
+					prerender: false
+				} as (typeof b.routes)[number]);
+			}
+			await adapter({ out, assets: out, basePath: base, strict: false }).adapt(b);
+			const origin = `http://127.0.0.1:${await port()}`;
+			await start(
+				f,
+				'php',
+				['-n', '-S', origin.slice(7), '-t', out, path.join(out, 'router.php')],
+				origin,
+				{ SK_BASE_PATH: base }
+			);
+			expect(fs.readFileSync(path.join(out, '_runtime/api.php'), 'utf8')).toContain(
+				'function sk_api_param'
+			);
+			expect([403, 404]).toContain((await fetch(origin + base + '/_runtime/api.php')).status);
+			const ids = new Set<string>();
+			for (const part of ['catalog', 'nested/status']) {
+				const text = fs.readFileSync(path.join(out, base, part, 'index.php'), 'utf8');
+				expect(text).not.toContain('function sk_api_param');
+				expect(text).toContain('_runtime/api.php');
+				const url = origin + base + '/' + part + '/';
+				const response = await fetch(url);
+				expect(response.status).toBe(200);
+				const result = await response.json();
+				expect(result.name).toBe(part);
+				ids.add(result.id);
+				const head = await fetch(url, { method: 'HEAD' });
+				expect(head.status).toBe(200);
+				expect(await head.text()).toBe('');
+				expect((await fetch(url.replace(/\/$/, ''), { method: 'DELETE' })).status).toBe(405);
+			}
+			expect(ids.size).toBe(2);
+		});
+	}
 	it('retains handlers when two route patterns overlap', async () => {
 		const f = fixture();
 		const b = builder(f.root, '');

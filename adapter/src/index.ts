@@ -28,6 +28,8 @@ import {
 	getBootstrapPhp,
 	getMinimalBootstrapPhp,
 	getApiPhp,
+	getSharedApiPhp,
+	getMissingActionPhp,
 	getRouterPhp,
 	getFooterPhp
 } from './runtime/php-templates.js';
@@ -52,7 +54,7 @@ import {
 } from './utils/guards.js';
 import type { ResolvedBuildIdentityContract } from './utils/guards.js';
 
-const ADAPTER_VERSION = '1.1.0-alpha.2';
+const ADAPTER_VERSION = '1.1.0-alpha.3';
 
 function buildStamp(
 	mode: AdapterMode,
@@ -209,6 +211,17 @@ export default function sveltekitPhpAdapter(options: AdapterOptions = {}): Adapt
 				);
 			}
 			let emittedPageBridges = false;
+			let emittedInlinePage = false;
+			let emittedApi = false;
+			async function emitRuntime() {
+				const modules: Record<string, string> = emittedPageBridges
+					? getBridgeRuntime(emittedInlinePage)
+					: {};
+				if (emittedApi) modules['api.php'] = getSharedApiPhp();
+				for (const [filename, source] of Object.entries(modules)) {
+					await writeFile(path.join(outDir, '_runtime', filename), source, 'utf8');
+				}
+			}
 			builder.log.minor('Cleaning output/temp');
 			await assertRemoteFunctionsUnsupported(builder);
 			validateReservedRouteIds(builder.routes, strict, builder);
@@ -916,14 +929,6 @@ export default function sveltekitPhpAdapter(options: AdapterOptions = {}): Adapt
 					const nodes = new Array(nodeCount).fill(null);
 					const synthTemplate = { type: 'data', nodes };
 					templateJson = JSON.stringify(synthTemplate);
-
-					// Write it to disk as __data.template.json immediately
-					// This ensures the PHP runtime finds it at runtime.
-					const synthPath = path.join(htmlDir, '__data.template.json');
-					await writeFile(synthPath, templateJson);
-
-					// We don't set templateJsonFs to this path to avoid renaming it later
-					// (the rename logic checks if templateJsonFs exists and renames it)
 				}
 
 				// Fallback: detect node count from HTML if not found in JSON (should not happen if we found JSON)
@@ -988,7 +993,14 @@ export default function sveltekitPhpAdapter(options: AdapterOptions = {}): Adapt
 					.replace('PLACEHOLDER_INLINE_MODE', JSON.stringify(inlineMode))
 					.replaceAll('PLACEHOLDER_APP_ID', appHash);
 
-				const actionPhp = getActionPhp(includes, navPath, pagePrefix ?? null, relToRoot);
+				const actionPhp =
+					mode === 'php-static' &&
+					omitUnusedBridges &&
+					route?.prerender === true &&
+					!deps.length &&
+					!pagePrefix
+						? getMissingActionPhp(relToRoot)
+						: getActionPhp(includes, navPath, pagePrefix ?? null, relToRoot);
 
 				// Write __data.php and __action.php
 				// We always write to targetDir
@@ -1011,14 +1023,9 @@ export default function sveltekitPhpAdapter(options: AdapterOptions = {}): Adapt
 							/<script>__sveltekit_[A-Za-z0-9_]+\.resolve\([\s\S]*?<\/script>\s*/g,
 							''
 						);
-						const bootstrap = getBootstrapPhp(
-							navPath,
-							loadFnsPhp,
-							templateJson,
-							inlineMode,
-							requirePrefix
-						).replace('PLACEHOLDER_APP_ID', appHash);
-						const footer = getFooterPhp(appHash);
+						emittedInlinePage = true;
+						const bootstrap = getBootstrapPhp(requirePrefix, relToRoot);
+						const footer = getFooterPhp(relToRoot);
 
 						html = bootstrap + html.replace(/<\/body>/i, `${footer}\n</body>`);
 					} else {
@@ -1027,25 +1034,9 @@ export default function sveltekitPhpAdapter(options: AdapterOptions = {}): Adapt
 						html = bootstrap + html;
 					}
 
-					// Remove static __data.json if it exists (using the one we found)
-					if (templateJsonFs && (await exists(templateJsonFs))) {
-						try {
-							await rename(
-								templateJsonFs,
-								path.join(path.dirname(templateJsonFs), '__data.template.json')
-							);
-						} catch (error: unknown) {
-							const code =
-								typeof error === 'object' && error !== null && 'code' in error
-									? (error as { code?: string }).code
-									: undefined;
-							if (code !== 'ENOENT') {
-								throw error;
-							}
-							// If it's gone, that's fine (maybe processed by another route sharing the same file?)
-							builder.log.warn(`Could not rename ${templateJsonFs} (ENOENT). Ignoring.`);
-						}
-					}
+					// The selected Kit payload is now embedded once in __data.php.
+					// Only consume the generated staging file, never a source file.
+					if (templateJsonFs) await builder.rimraf(templateJsonFs);
 
 					// Write to target location as index.php
 					const targetPhp = path.join(targetDir, 'index.php');
@@ -1341,6 +1332,7 @@ export default function sveltekitPhpAdapter(options: AdapterOptions = {}): Adapt
 
 							const { phpRegex: routeRegex, phpMap: routeParamMapPhp } =
 								compilePhpRouteMatcher(routeDir);
+							emittedApi = true;
 							const apiPhp = getApiPhp(
 								[include],
 								prefix,
@@ -1562,6 +1554,7 @@ if (sk_prefers_html($accept)) {
 					await writeFile(path.join(manifestDir, 'route-manifest.php'), manifestPhp, 'utf8');
 				}
 
+				await emitRuntime();
 				if (buildIdentity) {
 					builder.log.minor('Verifying build identity contract (after js-ssr emission)');
 					await verifyBuildIdentityContract(outDir, buildIdentity, builder);
@@ -1843,6 +1836,7 @@ if (is_file($fallback_200)) {
 
 						const { phpRegex: routeRegex, phpMap: routeParamMapPhp } =
 							compilePhpRouteMatcher(routeDir);
+						emittedApi = true;
 						const apiPhp = getApiPhp(
 							[include],
 							prefix,
@@ -2049,6 +2043,7 @@ if (sk_prefers_html($accept)) {
 
 						const { phpRegex: routeRegex, phpMap: routeParamMapPhp } =
 							compilePhpRouteMatcher(routeDir);
+						emittedApi = true;
 						const apiPhp = getApiPhp(
 							[include],
 							prefix,
@@ -2260,11 +2255,7 @@ if (sk_prefers_html($accept)) {
 				builder.mkdirp(path.join(outDir, '_runtime'));
 				await writeFile(path.join(outDir, '_runtime', 'compat.php'), compatPhp, 'utf8');
 
-				if (emittedPageBridges) {
-					for (const [filename, source] of Object.entries(getBridgeRuntime())) {
-						await writeFile(path.join(outDir, '_runtime', filename), source, 'utf8');
-					}
-				}
+				await emitRuntime();
 
 				// 7) Generate .htaccess for Apache rewrites
 				builder.log.minor('Generating .htaccess');

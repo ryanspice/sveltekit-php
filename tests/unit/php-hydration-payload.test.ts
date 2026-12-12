@@ -1,4 +1,4 @@
-import { getBridgeRuntime } from '../../adapter/src/runtime/php-templates';
+import { getBridgeRuntime, getFooterPhp } from '../../adapter/src/runtime/php-templates';
 import { describe, expect, it } from 'vitest';
 import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -51,10 +51,9 @@ function generate(base: string, deferred = false) {
 	);
 	writeFileSync(
 		path.join(owned.root, 'index.php'),
-		getBootstrapPhp('/optional/[id]', loads, template, 'nodes').replaceAll(
-			'PLACEHOLDER_APP_ID',
-			'fixtureApp'
-		) + '<script>globalThis.payload = <?php echo $dataPayload; ?>;</script>'
+		getBootstrapPhp() +
+			'<script>globalThis.payload = <?php echo $dataPayload; ?>;</script>' +
+			getFooterPhp()
 	);
 	const execute = (file: string) => {
 		const target = path.join(owned.root, file).replaceAll('\\', '/');
@@ -106,6 +105,7 @@ describe('PHP document hydration uses decoded data while navigation uses the dev
 		const document = f.execute('index.php');
 		const expression = document.match(/globalThis[.]payload = ([\s\S]*?);<\/script>/)?.[1];
 		expect(expression).toContain('fixtureApp.defer(1)');
+		expect(document).toContain('fixtureApp.resolve(1,');
 		const inline = runInNewContext(`(${expression})`, {
 			fixtureApp: { defer: (id: number) => ({ deferred: id }) }
 		});

@@ -121,7 +121,7 @@ function sk_validate_action_origin(): void {
 
 // Emit these modules once per php-static distribution. All includes are relative
 // to the generated file. A request never chooses a PHP file or loads a site-wide table.
-export function getBridgeRuntime(): Record<string, string> {
+export function getBridgeRuntime(inline = true): Record<string, string> {
 	return {
 		'request.php': `<?php
 declare(strict_types=1);
@@ -150,7 +150,10 @@ if (!defined('SK_HARDENED')) {
 }
 `,
 		'data.php': getSharedDataPhp(),
-		'action.php': getSharedActionPhp()
+		'action.php': getSharedActionPhp(),
+		...(inline
+			? { 'bootstrap.php': getSharedBootstrapPhp(), 'footer.php': getSharedFooterPhp() }
+			: {})
 	};
 }
 
@@ -159,23 +162,16 @@ function requestGuard(relToRoot: string) {
 sk_validate_action_origin();`;
 }
 
-export function getDataPhp(
-	includes: string[],
-	base: string = '',
-	relToRoot: string = './'
-) {
+export function getDataPhp(includes: string[], base: string = '', relToRoot: string = './') {
 	return `<?php
 declare(strict_types=1);
 ${requestGuard(relToRoot)}
 sk_init_page_runtime();
 require_once __DIR__ . '/${relToRoot}_runtime/compat.php';
-// Define relative path to root for runtime base detection
 if (!defined('SK_REL_TO_ROOT')) {
 	define('SK_REL_TO_ROOT', '${relToRoot}');
 }
 
-// Allow env override for base path (e.g. for different dev/prod paths)
-// Fallback to build-time base
 if (!defined('SK_BASE_PATH')) {
 	define('SK_BASE_PATH', getenv('SK_BASE_PATH') ?: '${base}');
 }
@@ -189,7 +185,7 @@ if (!defined('SK_ROUTE_PARAM_MAP')) {
 ${includes.join('\n')}
 
 if (!defined('SK_PAGE_APP_ID')) define('SK_PAGE_APP_ID', 'PLACEHOLDER_APP_ID');
-if (basename($_SERVER['SCRIPT_FILENAME']) === '__data.php') {
+if (isset($skPageDirectory) || basename($_SERVER['SCRIPT_FILENAME']) === '__data.php') {
 	$skPageTemplate = 'PLACEHOLDER_TEMPLATE_B64';
 	$skPageLoads = PLACEHOLDER_LOAD_FNS;
 	$skPageRoute = PLACEHOLDER_ROUTE_ID;
@@ -823,6 +819,15 @@ if (basename($_SERVER['SCRIPT_FILENAME']) === '__data.php') {
 `;
 }
 
+// Preserve the legacy /__action response without loading the action dispatcher
+// or running any page code on a safe method. Only used without PHP dependencies.
+export function getMissingActionPhp(relToRoot = './') {
+	return `<?php
+$skMissingActionDirectory = __DIR__;
+require __DIR__ . '/${relToRoot}_runtime/action.php';
+`;
+}
+
 export function getActionPhp(
 	includes: string[],
 	routeId: string,
@@ -844,6 +849,16 @@ require __DIR__ . '/${relToRoot}_runtime/action.php';
 function getSharedActionPhp() {
 	return `<?php
 declare(strict_types=1);
+if (isset($skMissingActionDirectory)) {
+    if (in_array($_SERVER['REQUEST_METHOD'] ?? 'GET', ['GET','HEAD','OPTIONS'], true)) {
+        http_response_code(405);
+        exit('Method Not Allowed');
+    }
+    // This import also validates Origin and enforces the request size limit.
+    require_once $skMissingActionDirectory . '/__data.php';
+    $skActionPrefix = '';
+    $skActionRoute = '';
+}
 if (!isset($skActionPrefix, $skActionRoute)) { http_response_code(404); exit; }
 // Helper for SvelteKit fail()
 if (!function_exists('sk_fail')) {
@@ -1110,37 +1125,33 @@ try {
 `;
 }
 
-export function getBootstrapPhp(
-	routeId: string,
-	loadFns: string,
-	templateJson: string,
-	inlineMode: string,
-	requirePrefix: string = ''
-) {
-	const templateB64 = Buffer.from(templateJson, 'utf8').toString('base64');
+export function getBootstrapPhp(requirePrefix = '', relToRoot = './') {
 	return `<?php
-require_once __DIR__ . '${requirePrefix}/__data.php';
+$skPageDirectory = __DIR__ . '${requirePrefix}';
+require_once $skPageDirectory . '/__data.php';
+require __DIR__ . '/${relToRoot}_runtime/bootstrap.php';
+?>`;
+}
 
+function getSharedBootstrapPhp() {
+	return `<?php
+if (!defined('SK_PAGE_APP_ID') || !isset($skPageDirectory, $skPageTemplate)) { http_response_code(404); exit; }
 ini_set('output_buffering', '0');
 ini_set('zlib.output_compression', '0');
 ini_set('implicit_flush', '1');
 while (ob_get_level()) ob_end_flush();
 
-// Handle Actions (POST)
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    sk_debug_log("DEBUG: index.php handling POST for " . $_SERVER['REQUEST_URI']);
-    if (file_exists(__DIR__ . '${requirePrefix}/__action.php')) {
-        require __DIR__ . '${requirePrefix}/__action.php';
-    } else {
-        sk_debug_log("DEBUG: __action.php not found in " . __DIR__ . '${requirePrefix}');
-    }
+    require $skPageDirectory . '/__action.php';
+} elseif (!in_array($_SERVER['REQUEST_METHOD'] ?? 'GET', ['GET','HEAD'], true)) {
+    http_response_code(405);
+    header('Allow: GET, HEAD');
+    exit('Method Not Allowed');
 }
-
-$routeId = ${JSON.stringify(routeId)};
-$loadFns = ${loadFns};
-$templateJson = base64_decode('${templateB64}');
-$inlineMode = ${JSON.stringify(inlineMode)};
-
+$routeId = $skPageRoute;
+$loadFns = $skPageLoads;
+$templateJson = base64_decode($skPageTemplate);
+$inlineMode = $skPageMode;
 // Build data with streaming support
 list($data, $sk_deferreds) = sk_build_embed_data($routeId, $loadFns, $templateJson, $inlineMode, true);
 
@@ -1150,8 +1161,13 @@ sk_debug_log("DEBUG: dataPayload=" . substr($dataPayload, 0, 500));
 ?>`;
 }
 
-export function getFooterPhp(appId: string) {
+export function getFooterPhp(relToRoot = './') {
+	return `<?php if (!empty($sk_deferreds)) require __DIR__ . '/${relToRoot}_runtime/footer.php'; ?>`;
+}
+
+function getSharedFooterPhp() {
 	return `<?php
+if (!defined('SK_PAGE_APP_ID') || !isset($skPageDirectory)) { http_response_code(404); exit; }
 // Footer to handle streaming
 // Flush HTML
 while (ob_get_level()) ob_end_flush();
@@ -1171,7 +1187,7 @@ if (!empty($sk_deferreds)) {
 		// For now, we use simple JSON encoding to avoid the need for unflattening on the client.
 		$serialized = sk_json_encode($data);
 
-		echo '<script>if(typeof ${appId} !== "undefined") { ${appId}.resolve('.$id. ', () => ['.$serialized.', null]); } else { globalThis.console.error("App ID undefined: ${appId}"); }</script>';
+		echo '<script>if(typeof '.SK_PAGE_APP_ID.' !== "undefined") { '.SK_PAGE_APP_ID.'.resolve('.$id. ', () => ['.$serialized.', null]); } else { globalThis.console.error("App ID undefined: '.SK_PAGE_APP_ID.'"); }</script>';
 		flush();
 	}
 }
@@ -1183,11 +1199,13 @@ export function getMinimalBootstrapPhp(requirePrefix: string = '', relToRoot = '
 if (!in_array($_SERVER['REQUEST_METHOD'] ?? 'GET', ['GET','HEAD','OPTIONS'], true)) {
 	${requestGuard(relToRoot)}
 }
-// Minimal bootstrap for actions only (SSR=false or no data)
-// Keep GET/HEAD page requests on the generated HTML shell; delegate only action posts.
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && file_exists(__DIR__ . '${requirePrefix}/__action.php')) {
-		require __DIR__ . '${requirePrefix}/__action.php';
-	}
+    require __DIR__ . '${requirePrefix}/__action.php';
+} elseif (!in_array($_SERVER['REQUEST_METHOD'] ?? 'GET', ['GET','HEAD'], true)) {
+    http_response_code(405);
+    header('Allow: GET, HEAD');
+    exit('Method Not Allowed');
+}
 ?>
 `;
 }
@@ -1199,7 +1217,7 @@ export function getApiPhp(
 	routeRegex: string,
 	routeParamMapPhp: string,
 	compatRel: string = './_runtime/compat.php',
-	relToRoot: string = './'
+	relToRoot: string = compatRel.replace(/_runtime\/compat\.php$/, '')
 ) {
 	return `<?php
 /**
@@ -1210,7 +1228,6 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/${compatRel}';
 
-// Define relative path to root for runtime base detection
 if (!defined('SK_REL_TO_ROOT')) {
 	define('SK_REL_TO_ROOT', '${relToRoot}');
 }
@@ -1222,6 +1239,15 @@ const SK_ROUTE_PARAM_MAP = ${routeParamMapPhp};
 
 ${includes.join('\n')}
 
+const SK_API_PREFIX = ${phpArrayString(prefix)};
+require __DIR__ . '/${relToRoot}_runtime/api.php';
+`;
+}
+
+export function getSharedApiPhp() {
+	return `<?php
+declare(strict_types=1);
+if (!defined('SK_API_PREFIX')) { http_response_code(404); exit; }
 if (!function_exists('sk_json_encode')) {
 function sk_json_encode($value): string {
 	$json = json_encode(
@@ -1359,7 +1385,7 @@ function sk_api_param(): array {
 		'cookies' => new SK_Cookies($_COOKIE),
 		'params' => sk_extract_params($_SERVER['REQUEST_URI'] ?? '', SK_BASE_PATH, SK_ROUTE_REGEX, SK_ROUTE_PARAM_MAP),
 		'route' => (object)[
-			'id' => '${prefix}'
+			'id' => SK_API_PREFIX
 		],
 		'locals' => &$locals,
 		'depends' => function(...$deps) {
@@ -1373,12 +1399,12 @@ function sk_api_param(): array {
 }
 
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
-$fn_name = '${prefix}_'.$method;
+$fn_name = SK_API_PREFIX.'_'.$method;
 
 if (!function_exists($fn_name)) {
 	// HEAD fallback to GET
-	if ($method === 'HEAD' && function_exists('${prefix}_GET')) {
-		$fn_name = '${prefix}_GET';
+	if ($method === 'HEAD' && function_exists(SK_API_PREFIX.'_GET')) {
+		$fn_name = SK_API_PREFIX.'_GET';
 	} else {
 		http_response_code(405);
 		exit;
@@ -1444,7 +1470,11 @@ if ($body !== null) {
 `;
 }
 
-export function getRouterPhp(base: string, mode: 'php-static' | 'js-ssr', fallback?: string | boolean) {
+export function getRouterPhp(
+	base: string,
+	mode: 'php-static' | 'js-ssr',
+	fallback?: string | boolean
+) {
 	let fallbackFile = 'index.php'; // default SPA fallback
 	if (typeof fallback === 'string' && fallback) {
 		fallbackFile = fallback;
@@ -1456,9 +1486,7 @@ export function getRouterPhp(base: string, mode: 'php-static' | 'js-ssr', fallba
 
 	const shared = getRouterSharedPhp(base);
 	const routerBody =
-		mode === 'php-static'
-			? getRouterPhpStaticPhp(fallback, fallbackFile)
-			: getRouterJsSsrPhp();
+		mode === 'php-static' ? getRouterPhpStaticPhp(fallback, fallbackFile) : getRouterJsSsrPhp();
 	return `${shared}${routerBody}
 ?>`;
 }

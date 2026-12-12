@@ -331,7 +331,8 @@ function request(port, fixture) {
 			req.destroy(new Error(`request timed out: ${fixture.path}`));
 		});
 		req.on('error', reject);
-		req.end();
+		// Send exactly the bytes advertised above. PHP waits for the entire body.
+		req.end(body ?? undefined);
 	});
 }
 

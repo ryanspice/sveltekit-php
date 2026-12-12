@@ -232,7 +232,9 @@ if (substr($uri, -strlen($action_suffix)) === $action_suffix) {
 // We use stripped URI but reconstructed path including base.
 $nested_path = __DIR__ . ($base === '/' ? '' : $base) . $uri;
 $nested_real = router_safe_path($root, $nested_path);
-if ($uri !== '/' && $nested_real !== null) {
+// A grouped or optional-language route can produce a concrete index
+// without a literal root manifest entry. Resolve only the exact mounted directory.
+if ($nested_real !== null) {
 	if (is_file($nested_real)) {
 		$ext = pathinfo($nested_real, PATHINFO_EXTENSION);
 
