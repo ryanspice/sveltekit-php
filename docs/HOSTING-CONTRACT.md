@@ -107,6 +107,16 @@ The npm package export contract is:
 
 The package allowlist intentionally contains only runtime adapter code plus release/user documentation: `adapter/index.js`, `adapter/src/runtime/php-compat.php`, `LICENSE`, `README.md`, `package.json`, `docs/ADAPTER-FEATURE-CATALOG.md`, `docs/ADAPTER-LANDSCAPE.md`, `docs/ALPHA-LATEST-SVELTEKIT-AUDIT.md`, `docs/ALPHA-READINESS.md`, `docs/ALPHA-RELEASE-CHECKLIST.md`, `docs/DEV-ADAPTER-BOUNDARY.md`, `docs/HOSTING-CONTRACT.md`, `docs/REMOTE-FUNCTIONS-ALPHA-POLICY.md`, `docs/recipes/composer-bootstrap.md`, and `docs/recipes/wordpress.md`.
 
+## PHP page data
+
+From Alpha.7, the shared data runtime parses standard Kit page templates once.
+It keeps the wire tables typed so that empty objects, empty lists and numeric
+property names survive navigation. It converts envelope and node metadata
+to PHP arrays as before. Keys starting with a NUL byte require PHP's
+associative decoder. The serializer and hydration decoder release their
+recursive closures after each conversion, including failed conversions.
+No new host setting, cache or PHP extension is required.
+
 ## Inline hydration data selection
 
 In `php-static`, PHP data embedding targets the array/object literal supplied to

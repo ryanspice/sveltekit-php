@@ -60,7 +60,7 @@ import {
 } from './utils/guards.js';
 import type { ResolvedBuildIdentityContract } from './utils/guards.js';
 
-const ADAPTER_VERSION = '1.1.0-alpha.6';
+const ADAPTER_VERSION = '1.1.0-alpha.7';
 
 function buildStamp(
 	mode: AdapterMode,

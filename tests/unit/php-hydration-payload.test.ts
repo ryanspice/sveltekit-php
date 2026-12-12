@@ -83,6 +83,80 @@ catch (RuntimeException $error) { echo sk_json_encode(['rejected' => $error->get
 	return JSON.parse(result.stdout);
 }
 
+function runPayloadPhp(script: string) {
+	const { root } = generate('');
+	const result = spawnSync('php', ['-n'], {
+		cwd: root,
+		input:
+			"<?php $_SERVER['SCRIPT_FILENAME']='fixture.php'; define('SK_PAGE_APP_ID','test'); require '_runtime/data.php';\n" +
+			script,
+		encoding: 'utf8',
+		timeout: 5000
+	});
+	expect(result.status, result.stderr || result.error?.message).toBe(0);
+	expect(result.stderr).toBe('');
+	return JSON.parse(result.stdout);
+}
+
+describe('PHP template decoding', () => {
+	it('does not return a partial payload on malformed JSON after a NUL-prefixed key', () => {
+		expect(
+			runPayloadPhp(String.raw`echo sk_json_encode(sk_decode_template_payload('{"\\u0000key":'));`)
+		).toEqual([]);
+	});
+	const data = [{ empty: 1, list: 2, map: 3 }, {}, [], { '0': 4 }, 'value'];
+	const node = { type: 'data', data, uses: { params: ['id'], extra: [{}, { child: {} }] } };
+	const result = { ...node, uses: { params: ['id'], extra: [[], { child: [] }] } };
+	it.each([
+		{
+			shape: 'envelope',
+			input: { type: 'data', nodes: [null, node], meta: {} },
+			output: { type: 'data', nodes: [null, result], meta: [] }
+		},
+		{
+			shape: 'packed',
+			input: [{ nodes: 2 }, { nested: {} }, [null, node]],
+			output: [{ nodes: 2 }, { nested: [] }, [null, result]]
+		},
+		{ shape: 'node list', input: [node, null], output: [result, null] },
+		{
+			shape: 'associative data',
+			input: { nodes: [{ data: { unused: {} } }] },
+			output: { nodes: [{ data: { unused: [] } }] }
+		},
+		{
+			shape: 'NUL-prefixed key',
+			input: { nodes: [{ uses: { '\0key': 'legacy' } }] },
+			output: { nodes: [{ uses: { '\0key': 'legacy' } }] }
+		},
+		{ shape: 'invalid root', input: null, output: [] }
+	])('preserves metadata and wire types in $shape', ({ input, output }) => {
+		const raw = Buffer.from(JSON.stringify(input)).toString('base64');
+		expect(
+			runPayloadPhp(`echo sk_json_encode(sk_decode_template_payload(base64_decode('${raw}')));`)
+		).toEqual(output);
+	});
+
+	it('releases recursive conversion tables on success and error without waiting for GC', () => {
+		expect(
+			runPayloadPhp(`
+gc_disable();
+$flat = sk_serialize(['value' => 42]);
+$encoded = WeakReference::create($flat[0]);
+unset($flat);
+$source = [(object)['id' => 1], 3];
+$decoded = WeakReference::create($source[0]);
+$value = sk_unflatten($source);
+unset($source);
+$invalid = [(object)['loop' => 0]];
+$rejected = WeakReference::create($invalid[0]);
+try { sk_unflatten($invalid); } catch (RuntimeException $error) { unset($error); }
+unset($invalid);
+echo sk_json_encode([$value, $encoded->get(), $decoded->get(), $rejected->get()]);`)
+		).toEqual([{ id: 3 }, null, null, null]);
+	});
+});
+
 describe('PHP document hydration uses decoded data while navigation uses the devalue wire format', () => {
 	it.each(['', '/sites/demo'])(
 		'preserves actual emitted root/leaf objects, references and simple values at base %s',

@@ -127,7 +127,7 @@ export type AlphaProofLedgerItem = {
 	stableBlocker: string;
 };
 
-export const alphaTarget = '1.1.0-alpha.6';
+export const alphaTarget = '1.1.0-alpha.7';
 export const reportIssued = '2026-07-06';
 export const bridgeSource = 'B:/Dev/GPTLIGHTINGSTRENGTHTEST/lg-ultragear-bridge';
 export const latestPackageSnapshotReviewed = '2026-07-06';

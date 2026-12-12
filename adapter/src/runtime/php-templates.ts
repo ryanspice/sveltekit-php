@@ -439,8 +439,13 @@ function sk_serialize($value): array {
 		return $idx;
 	};
 
-	$fn($value);
-	return $flattened;
+	try {
+		$fn($value);
+		return $flattened;
+	} finally {
+		// Break the recursive closure's reference to its own tables, even on failure.
+		$fn = null;
+	}
 }
 }
 
@@ -510,7 +515,11 @@ function sk_unflatten(array $data) {
 	};
 
 	// Devalue root is always at index 0
-	return $resolve(0);
+	try {
+		return $resolve(0);
+	} finally {
+		$resolve = null;
+	}
 }
 }
 
@@ -661,34 +670,51 @@ function sk_apply_loads(string $routeid, array $loadFns, array &$payload, string
 }
 }
 
+// Kit metadata uses associative arrays. Only devalue tables retain JSON object identity.
+if (!function_exists('sk_template_metadata')) {
+function sk_template_metadata($value) {
+	if (!is_object($value) && !is_array($value)) return $value;
+	$fields = (array)$value;
+	foreach ($fields as $key => $field) {
+		if (is_object($field) || is_array($field)) $fields[$key] = sk_template_metadata($field);
+	}
+	return $fields;
+}
+}
+
 if (!function_exists('sk_decode_template_payload')) {
 function sk_decode_template_payload(string $templateJson): array {
-	$payload = json_decode($templateJson, true);
-	if (!is_array($payload)) return [];
-	// Retain object/list distinctions inside prerendered devalue tables, including {}.
-	$typedPayload = null;
+	// Decode once. Leave the large, typed data arrays untouched while converting
+	// just the envelope, node records and metadata to the shapes expected by PHP.
+	$decoded = json_decode($templateJson);
+	if (!is_array($decoded) && !is_object($decoded)) {
+		// PHP only permits keys starting with NUL in associative mode.
+		if (json_last_error() === JSON_ERROR_INVALID_PROPERTY_NAME) return json_decode($templateJson, true) ?? [];
+		return [];
+	}
+	$payload = (array)$decoded;
+	unset($decoded);
+	if (isset($payload[0]) && is_object($payload[0])) $payload[0] = (array)$payload[0];
 	$templateRef = sk_get_nodes_ref($payload);
-	if ($templateRef['kind'] === 'assoc') {
-		$templateNodes = &$payload[$templateRef['key']];
-	} elseif ($templateRef['kind'] === 'index') {
-		$templateNodes = &$payload[$templateRef['idx']];
-	} else {
+	if ($templateRef['kind'] === 'self') {
 		$templateNodes = &$payload;
-	}
-	// Most static routes have only null nodes. Decode a typed copy lazily,
-	// and only for a node that can contain a devalue table.
-	foreach ($templateNodes as $i => $node) {
-		if (!is_array($node) || !is_array($node['data'] ?? null)) continue;
-		if ($typedPayload === null) {
-			$typedPayload = json_decode($templateJson);
-			$typedNodes = match ($templateRef['kind']) {
-				'assoc' => $typedPayload->{$templateRef['key']},
-				'index' => $typedPayload[$templateRef['idx']],
-				default => $typedPayload
-			};
+	} else {
+		$index = $templateRef['key'] ?? $templateRef['idx'];
+		foreach ($payload as $key => $field) {
+			if ($key !== $index && (is_object($field) || is_array($field))) $payload[$key] = sk_template_metadata($field);
 		}
-		if (is_array($typedNodes[$i]->data ?? null)) $templateNodes[$i]['data'] = $typedNodes[$i]->data;
+		unset($field);
+		$templateNodes = &$payload[$index];
 	}
+	foreach ($templateNodes as &$node) {
+		if (!is_object($node) && !is_array($node)) continue;
+		$node = (array)$node;
+		foreach ($node as $key => $field) {
+			if ($key === 'data' && is_array($field)) continue;
+			if (is_object($field) || is_array($field)) $node[$key] = sk_template_metadata($field);
+		}
+	}
+	unset($node);
 	return $payload;
 }
 }
@@ -700,6 +726,7 @@ function sk_build_embed_data(string $routeid, array $loadFns, string $templateJs
 
 	$deferreds = $streaming ? [] : null;
 	$finalPayload = sk_apply_loads($routeid, $loadFns, $payload, $inline_mode, $deferreds);
+	unset($payload);
 	if (array_key_exists('__SK_ACTION_RESULT', $GLOBALS)) {
 		sk_set_payload_form($finalPayload, $GLOBALS['__SK_ACTION_RESULT']);
 	}
