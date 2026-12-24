@@ -871,6 +871,11 @@ $full_path = __DIR__ . $uri;
 if ($uri !== '/') {
     $real_full_path = router_safe_path(__DIR__, $full_path);
     if ($real_full_path !== null && is_file($real_full_path)) {
+        if (strtolower(pathinfo($real_full_path, PATHINFO_EXTENSION)) === 'php') {
+            $_SERVER["SCRIPT_FILENAME"] = $real_full_path;
+            require $real_full_path;
+            return;
+        }
         router_send_file($real_full_path);
         return;
     } elseif ($real_full_path !== null && is_dir($real_full_path)) {
@@ -914,7 +919,7 @@ if ($uri !== '/') {
     $real_path = null;
 }
 if ($real_path !== null && is_dir($real_path)) {
-    foreach (["/index.html", "/index.php"] as $idx) {
+    foreach (["/index.php", "/index.html"] as $idx) {
         $candidate = router_safe_path(__DIR__, $real_path . $idx);
         if ($candidate !== null && is_file($candidate)) {
             if (substr($candidate, -4) === ".php") {
@@ -928,6 +933,11 @@ if ($real_path !== null && is_dir($real_path)) {
     }
 }
 if ($real_path !== null && is_file($real_path)) {
+    if (strtolower(pathinfo($real_path, PATHINFO_EXTENSION)) === 'php') {
+        $_SERVER["SCRIPT_FILENAME"] = $real_path;
+        require $real_path;
+        return;
+    }
     router_send_file($real_path);
     return;
 }
