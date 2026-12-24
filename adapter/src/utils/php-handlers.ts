@@ -2,7 +2,74 @@ const HTTP_METHODS = ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS', 'HEAD'
 
 type PhpHandlerKind = 'page' | 'layout' | 'endpoint';
 
-const PHP_FUNCTION_RE = /\bfunction\s+(&\s*)?([A-Za-z_][A-Za-z0-9_]*)\s*\(/g;
+// Everything in a PHP file that is not code: the HTML around it, comments, strings and heredocs.
+const END = String.raw`(?![\s\S])`;
+const [SINGLE, DOUBLE, BACKTICK] = [`'`, `"`, '`'].map(
+	(quote) => String.raw`${quote}[^${quote}\\]*(?:\\[\s\S][^${quote}\\]*)*${quote}`
+);
+// "{$row["name"]}" holds a string inside a string.
+const EXPRESSION = String.raw`(?:\{(?=\$)|(?<=\$)\{)(?:[^"'{}]|${SINGLE}|${DOUBLE})*\}`;
+const PHP_TEXT_RE = new RegExp(
+	[
+		String.raw`(?:(?<![\s\S])|\?>)[\s\S]*?(?:<\?(?:[pP][hH][pP]\b|=|(?=\s))|${END})`,
+		String.raw`(?:\/\/|#(?!\[)).*?(?=\?>|[\r\n]|${END})`,
+		String.raw`\/\*[\s\S]*?(?:\*\/|${END})`,
+		SINGLE,
+		String.raw`"[^"\\{]*(?:(?:\\[\s\S]|${EXPRESSION}|\{)[^"\\{]*)*"`,
+		BACKTICK,
+		String.raw`<<<[ \t]*(["']?)(\w+)\1\r?\n(?:[\s\S]*?\n)?[ \t]*\2\b`
+	].join('|'),
+	'g'
+);
+const PHP_TOKEN_RE = /\??->|::|[$\\]*[A-Za-z_\x80-\uffff][\w\\\x80-\uffff]*|[{}();]/g;
+
+type PhpFunction = { name: string; at: number; declared: boolean };
+
+/**
+ * Functions a file declares and calls by plain name. Methods are left out on both sides:
+ * `$document->load()` and `Repository::load()` have nothing to do with the page's own `load()`.
+ */
+function phpFunctions(source: string) {
+	const code = source.replace(PHP_TEXT_RE, (text) => ' '.repeat(text.length));
+	const tokens = [...code.matchAll(PHP_TOKEN_RE)];
+	const found: PhpFunction[] = [];
+	const classes: number[] = []; // brace depth of every class body around the current token
+	let classHead: number | null = null; // parenthesis depth of a class whose body has yet to open
+	let depth = 0;
+	let parens = 0;
+
+	tokens.forEach((token, i) => {
+		const text = token[0];
+		const before = tokens[i - 1]?.[0].toLowerCase() ?? '';
+		const next = tokens[i + 1];
+		if (text === '{') {
+			if (classHead === parens) {
+				classes.push(depth);
+				classHead = null;
+			}
+			depth++;
+		} else if (text === '}') {
+			depth--;
+			if (classes.at(-1) === depth) classes.pop();
+		} else if (text === '(') parens++;
+		else if (text === ')') parens--;
+		else if (text === ';') classHead = null;
+
+		if (!/^\\?\w+$/.test(text) || ['->', '?->', '::'].includes(before)) return;
+		if (/^(?:class|interface|trait)$/i.test(text) && before !== 'function') classHead = parens;
+		// `enum` only opens a body when a name follows; it is an ordinary identifier otherwise.
+		if (/^enum$/i.test(text) && /^\w/.test(next?.[0] ?? '')) classHead = parens;
+
+		const called = next?.[0] === '(' && !code.slice(token.index + text.length, next.index).trim();
+		const declared = before === 'function';
+		const body = classes.at(-1);
+		const method = body !== undefined && depth === body + 1;
+		if (!called || before === 'new' || (declared && method)) return;
+		const slash = text.startsWith('\\') ? 1 : 0;
+		found.push({ name: text.slice(slash), at: token.index + slash, declared });
+	});
+	return found;
+}
 
 function escapeRegExp(value: string) {
 	return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -68,12 +135,12 @@ function looksLikeUnsupportedHandler(name: string, kind: PhpHandlerKind) {
 export function normalizePhpHandlerSource(source: string, rel: string, prefix: string) {
 	const kind = kindForServerFile(rel);
 	const renames = new Map<string, string>();
-	const referenceRenames = new Map<string, string>();
 	const targets = new Map<string, string>();
 	const errors: string[] = [];
 
-	for (const match of source.matchAll(PHP_FUNCTION_RE)) {
-		const name = match[2];
+	const functions = phpFunctions(source);
+	for (const { name, declared } of functions) {
+		if (!declared) continue;
 		const target = handlerTarget(name, kind, prefix);
 
 		if (!target) {
@@ -90,9 +157,6 @@ export function normalizePhpHandlerSource(source: string, rel: string, prefix: s
 
 		targets.set(target, name);
 		renames.set(name, target);
-		if (name !== target) {
-			referenceRenames.set(name, target);
-		}
 	}
 
 	if (targets.size === 0) {
@@ -103,19 +167,11 @@ export function normalizePhpHandlerSource(source: string, rel: string, prefix: s
 		throw new Error(errors.join('\n'));
 	}
 
-	let normalized = source.replace(
-		PHP_FUNCTION_RE,
-		(full, byRef: string | undefined, name: string) => {
-			const target = renames.get(name);
-			return target ? full.replace(name, target) : full;
-		}
-	);
-
-	for (const [from, to] of referenceRenames) {
-		normalized = normalized.replace(new RegExp(`\\b${escapeRegExp(from)}\\s*\\(`, 'g'), (call) =>
-			call.replace(from, to)
-		);
+	let normalized = '';
+	let end = 0;
+	for (const { name, at } of functions) {
+		normalized += source.slice(end, at) + (renames.get(name) ?? name);
+		end = at + name.length;
 	}
-
-	return normalized;
+	return normalized + source.slice(end);
 }

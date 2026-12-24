@@ -178,6 +178,8 @@ function sk_extract_params(string $request_uri, string $base, string $regex, arr
 		$path = substr($path, strlen($base));
 		if ($path === '') $path = '/';
 	}
+	// A page's data and action addresses carry the same parameters as the page.
+	$path = preg_replace('~/(?:__data\.json|__action)$~', '', $path);
 	if ($path !== '/' && str_ends_with($path, '/')) $path = rtrim($path, '/');
 	if ($path === '') $path = '/';
 

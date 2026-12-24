@@ -133,6 +133,72 @@ function actionDefault($event) { return []; }
 		).toThrow(/Unsupported PHP handler export/);
 	});
 
+	it('leaves methods, other names and text alone', () => {
+		// Every § marks a name that belongs to the handler and has to change.
+		const marked = String.raw`<p>load (this) isn't code</p>
+<?php
+// load() and action_save() are called by the adapter, don't rename them here
+# load()
+/* load() */
+#[Attribute]
+class Repo extends Base {
+	public function load(int $id) { return §load([$id]); }
+	public static function action_save() { static::load(2); return new class(1) { function load() {} }; }
+}
+enum Kind: string { case A = 'a'; public static function load() { return self::A; } }
+function §load(array $event): array {
+	$doc = new DOMDocument();
+	$doc->load('load()');
+	$doc?->load("load() {$event["it's"]} load()");
+	$doc->
+		load ('x');
+	$load('x'); $$load('x');
+	Repo::load(1); Other\load(3); new load(4);
+	$sql = <<<SQL
+		it's load (this) from {$doc->load()}
+		SQL;
+	$raw = <<<'RAW'
+RAWload (this)
+RAW;
+	$url = 'https://load(1)'; $escaped = 'don\'t load(2)'; $path = "C:\\"; $shell = ${'`load(3)`'};
+	return $event ? [] : \§load ($event) + array_map(fn($x) => §load($x), []);
+}
+function & §action_save ($event) { return §load(['a' => §action_save(...)]); }
+if (Repo::class === Repo::class) { function preload() { return reload(); } }
+?>
+<p>load (this) isn't code either</p>
+<?= §load([]) ?>
+`;
+		const source = marked.replaceAll('§', '');
+		const normalized = normalizePhpHandlerSource(
+			source,
+			'/form/+page.server.php',
+			'sk_form_page_server'
+		);
+		expect(normalized).toBe(marked.replaceAll('§', 'sk_form_page_server_'));
+	});
+
+	it('ignores methods that share a name with an HTTP method', () => {
+		const source = `<?php
+final class Client {
+	public function get($id) { return $this->GET($id); }
+	public function GET($id) { return $id; }
+	public function DELETE($id) { return null; }
+}
+function GET($event) { return ['body' => (new Client)->GET(1)]; }
+`;
+		expect(normalizePhpHandlerSource(source, '/api/+server.php', 'sk_api_server')).toBe(
+			source.replace('function GET($event)', 'function sk_api_server_GET($event)')
+		);
+		expect(() =>
+			normalizePhpHandlerSource(
+				'<?php class A { function GET() {} } // function GET() {}',
+				'/api/+server.php',
+				'sk_api_server'
+			)
+		).toThrow(/No callable PHP handler/);
+	});
+
 	it('normalizes every checked-in PHP route handler', () => {
 		const routesRoot = path.resolve('src/routes');
 		const handlers = findPhpRouteHandlers(routesRoot);

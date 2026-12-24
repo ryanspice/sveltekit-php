@@ -4,38 +4,22 @@ var __getProtoOf = Object.getPrototypeOf;
 var __defProp = Object.defineProperty;
 var __getOwnPropNames = Object.getOwnPropertyNames;
 var __hasOwnProp = Object.prototype.hasOwnProperty;
-function __accessProp(key) {
-  return this[key];
-}
-var __toESMCache_node;
-var __toESMCache_esm;
 var __toESM = (mod, isNodeMode, target) => {
-  var canCache = mod != null && typeof mod === "object";
-  if (canCache) {
-    var cache = isNodeMode ? __toESMCache_node ??= new WeakMap : __toESMCache_esm ??= new WeakMap;
-    var cached = cache.get(mod);
-    if (cached)
-      return cached;
-  }
   target = mod != null ? __create(__getProtoOf(mod)) : {};
-  const to = isNodeMode || !mod || !mod.__esModule || !__hasOwnProp.call(mod, "default") ? __defProp(target, "default", { value: mod, enumerable: true }) : target;
-  if (mod && typeof mod === "object" || typeof mod === "function") {
-    for (let key of __getOwnPropNames(mod))
-      if (!__hasOwnProp.call(to, key))
-        __defProp(to, key, {
-          get: __accessProp.bind(mod, key),
-          enumerable: true
-        });
-  }
-  if (canCache)
-    cache.set(mod, to);
+  const to = isNodeMode || !mod || !mod.__esModule ? __defProp(target, "default", { value: mod, enumerable: true }) : target;
+  for (let key of __getOwnPropNames(mod))
+    if (!__hasOwnProp.call(to, key))
+      __defProp(to, key, {
+        get: () => mod[key],
+        enumerable: true
+      });
   return to;
 };
 var __commonJS = (cb, mod) => () => (mod || cb((mod = { exports: {} }).exports, mod), mod.exports);
 var __require = /* @__PURE__ */ createRequire(import.meta.url);
 
 // node_modules/globrex/index.js
-var require_globrex = __commonJS(function(exports, module) {
+var require_globrex = __commonJS((exports, module) => {
   var isWin = process.platform === "win32";
   var SEP = isWin ? `\\\\+` : `\\/`;
   var SEP_ESC = isWin ? `\\\\` : `/`;
@@ -265,7 +249,7 @@ var require_globrex = __commonJS(function(exports, module) {
 });
 
 // node_modules/globalyzer/src/index.js
-var require_src = __commonJS(function(exports, module) {
+var require_src = __commonJS((exports, module) => {
   var os = __require("os");
   var path = __require("path");
   var isWin = os.platform() === "win32";
@@ -327,7 +311,7 @@ var require_src = __commonJS(function(exports, module) {
 });
 
 // node_modules/tiny-glob/index.js
-var require_tiny_glob = __commonJS(function(exports, module) {
+var require_tiny_glob = __commonJS((exports, module) => {
   var fs = __require("fs");
   var globrex = require_globrex();
   var { promisify } = __require("util");
@@ -395,7 +379,7 @@ var require_tiny_glob = __commonJS(function(exports, module) {
 var import_tiny_glob = __toESM(require_tiny_glob(), 1);
 import path7 from "node:path";
 import { fileURLToPath } from "node:url";
-import { readFile as readFile5, writeFile, rename, stat as stat2, readdir as readdir3 } from "node:fs/promises";
+import { readFile as readFile5, writeFile, rename, stat as stat2, readdir as readdir4 } from "node:fs/promises";
 
 // adapter/src/utils/paths.ts
 import path from "node:path";
@@ -438,7 +422,64 @@ function phpArrayString(obj) {
 
 // adapter/src/utils/php-handlers.ts
 var HTTP_METHODS = ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD"];
-var PHP_FUNCTION_RE = /\bfunction\s+(&\s*)?([A-Za-z_][A-Za-z0-9_]*)\s*\(/g;
+var END = String.raw`(?![\s\S])`;
+var [SINGLE, DOUBLE, BACKTICK] = [`'`, `"`, "`"].map((quote) => String.raw`${quote}[^${quote}\\]*(?:\\[\s\S][^${quote}\\]*)*${quote}`);
+var EXPRESSION = String.raw`(?:\{(?=\$)|(?<=\$)\{)(?:[^"'{}]|${SINGLE}|${DOUBLE})*\}`;
+var PHP_TEXT_RE = new RegExp([
+  String.raw`(?:(?<![\s\S])|\?>)[\s\S]*?(?:<\?(?:[pP][hH][pP]\b|=|(?=\s))|${END})`,
+  String.raw`(?:\/\/|#(?!\[)).*?(?=\?>|[\r\n]|${END})`,
+  String.raw`\/\*[\s\S]*?(?:\*\/|${END})`,
+  SINGLE,
+  String.raw`"[^"\\{]*(?:(?:\\[\s\S]|${EXPRESSION}|\{)[^"\\{]*)*"`,
+  BACKTICK,
+  String.raw`<<<[ \t]*(["']?)(\w+)\1\r?\n(?:[\s\S]*?\n)?[ \t]*\2\b`
+].join("|"), "g");
+var PHP_TOKEN_RE = /\??->|::|[$\\]*[A-Za-z_\x80-\uffff][\w\\\x80-\uffff]*|[{}();]/g;
+function phpFunctions(source) {
+  const code = source.replace(PHP_TEXT_RE, (text) => " ".repeat(text.length));
+  const tokens = [...code.matchAll(PHP_TOKEN_RE)];
+  const found = [];
+  const classes = [];
+  let classHead = null;
+  let depth = 0;
+  let parens = 0;
+  tokens.forEach((token, i) => {
+    const text = token[0];
+    const before = tokens[i - 1]?.[0].toLowerCase() ?? "";
+    const next = tokens[i + 1];
+    if (text === "{") {
+      if (classHead === parens) {
+        classes.push(depth);
+        classHead = null;
+      }
+      depth++;
+    } else if (text === "}") {
+      depth--;
+      if (classes.at(-1) === depth)
+        classes.pop();
+    } else if (text === "(")
+      parens++;
+    else if (text === ")")
+      parens--;
+    else if (text === ";")
+      classHead = null;
+    if (!/^\\?\w+$/.test(text) || ["->", "?->", "::"].includes(before))
+      return;
+    if (/^(?:class|interface|trait)$/i.test(text) && before !== "function")
+      classHead = parens;
+    if (/^enum$/i.test(text) && /^\w/.test(next?.[0] ?? ""))
+      classHead = parens;
+    const called = next?.[0] === "(" && !code.slice(token.index + text.length, next.index).trim();
+    const declared = before === "function";
+    const body = classes.at(-1);
+    const method = body !== undefined && depth === body + 1;
+    if (!called || before === "new" || declared && method)
+      return;
+    const slash = text.startsWith("\\") ? 1 : 0;
+    found.push({ name: text.slice(slash), at: token.index + slash, declared });
+  });
+  return found;
+}
 function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -500,11 +541,12 @@ function looksLikeUnsupportedHandler(name, kind) {
 function normalizePhpHandlerSource(source, rel, prefix) {
   const kind = kindForServerFile(rel);
   const renames = new Map;
-  const referenceRenames = new Map;
   const targets = new Map;
   const errors = [];
-  for (const match of source.matchAll(PHP_FUNCTION_RE)) {
-    const name = match[2];
+  const functions = phpFunctions(source);
+  for (const { name, declared } of functions) {
+    if (!declared)
+      continue;
     const target = handlerTarget(name, kind, prefix);
     if (!target) {
       if (looksLikeUnsupportedHandler(name, kind)) {
@@ -518,9 +560,6 @@ function normalizePhpHandlerSource(source, rel, prefix) {
     }
     targets.set(target, name);
     renames.set(name, target);
-    if (name !== target) {
-      referenceRenames.set(name, target);
-    }
   }
   if (targets.size === 0) {
     errors.push(`No callable PHP handler exports found in ${rel}`);
@@ -529,18 +568,17 @@ function normalizePhpHandlerSource(source, rel, prefix) {
     throw new Error(errors.join(`
 `));
   }
-  let normalized = source.replace(PHP_FUNCTION_RE, (full, byRef, name) => {
-    const target = renames.get(name);
-    return target ? full.replace(name, target) : full;
-  });
-  for (const [from, to] of referenceRenames) {
-    normalized = normalized.replace(new RegExp(`\\b${escapeRegExp(from)}\\s*\\(`, "g"), (call) => call.replace(from, to));
+  let normalized = "";
+  let end = 0;
+  for (const { name, at } of functions) {
+    normalized += source.slice(end, at) + (renames.get(name) ?? name);
+    end = at + name.length;
   }
-  return normalized;
+  return normalized + source.slice(end);
 }
 
 // adapter/src/utils/routing.ts
-import { readFile, access } from "fs/promises";
+import { readFile, readdir, access } from "fs/promises";
 import path2 from "path";
 function matchingRoutes(builder, navPath) {
   const withSlash = navPath.endsWith("/") ? navPath : `${navPath}/`;
@@ -553,7 +591,7 @@ function findRouteForNavPath(builder, navPath) {
   return matches.find((route) => route.id === literal) ?? matches[0] ?? null;
 }
 function escapeRegexSegment(s) {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return s.replace(/[.*+?^${}()|[\]\\~]/g, "\\$&").replaceAll("'", "\\x27");
 }
 function normalizeParamName(raw) {
   return raw.split("=")[0] ?? raw;
@@ -582,14 +620,29 @@ function compilePhpRouteMatcher(routeId) {
       re += `(?:/([^/]+))?`;
       continue;
     }
-    const dynMatch = seg.match(/^\[(.+)\]$/);
-    if (dynMatch) {
+    const pieces = seg.split(/\[(.+?)\](?!\])/);
+    const whole = pieces.length === 3 && !pieces[0] && !pieces[2];
+    re += "/";
+    pieces.forEach((piece, j) => {
+      if (j % 2 === 0) {
+        re += escapeRegexSegment(piece);
+        return;
+      }
+      const code = piece.match(/^[xu]\+(.+)$/);
+      if (code) {
+        const points = code[1].split("-").map((point) => parseInt(point, 16));
+        re += escapeRegexSegment(String.fromCodePoint(...points));
+        return;
+      }
       groupIdx += 1;
-      map.push({ idx: groupIdx, name: normalizeParamName(dynMatch[1]) });
-      re += `/([^/]+)`;
-      continue;
-    }
-    re += `/${escapeRegexSegment(seg)}`;
+      map.push({ idx: groupIdx, name: normalizeParamName(piece.replace(/^\[|^\.\.\.|\]$/g, "")) });
+      if (piece.startsWith("..."))
+        re += "(.*?)";
+      else if (piece.startsWith("["))
+        re += "([^/]*)?";
+      else
+        re += whole ? "([^/]+)" : "([^/]+?)";
+    });
   }
   if (re === "^")
     re += "/";
@@ -606,6 +659,82 @@ function buildLayoutChainCandidates(routeIdPosix) {
     chain.push(seg);
   }
   return chain;
+}
+var NO_PART = { type: "static", content: "", matched: false };
+function routeParts(id) {
+  return id.replace(/\[\[[^\]]+\]\](?!(?:\/\([^/]+\))*$)/g, "").split("/").filter((segment) => segment && !/^\([^)]+\)$/.test(segment)).map((segment) => segment.split(/(\[\[.+?\]\]|\[.+?\])/).map((content, i) => {
+    if (i % 2 === 0)
+      return { ...NO_PART, content };
+    const type = content[1] === "[" ? "optional" : content[1] === "." ? "rest" : "required";
+    return { type, content, matched: content.includes("=") };
+  }));
+}
+function compareRouteIds(idA, idB) {
+  const segmentsA = routeParts(idA);
+  const segmentsB = routeParts(idB);
+  for (let i = 0;i < Math.max(segmentsA.length, segmentsB.length); i++) {
+    const segmentA = segmentsA[i] ?? [NO_PART];
+    const segmentB = segmentsB[i] ?? [NO_PART];
+    for (let j = 0;j < Math.max(segmentA.length, segmentB.length); j++) {
+      const a = segmentA[j];
+      const b = segmentB[j];
+      if (j % 2 === 0) {
+        if (a.content === b.content)
+          continue;
+        if (a === NO_PART)
+          return -1;
+        if (b === NO_PART)
+          return 1;
+        if (a.content.startsWith(b.content))
+          return -1;
+        if (b.content.startsWith(a.content))
+          return 1;
+        return a.content < b.content ? -1 : 1;
+      }
+      if (!a)
+        return -1;
+      if (!b)
+        return 1;
+      const nextA = segmentA[j + 1].content || segmentsA[i + 1]?.[0].content;
+      const nextB = segmentB[j + 1].content || segmentsB[i + 1]?.[0].content;
+      if (a.type === "rest" && b.type === "rest") {
+        if (nextA && nextB)
+          continue;
+        if (nextA)
+          return -1;
+        if (nextB)
+          return 1;
+      }
+      if (a.type === "rest")
+        return nextA && !nextB ? -1 : 1;
+      if (b.type === "rest")
+        return nextB && !nextA ? 1 : -1;
+      if (a.matched !== b.matched)
+        return a.matched ? -1 : 1;
+      if (a.type !== b.type)
+        return a.type === "required" ? -1 : 1;
+    }
+  }
+  return idA < idB ? 1 : -1;
+}
+async function pageDataFolders(routeId, routesBasePath) {
+  const folders = [];
+  const chain = buildLayoutChainCandidates(routeId);
+  const resetOf = (files, kind) => files.map((file) => file.match(`^\\+${kind}@(.*)\\.\\w+$`)?.[1]).find((name) => name != null);
+  let reset;
+  for (const folder of chain) {
+    const files = (await readdir(path2.join(routesBasePath, folder)).catch(() => [])).filter((file) => !/\.php$|\.d\.ts$|\.(?:test|spec|stories)\./.test(file));
+    if (folder === chain[0])
+      reset = resetOf(files, "page");
+    if (reset !== undefined && folder.split("/").at(-1) !== reset)
+      continue;
+    const layout = !folder || files.some((file) => /^\+layout[@.]/.test(file));
+    if (layout || files.some((file) => /^\+error\./.test(file))) {
+      folders.unshift({ folder, empty: !layout });
+    }
+    reset = layout ? resetOf(files, "layout") : undefined;
+  }
+  return folders;
 }
 async function fileExists(filePath) {
   try {
@@ -632,12 +761,21 @@ async function hasServerFile(routeId, routesBasePath) {
     return false;
   }
 }
-async function generateRouteManifest(builder) {
-  const manifest = [];
-  const sortedRoutes = [...builder.routes].sort((a, b) => (b.id?.length ?? 0) - (a.id?.length ?? 0));
-  for (const route of sortedRoutes) {
-    const routeId = route.id.startsWith("/") ? route.id : `/${route.id}`;
-    const { phpRegex } = compilePhpRouteMatcher(route.id);
+async function generateRouteManifest(builder, {
+  phpEndpoints = [],
+  written
+} = {}) {
+  const entries = [];
+  const ids = builder.routes.map((route) => route.id);
+  const phpOnly = new Set(phpEndpoints.filter((id) => !ids.includes(id)));
+  for (const id of phpOnly) {
+    const at = ids.findIndex((other) => compareRouteIds(id, other) < 0);
+    ids.splice(at < 0 ? ids.length : at, 0, id);
+  }
+  for (const id of ids) {
+    const routeId = id.startsWith("/") ? id : `/${id}`;
+    const { phpRegex } = compilePhpRouteMatcher(id);
+    const add = (entry) => entries.push({ id, entry: { re: phpRegex, ...entry } });
     const routesBasePath = path2.resolve(builder.config.kit.files.routes);
     let trailingSlash = await readTrailingSlashFromRoute(routeId, routesBasePath);
     if (!trailingSlash) {
@@ -656,30 +794,41 @@ async function generateRouteManifest(builder) {
       hasServerEndpoint = false;
     }
     if (hasPage && hasServerEndpoint) {
-      manifest.push({
-        re: phpRegex,
+      add({
         type: "negotiate",
-        page: path2.posix.join(base || "", `/${stripLeadingSlash(route.id)}/index.html`),
-        endpoint: path2.posix.join(base || "", `/${stripLeadingSlash(route.id)}/index.php`),
+        page: path2.posix.join(base || "", `${routeId}/index.html`),
+        endpoint: path2.posix.join(base || "", `${routeId}/index.php`),
         trailingSlash
       });
     } else if (hasServerEndpoint) {
-      manifest.push({
-        re: phpRegex,
+      add({
         type: "endpoint",
-        shim: path2.posix.join(base || "", `/${stripLeadingSlash(route.id)}/index.php`),
-        trailingSlash
+        shim: path2.posix.join(base || "", `${routeId}/index.php`),
+        trailingSlash: phpOnly.has(id) ? "ignore" : trailingSlash
       });
     } else {
-      manifest.push({
-        re: phpRegex,
+      add({
         type: "page",
-        shim: path2.posix.join(base || "", `/${stripLeadingSlash(route.id)}/index.php`),
+        shim: path2.posix.join(base || "", `${routeId}/index.php`),
         trailingSlash
       });
     }
   }
-  return manifest;
+  if (!written)
+    return entries.map(({ entry }) => entry);
+  const manifest = [];
+  let shadowed = false;
+  for (const { id, entry } of entries.reverse()) {
+    const files = [entry.shim, entry.page, entry.endpoint].filter((file) => file !== undefined);
+    const byFolder = phpOnly.has(id) && !/[[(]/.test(id);
+    if (!byFolder && (await Promise.all(files.map(written))).includes(true)) {
+      manifest.push(entry);
+      shadowed ||= id.includes("[");
+    } else if (shadowed && !id.includes("=")) {
+      manifest.push({ re: entry.re, type: "static" });
+    }
+  }
+  return manifest.reverse();
 }
 async function readTrailingSlashFromRoute(routeId, routesBasePath) {
   const chain = buildLayoutChainCandidates(routeId);
@@ -872,10 +1021,72 @@ $manifest_file = $root . '/adapter/route-manifest.php';
 $manifest_real = router_safe_path($root, $manifest_file);
 $manifest = ($manifest_real !== null && is_file($manifest_real)) ? require $manifest_real : [];
 
-// Check Manifest Routes
-foreach ($manifest as $route) {
+if (!function_exists('router_page_file')) {
+    // A page with parameters keeps its data and action files next to its route's shim.
+    function router_page_file($manifest, $root, $page_uri, $name) {
+        foreach ($manifest as $route) {
+            if (!preg_match($route['re'], $page_uri === '' ? '/' : $page_uri)) continue;
+            return isset($route['shim']) ? router_safe_path($root, $root . dirname($route['shim']) . $name) : null;
+        }
+        return null;
+    }
+}
+
+// Special handling for SvelteKit __data.json requests, ahead of the route list:
+// a page with parameters would otherwise match the longer address.
+// Map /path/__data.json to /path/__data.php
+$suffix = '/__data.json';
+if (substr($uri, -strlen($suffix)) === $suffix) {
+    $php_file_rel = str_replace($suffix, '/__data.php', $uri);
+    // If base path is set, the data files are nested under it (created by adapter)
+    $prefix = ($base !== '' && $base !== '/') ? $base : '';
+    $php_file = $root . $prefix . $php_file_rel;
+    $php_file_real = router_safe_path($root, $php_file)
+        ?? router_page_file($manifest, $root, substr($uri, 0, -strlen($suffix)), '/__data.php');
+
+    if ($php_file_real !== null && is_file($php_file_real)) {
+		header('Content-Type: application/json');
+		header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+		$_SERVER['SCRIPT_FILENAME'] = $php_file_real;
+		require $php_file_real;
+		return;
+	} else {
+        http_response_code(404);
+        header('Content-Type: application/json');
+        echo json_encode(["error" => "Data not found", "path" => $uri]);
+        $out = ob_get_clean();
+        echo $out;
+        return;
+    }
+}
+
+$action_suffix = '/__action';
+if (substr($uri, -strlen($action_suffix)) === $action_suffix) {
+    $php_file_rel = str_replace($action_suffix, '/__action.php', $uri);
+    // If base path is set, the action files are nested under it (created by adapter)
+    $prefix = ($base !== '' && $base !== '/') ? $base : '';
+    $php_file = $root . $prefix . $php_file_rel;
+    $php_file_real = router_safe_path($root, $php_file)
+        ?? router_page_file($manifest, $root, substr($uri, 0, -strlen($action_suffix)), '/__action.php');
+
+    if ($php_file_real !== null && is_file($php_file_real)) {
+        $_SERVER['SCRIPT_FILENAME'] = $php_file_real;
+        require $php_file_real;
+        // Same here
+        return;
+    } else {
+        http_response_code(404);
+        return;
+    }
+}
+
+// Check Manifest Routes, most specific first. A missing asset is never a page.
+foreach (strpos($uri, '/_app/') === 0 ? [] : $manifest as $route) {
     if (preg_match($route['re'], $uri)) {
         router_log("Matched regex: {$route['re']} for URI: $uri");
+
+        // This address belongs to a route without a PHP entry. Later routes must not answer for it.
+        if ($route['type'] === 'static') break;
 
         // Enforce canonical trailing slash redirects (308)
         // If manifest entry says "always" but URI lacks slash -> 308 redirect
@@ -906,7 +1117,12 @@ foreach ($manifest as $route) {
         }
 
         if ($route['type'] === 'page' || $route['type'] === 'endpoint') {
-            $shim = router_safe_path($root, $root . ($route['shim'] ?? ''));
+            $shim = null;
+            if ($route['type'] === 'page') {
+                // A page prerendered at this address outranks the one its route builds on request.
+                $shim = router_safe_path($root, $root . $base . rtrim($uri, '/') . '/index.php');
+            }
+            $shim = $shim ?? router_safe_path($root, $root . ($route['shim'] ?? ''));
             router_log("Checking shim: $shim");
             if ($shim !== null && is_file($shim)) {
                 $_SERVER['SCRIPT_FILENAME'] = $shim;
@@ -970,51 +1186,6 @@ foreach ($manifest as $route) {
                 return;
             }
         }
-    }
-}
-
-// Special handling for SvelteKit __data.json requests
-// Map /path/__data.json to /path/__data.php
-$suffix = '/__data.json';
-if (substr($uri, -strlen($suffix)) === $suffix) {
-    $php_file_rel = str_replace($suffix, '/__data.php', $uri);
-    // If base path is set, the data files are nested under it (created by adapter)
-    $prefix = ($base !== '' && $base !== '/') ? $base : '';
-    $php_file = $root . $prefix . $php_file_rel;
-    $php_file_real = router_safe_path($root, $php_file);
-
-    if ($php_file_real !== null && is_file($php_file_real)) {
-		header('Content-Type: application/json');
-		header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
-		$_SERVER['SCRIPT_FILENAME'] = $php_file_real;
-		require $php_file_real;
-		return;
-	} else {
-        http_response_code(404);
-        header('Content-Type: application/json');
-        echo json_encode(["error" => "Data not found", "path" => $uri]);
-        $out = ob_get_clean();
-        echo $out;
-        return;
-    }
-}
-
-$action_suffix = '/__action';
-if (substr($uri, -strlen($action_suffix)) === $action_suffix) {
-    $php_file_rel = str_replace($action_suffix, '/__action.php', $uri);
-    // If base path is set, the action files are nested under it (created by adapter)
-    $prefix = ($base !== '' && $base !== '/') ? $base : '';
-    $php_file = $root . $prefix . $php_file_rel;
-    $php_file_real = router_safe_path($root, $php_file);
-
-    if ($php_file_real !== null && is_file($php_file_real)) {
-        $_SERVER['SCRIPT_FILENAME'] = $php_file_real;
-        require $php_file_real;
-        // Same here
-        return;
-    } else {
-        http_response_code(404);
-        return;
     }
 }
 
@@ -1189,6 +1360,8 @@ if (!is_string($path) || $path === '') $path = '/';
 $path = preg_replace('#/+#', '/', $path);
 $uri_raw = rawurldecode($path);
 $uri_raw = str_replace('\\\\', '/', $uri_raw);
+// Decoding can bring back a double slash. A redirect to //host would leave this site.
+$uri_raw = preg_replace('#/+#', '/', $uri_raw);
 $base_env = getenv('SK_BASE_PATH');
 $base = $base_env !== false ? $base_env : '${base}';
 if ($base === '/' || $base === '.') $base = '';
@@ -1549,7 +1722,7 @@ function requestGuard(relToRoot) {
   return `require_once __DIR__ . '/${relToRoot}_runtime/request.php';
 sk_validate_action_origin();`;
 }
-function getDataPhp(includes, base = "", relToRoot = "./") {
+function getDataPhp(includes, base = "", relToRoot = "./", gaps = []) {
   return `<?php
 declare(strict_types=1);
 ${requestGuard(relToRoot)}
@@ -1577,7 +1750,8 @@ if (isset($skPageDirectory) || basename($_SERVER['SCRIPT_FILENAME']) === '__data
 	$skPageTemplate = 'PLACEHOLDER_TEMPLATE_B64';
 	$skPageLoads = PLACEHOLDER_LOAD_FNS;
 	$skPageRoute = PLACEHOLDER_ROUTE_ID;
-	$skPageMode = PLACEHOLDER_INLINE_MODE;
+	$skPageMode = PLACEHOLDER_INLINE_MODE;${gaps.length ? `
+	$skPageGaps = [${gaps.join(", ")}];` : ""}
 }
 require_once __DIR__ . '/${relToRoot}_runtime/data.php';
 `;
@@ -2107,7 +2281,7 @@ function sk_decode_template_payload(string $templateJson): array {
 }
 
 if (!function_exists('sk_build_embed_data')) {
-function sk_build_embed_data(string $routeid, array $loadFns, string $templateJson, string $inline_mode, bool $streaming = false): array {
+function sk_build_embed_data(string $routeid, array $loadFns, string $templateJson, string $inline_mode, bool $streaming = false, array $gaps = []): array {
 	$payload = sk_decode_template_payload($templateJson);
 	if (!$payload) return ['[]', []];
 
@@ -2128,6 +2302,8 @@ function sk_build_embed_data(string $routeid, array $loadFns, string $templateJs
 	} else {
 		$nodes = &$finalPayload;
 	}
+	// Kit lists positions without a layout in __data.json, but not in the page's own data.
+	if ($gaps) $nodes = array_values(array_diff_key($nodes, array_flip($gaps)));
 	// Inline hydration receives decoded values; only __data navigation receives wire tables.
 	foreach ($nodes as &$node) {
 		if (is_array($node) && ($node['type'] ?? '') === 'data' && is_array($node['data'] ?? null)) {
@@ -2579,7 +2755,7 @@ $loadFns = $skPageLoads;
 $templateJson = base64_decode($skPageTemplate);
 $inlineMode = $skPageMode;
 // Build data with streaming support
-list($data, $sk_deferreds) = sk_build_embed_data($routeId, $loadFns, $templateJson, $inlineMode, true);
+list($data, $sk_deferreds) = sk_build_embed_data($routeId, $loadFns, $templateJson, $inlineMode, true, $skPageGaps ?? []);
 
 $dataPayload = $data;
 sk_debug_log("DEBUG: dataPayload=" . substr($dataPayload, 0, 500));
@@ -2735,6 +2911,8 @@ function sk_extract_params(string $request_uri, string $base, string $regex, arr
 		$path = substr($path, strlen($base));
 		if ($path === '') $path = '/';
 	}
+	// A page's data and action addresses carry the same parameters as the page.
+	$path = preg_replace('~/(?:__data\\.json|__action)$~', '', $path);
 	if ($path !== '/' && str_ends_with($path, '/')) $path = rtrim($path, '/');
 	if ($path === '') $path = '/';
 
@@ -3133,7 +3311,7 @@ function scanTokens(source, start = 0, stopAtBrace = false) {
   const result = [];
   let braceDepth = 0;
   for (let i = start;i < source.length; ) {
-    const start = i;
+    const start2 = i;
     const c = source[i];
     if (/\s/.test(c)) {
       i++;
@@ -3156,7 +3334,7 @@ function scanTokens(source, start = 0, stopAtBrace = false) {
       i = quotedEnd(source, i);
       if (i < 0)
         return { tokens: [], end: -1 };
-      result.push({ text: "<quoted>", start, end: i });
+      result.push({ text: "<quoted>", start: start2, end: i });
       continue;
     }
     const previous = result.at(-1)?.text;
@@ -3180,7 +3358,7 @@ function scanTokens(source, start = 0, stopAtBrace = false) {
       i++;
       while (/[a-z]/i.test(source[i] ?? "") && i < source.length)
         i++;
-      result.push({ text: "<regexp>", start, end: i });
+      result.push({ text: "<regexp>", start: start2, end: i });
       continue;
     }
     if (/[\w$]/.test(c)) {
@@ -3195,7 +3373,7 @@ function scanTokens(source, start = 0, stopAtBrace = false) {
         return { tokens: result, end: i };
       braceDepth--;
     }
-    result.push({ text: source.slice(start, i), start, end: i });
+    result.push({ text: source.slice(start2, i), start: start2, end: i });
   }
   return { tokens: result, end: stopAtBrace ? -1 : source.length };
 }
@@ -3285,9 +3463,9 @@ function findInlineData(html) {
               const declarations = [];
               for (let d = 0;d < i; d++) {
                 if (["const", "let", "var"].includes(ts[d].text) && ts[d + 1]?.text === "data" && ts[d + 2]?.text === "=") {
-                  const end = closeGroup(ts, d + 3);
-                  if (end >= 0 && end < i && ts[end + 1]?.text === ";")
-                    declarations.push([d + 3, end + 1]);
+                  const end2 = closeGroup(ts, d + 3);
+                  if (end2 >= 0 && end2 < i && ts[end2 + 1]?.text === ";")
+                    declarations.push([d + 3, end2 + 1]);
                 }
               }
               if (declarations.length !== 1)
@@ -3355,8 +3533,8 @@ async function readKitRoutes(builder) {
     if (native && /[?#]/.test(file))
       return null;
     const location = native ? path3.resolve(file) : pathToFileURL(file).href;
-    const hash = createHash2("sha256").update(await readFile2(file)).digest("hex");
-    const { manifest } = await import(location + "?build=" + hash);
+    const hash2 = createHash2("sha256").update(await readFile2(file)).digest("hex");
+    const { manifest } = await import(location + "?build=" + hash2);
     const entries = (manifest._ ?? manifest).routes;
     const routes = new Map;
     for (const entry of entries) {
@@ -4620,7 +4798,7 @@ function normalizeBuilder(input) {
 
 // adapter/src/utils/bridges.ts
 import path5 from "node:path";
-import { readdir, readFile as readFile3 } from "node:fs/promises";
+import { readdir as readdir2, readFile as readFile3 } from "node:fs/promises";
 async function canOmitPageBridges(route, routesRoot) {
   if (!route || route.prerender !== true)
     return false;
@@ -4628,7 +4806,7 @@ async function canOmitPageBridges(route, routesRoot) {
   let ssr = true;
   for (const segment of buildLayoutChainCandidates(route.id).reverse()) {
     const dir = path5.join(routesRoot, segment);
-    const entries = await readdir(dir).catch(() => null);
+    const entries = await readdir2(dir).catch(() => null);
     if (!entries)
       return false;
     const leaf = segment === route.id.replace(/^\//, "");
@@ -4690,7 +4868,7 @@ if ($method === 'HEAD') exit;
 // adapter/src/utils/guards.ts
 import path6 from "node:path";
 import os from "node:os";
-import { readdir as readdir2, stat, readFile as readFile4 } from "node:fs/promises";
+import { readdir as readdir3, stat, readFile as readFile4 } from "node:fs/promises";
 var DEFAULT_BUILD_IDENTITY_EXTENSIONS = [".php", ".html", ".json"];
 var RESERVED_ROUTE_SEGMENTS = new Set([
   "_app",
@@ -4721,7 +4899,7 @@ async function collectRemoteFunctionFiles(root) {
   const visit = async (dir) => {
     let entries;
     try {
-      entries = await readdir2(dir, { withFileTypes: true });
+      entries = await readdir3(dir, { withFileTypes: true });
     } catch {
       return;
     }
@@ -4823,7 +5001,7 @@ async function verifyBuildIdentityContract(outDir, contract, builder) {
   const collectTextFiles = async (dir) => {
     let entries;
     try {
-      entries = await readdir2(dir);
+      entries = await readdir3(dir);
     } catch {
       return;
     }
@@ -5109,7 +5287,7 @@ function sveltekitPhpAdapter(options = {}) {
           }
         }
         if (await exists(privateServerDir)) {
-          const entries = await readdir3(privateServerDir);
+          const entries = await readdir4(privateServerDir);
           if (entries.length > 0 && !entries.includes(".sveltekit-php-server")) {
             throw new Error("sveltekit-php: refusing to clean an unowned private server directory");
           }
@@ -5303,7 +5481,8 @@ function sveltekitPhpAdapter(options = {}) {
         const normalizedSource = normalizePhpHandlerSource(src, normalized, prefix);
         normalizedPhpSourceCache.set(normalized, normalizedSource);
       }
-      function getRouteDeps(routeIdPosix) {
+      const layoutsWithoutPosition = new Set;
+      async function getRouteDeps(routeIdPosix) {
         const chain = buildLayoutChainCandidates(routeIdPosix);
         const activeSegments = [];
         let stop = false;
@@ -5331,6 +5510,7 @@ function sveltekitPhpAdapter(options = {}) {
         const hierarchy = activeSegments.reverse();
         const files = [];
         const loadMapItems = [];
+        const folders = await pageDataFolders(routeIdPosix, routesBaseFs);
         hierarchy.forEach((seg, i) => {
           const base = seg ? "/" + seg : "";
           const rid = stripLeadingSlash(seg);
@@ -5345,7 +5525,12 @@ function sveltekitPhpAdapter(options = {}) {
             files.push(layoutFound);
             const prefix = fnPrefixMap.get(layoutFound);
             if (prefix) {
-              loadMapItems.push({ index: i, fn: prefix + "_load" });
+              const position = folders.findIndex((f) => f.folder === seg && !f.empty);
+              loadMapItems.push({ index: position, fn: prefix + "_load" });
+              if (mode === "php-static" && position < 0 && !layoutsWithoutPosition.has(layoutFound)) {
+                layoutsWithoutPosition.add(layoutFound);
+                builder.log.warn(`${layoutFound} runs, but the browser does not receive its data: SvelteKit has no layout in that folder. Add a +layout.svelte or +layout.server.js next to it, or read the data through parentdata.`);
+              }
             }
           }
           if (isLast) {
@@ -5364,8 +5549,18 @@ function sveltekitPhpAdapter(options = {}) {
             }
           }
         });
-        return { files, loadMapItems };
+        return {
+          files,
+          loadMapItems,
+          nodeCount: folders.length + 1,
+          gaps: folders.flatMap((f, i) => f.empty ? [i] : [])
+        };
       }
+      const loadMapPhp = (items, nodeCount) => {
+        const page = nodeCount - 1;
+        const keys = items.map(({ index }, i) => index === "PAGE" ? page : index >= 0 && index < page ? index : `none${i}`);
+        return `[${items.map(({ fn }, i) => `'${keys[i]}' => '${fn}'`).join(", ")}]`;
+      };
       const prerenderedEndpointRoutes = new Set;
       const isEndpointOnlyRoute = async (route) => {
         if (!route)
@@ -5375,7 +5570,7 @@ function sveltekitPhpAdapter(options = {}) {
           return metadata.page.methods.length === 0 && metadata.api.methods.length > 0;
         }
         const routeDir = path7.join(routesBaseFs, stripLeadingSlash(route.id));
-        const entries = await readdir3(routeDir).catch(() => []);
+        const entries = await readdir4(routeDir).catch(() => []);
         return entries.some((file) => /^\+server\.(?:[jt]s|php)$/.test(file)) && !entries.some((file) => /^\+page(?:@[^.]*)?\./.test(file));
       };
       const localPrerenderPath = (navPath) => buildTimeBase && (navPath === buildTimeBase || navPath.startsWith(buildTimeBase + "/")) ? navPath.slice(buildTimeBase.length) || "/" : navPath;
@@ -5420,7 +5615,8 @@ function sveltekitPhpAdapter(options = {}) {
           debug(`DEBUG: Route config for ${navPath}:`, JSON.stringify(routeConfig, null, 2));
         }
         const { phpRegex: routeRegex, phpMap: routeParamMapPhp } = compilePhpRouteMatcher(routeId);
-        const { files: deps, loadMapItems } = getRouteDeps(routeId);
+        const routeDeps = await getRouteDeps(routeId);
+        const { files: deps, loadMapItems } = routeDeps;
         for (const d of deps)
           usedServerFiles.add(d);
         const htmlFs = path7.join(prerenderedRoot, filePath.file);
@@ -5470,47 +5666,47 @@ function sveltekitPhpAdapter(options = {}) {
         }
         candidates.push(path7.join(htmlDir, "__data.json"));
         let html = await readFile5(htmlFs, "utf8");
-        const injectBaseHref = (html, basePath) => {
+        const injectBaseHref = (html2, basePath2) => {
           if (baseMode === "auto") {
-            html = html.replace(/<base\s[^>]*>/i, "");
+            html2 = html2.replace(/<base\s[^>]*>/i, "");
           }
-          if (/<base\s/i.test(html))
-            return html;
+          if (/<base\s/i.test(html2))
+            return html2;
           if (baseMode === "auto") {
             const phpHref = "<?php echo htmlspecialchars(sk_base_href(), ENT_QUOTES); ?>";
-            return html.replace(/<head(\s[^>]*)?>/i, (m) => `${m}
+            return html2.replace(/<head(\s[^>]*)?>/i, (m) => `${m}
   <base href="${phpHref}">`);
           } else {
-            if (!basePath)
-              return html;
-            const href = basePath.replace(/\/$/, "") + "/";
-            return html.replace(/<head(\s[^>]*)?>/i, (m) => `${m}
+            if (!basePath2)
+              return html2;
+            const href = basePath2.replace(/\/$/, "") + "/";
+            return html2.replace(/<head(\s[^>]*)?>/i, (m) => `${m}
   <base href="${href}">`);
           }
         };
-        const rewriteAssetUrls = (html) => {
+        const rewriteAssetUrls = (html2) => {
           if (baseMode === "auto") {
             const phpBaseHref = "<?php echo htmlspecialchars(sk_base_href(), ENT_QUOTES); ?>";
             if (buildTimeBase && buildTimeBase !== "/") {
               const basePattern = buildTimeBase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
               const regex = new RegExp(`\\s(src|href)=(["'])${basePattern}/_app/`, "g");
-              html = html.replace(regex, (match, attr, quote) => {
+              html2 = html2.replace(regex, (match, attr, quote) => {
                 return ` ${attr}=${quote}${phpBaseHref}_app/`;
               });
             }
-            html = html.replace(/\s(src|href)="(\/|\.\/)?_app\//g, (match, attr) => {
+            html2 = html2.replace(/\s(src|href)="(\/|\.\/)?_app\//g, (match, attr) => {
               return ` ${attr}="${phpBaseHref}_app/`;
             });
-            html = html.replace(/\s(src|href)='(\/|\.\/)?_app\//g, (match, attr) => {
+            html2 = html2.replace(/\s(src|href)='(\/|\.\/)?_app\//g, (match, attr) => {
               return ` ${attr}='${phpBaseHref}_app/`;
             });
           }
-          return html;
+          return html2;
         };
-        const patchBootConfig = (html) => {
+        const patchBootConfig = (html2) => {
           if (baseMode !== "auto")
-            return html;
-          return html.replace(/<script[^>]*>([\s\S]*?)<\/script>/g, (match, content) => {
+            return html2;
+          return html2.replace(/<script[^>]*>([\s\S]*?)<\/script>/g, (match, content) => {
             if (!content.includes("__sveltekit_"))
               return match;
             let newContent = content;
@@ -5586,7 +5782,10 @@ function sveltekitPhpAdapter(options = {}) {
             const ids = nodeIdsMatch[1].split(",").filter((s) => s.trim() !== "");
             nodeCount = ids.length;
           } else {
-            nodeCount = 2;
+            nodeCount = loadMapItems.length ? routeDeps.nodeCount : 2;
+          }
+          if (loadMapItems.length && nodeCount + routeDeps.gaps.length === routeDeps.nodeCount) {
+            nodeCount = routeDeps.nodeCount;
           }
           const nodes = new Array(nodeCount).fill(null);
           const synthTemplate = { type: "data", nodes };
@@ -5602,6 +5801,7 @@ function sveltekitPhpAdapter(options = {}) {
         if (nodeCount === 0) {
           nodeCount = 2;
         }
+        const gaps = nodeCount === routeDeps.nodeCount ? routeDeps.gaps : [];
         const fsPath = navPath;
         targetDir = path7.join(prerenderedRoot, stripLeadingSlash(fsPath));
         builder.mkdirp(targetDir);
@@ -5610,21 +5810,14 @@ function sveltekitPhpAdapter(options = {}) {
           const protectedRel = protectedMap.get(d);
           return protectedRel ? "require_once __DIR__ . '/" + relToRoot + protectedRel.replace(/^\//, "") + "';" : "";
         }).filter(Boolean);
-        const loadMapStrings = loadMapItems.map((item) => {
-          let idx = item.index;
-          if (idx === "PAGE") {
-            idx = nodeCount - 1;
-          }
-          return `'${idx}' => '${item.fn}'`;
-        });
-        const loadFnsPhp = "[" + loadMapStrings.join(", ") + "]";
+        const loadFnsPhp = loadMapPhp(loadMapItems, nodeCount);
         const pageDep = deps.find((d) => d.includes("+page.server"));
         const pagePrefix = pageDep ? fnPrefixMap.get(pageDep) : null;
         const appHashMatch = html.match(/__sveltekit_(\w+)/);
         const appHash = appHashMatch ? `__sveltekit_${appHashMatch[1]}` : "__sveltekit_unknown";
-        const dataPhp = getDataPhp(includes, basePath, relToRoot).replace("PLACEHOLDER_ROUTE_ID", () => phpArrayString(navPath)).replace("PLACEHOLDER_TEMPLATE_B64", Buffer.from(templateJson, "utf8").toString("base64")).replace("PLACEHOLDER_ROUTE_REGEX", routeRegex).replace("PLACEHOLDER_ROUTE_PARAM_MAP", routeParamMapPhp).replace("PLACEHOLDER_LOAD_FNS", loadFnsPhp).replace("PLACEHOLDER_INLINE_MODE", JSON.stringify(inlineMode)).replaceAll("PLACEHOLDER_APP_ID", appHash);
+        const dataPhp = getDataPhp(includes, basePath, relToRoot, gaps).replace("PLACEHOLDER_ROUTE_ID", () => phpArrayString(navPath)).replace("PLACEHOLDER_TEMPLATE_B64", Buffer.from(templateJson, "utf8").toString("base64")).replace("PLACEHOLDER_ROUTE_REGEX", routeRegex).replace("PLACEHOLDER_ROUTE_PARAM_MAP", routeParamMapPhp).replace("PLACEHOLDER_LOAD_FNS", loadFnsPhp).replace("PLACEHOLDER_INLINE_MODE", JSON.stringify(inlineMode)).replaceAll("PLACEHOLDER_APP_ID", appHash);
         const missingAction = mode === "php-static" && !!omitUnusedBridges && route?.prerender === true && !deps.length && !pagePrefix;
-        const staticGet = !!(ssr && inlineData && missingAction && baseMode === "fixed" && inlineMode === "nodes" && !loadMapItems.length && !html.includes("<?") && !html.includes(".resolve(") && route && await confirmPrerender(matchingRoutes(builder, routePath), route, inlineData.nodeIds));
+        const staticGet = !!(ssr && inlineData && missingAction && baseMode === "fixed" && inlineMode === "nodes" && !loadMapItems.length && !gaps.length && !html.includes("<?") && !html.includes(".resolve(") && route && await confirmPrerender(matchingRoutes(builder, routePath), route, inlineData.nodeIds));
         const precompute = staticGet && (typeof precomputeHydration === "function" ? precomputeHydration(routePath) : precomputeHydration);
         if (typeof precompute !== "boolean")
           throw new Error("sveltekit-php: precomputeHydration must return a boolean.");
@@ -5820,20 +6013,20 @@ function sveltekitPhpAdapter(options = {}) {
               if (!prefix || !protectedRel)
                 continue;
               usedServerFiles.add(relPosix);
-              const outDir = path7.join(jsSsrOutputRoot, stripLeadingSlash(routeDir));
-              if (await isFile(outDir)) {
+              const outDir2 = path7.join(jsSsrOutputRoot, stripLeadingSlash(routeDir));
+              if (await isFile(outDir2)) {
                 builder.log.minor(`Skipping prerendered PHP endpoint file: ${routeDir}`);
                 continue;
               }
-              builder.log.minor(`Creating output directory: ${outDir}`);
-              builder.mkdirp(outDir);
+              builder.log.minor(`Creating output directory: ${outDir2}`);
+              builder.mkdirp(outDir2);
               const relToRoot = phpRelToRootFromNav(routeDir + "/");
               const include = "require_once __DIR__ . '/" + relToRoot + protectedRel.replace(/^\//, "") + "';";
               builder.log.minor(`Generated include: ${include}`);
               const { phpRegex: routeRegex, phpMap: routeParamMapPhp } = compilePhpRouteMatcher(routeDir);
               emittedApi = true;
               const apiPhp = getApiPhp([include], prefix, basePath || "", routeRegex, routeParamMapPhp, relToRoot + "_runtime/compat.php");
-              const indexPhp = path7.join(outDir, "index.php");
+              const indexPhp = path7.join(outDir2, "index.php");
               let pageFile = null;
               if (await exists(indexPhp)) {
                 pageFile = indexPhp;
@@ -5850,7 +6043,7 @@ function sveltekitPhpAdapter(options = {}) {
                 }
               }
               builder.log.minor(`Checking for collision at ${indexPhp} or sibling`);
-              builder.log.minor(`Route dir: ${routeDir}, outDir: ${outDir}`);
+              builder.log.minor(`Route dir: ${routeDir}, outDir: ${outDir2}`);
               if (stripLeadingSlash(routeDir) !== "" && stripLeadingSlash(routeDir) !== ".") {
                 const buildRoot = prerenderedRoot;
                 const routeName = path7.basename(routeDir);
@@ -5864,7 +6057,7 @@ function sveltekitPhpAdapter(options = {}) {
               if (pageFile) {
                 builder.log.minor(`Collision found at ${pageFile}`);
                 if (pageFile === indexPhp) {
-                  await rename(pageFile, path7.join(outDir, "_page.php"));
+                  await rename(pageFile, path7.join(outDir2, "_page.php"));
                 } else {
                   let content = await readFile5(pageFile, "utf8");
                   if (pageFile.endsWith(".html")) {
@@ -5878,10 +6071,10 @@ HTML;
                   } else {
                     content = content.replace(/require_once __DIR__ \. '\//g, "require_once __DIR__ . '/../");
                   }
-                  await writeFile(path7.join(outDir, "_page.php"), content, "utf8");
+                  await writeFile(path7.join(outDir2, "_page.php"), content, "utf8");
                   await builder.rimraf(pageFile);
                 }
-                await writeFile(path7.join(outDir, "_server_dispatch.php"), apiPhp, "utf8");
+                await writeFile(path7.join(outDir2, "_server_dispatch.php"), apiPhp, "utf8");
                 const negotiationPhp = `<?php
 // SvelteKit-style Content Negotiation
 // Generated by sveltekit-php
@@ -5964,10 +6157,15 @@ if (sk_prefers_html($accept)) {
             const protectedOutDir = path7.dirname(outFs);
             builder.mkdirp(protectedOutDir);
             conversions.push((async () => {
-              let src = await readFile5(absFs, "utf8");
-              src = src.replace(/function\s+load\s*\(/m, "function " + prefix + "_load(");
-              src = src.replace(/function\s+action_([A-Za-z0-9_]+)\s*\(/g, (_, name) => "function " + prefix + "_action_" + name + "(");
-              src = src.replace(/function\s+(GET|POST|PUT|DELETE|PATCH|OPTIONS|HEAD)\s*\(/g, (_, name) => "function " + prefix + "_" + name + "(");
+              let src = normalizedPhpSourceCache.get(relPosix);
+              if (src === undefined) {
+                src = await readFile5(absFs, "utf8");
+                try {
+                  src = normalizePhpHandlerSource(src, relPosix, prefix);
+                } catch (error) {
+                  builder.log.minor(`Copied unused ${relPosix} as it is: ${error}`);
+                }
+              }
               await writeFile(outFs, src, "utf8");
             })());
           }
@@ -5995,6 +6193,8 @@ return ${phpArrayString(routeManifest)};
         builder.log.minor("Generating runtime shims for non-prerendered pages");
         debug(`DEBUG: allServerRelPosix size: ${allServerRelPosix.size}`);
         debug(`DEBUG: allServerRelPosix content:`, Array.from(allServerRelPosix));
+        const fallbackFile = fallback === true ? "200.html" : fallback || "";
+        const fallbackPage = fallbackFile.endsWith(".php") ? "" : fallbackFile;
         for (const r of builder.routes) {
           if (r.prerender === true)
             continue;
@@ -6023,7 +6223,7 @@ return ${phpArrayString(routeManifest)};
             continue;
           if (await exists(outSiblingHtml))
             continue;
-          const { files: deps, loadMapItems } = getRouteDeps(routeId);
+          const { files: deps, loadMapItems, nodeCount } = await getRouteDeps(routeId);
           for (const d of deps)
             usedServerFiles.add(d);
           const fsPathForRel = fsPath.endsWith("/") ? fsPath : fsPath + "/";
@@ -6141,7 +6341,17 @@ foreach ($loadFns as $fn) {
 		'server' => $_SERVER
 	];
 
-	$res = $fn($event);
+	try {
+		$res = $fn($event);
+	} catch (SK_Redirect $e) {
+		header('Location: ' . $e->location, true, $e->status);
+		exit;
+	} catch (SK_Error $e) {
+		http_response_code($e->status);
+		header('Content-Type: application/json; charset=utf-8');
+		echo json_encode(['error' => $e->body]);
+		exit;
+	}
 	if (is_array($res)) {
 		$base = array_merge($base, $res);
 	}
@@ -6153,7 +6363,15 @@ $fallback_200 = __DIR__ . '/${relToRoot.replace(/^\.\//, "")}${basePath ? stripL
 
 header('X-SvelteKit-PHP-Page-Mode: client-fallback');
 header('X-SvelteKit-PHP-SSR: unsupported-in-php-static');
-
+${fallbackPage ? `
+// The configured fallback can render any route. The home page below can only render itself.
+$fallback_page = __DIR__ . '/${relToRoot.replace(/^\.\//, "")}${fallbackPage}';
+if (is_file($fallback_page)) {
+	header('content-type: text/html; charset=utf-8');
+	readfile($fallback_page);
+	exit;
+}
+` : ""}
 if (is_file($fallback_php)) {
 	$_SERVER['SCRIPT_FILENAME'] = realpath($fallback_php);
 	require $fallback_php;
@@ -6177,12 +6395,11 @@ if (is_file($fallback_200)) {
 `;
           builder.mkdirp(outDirForRoute);
           await writeFile(outIndexPhp, shimPhp, "utf8");
-          const nodeCount = loadMapItems.length > 0 ? loadMapItems.length : 2;
           const nodes = new Array(nodeCount).fill(null);
           const templateJson = JSON.stringify({ type: "data", nodes });
           const inlineMode = "unknown";
           const appHash = "__sveltekit_unknown";
-          const dataPhp = getDataPhp(includes, basePath, relToRoot).replace("PLACEHOLDER_ROUTE_ID", () => phpArrayString(routeId)).replace("PLACEHOLDER_TEMPLATE_B64", Buffer.from(templateJson, "utf8").toString("base64")).replace("PLACEHOLDER_ROUTE_REGEX", routeRegex).replace("PLACEHOLDER_ROUTE_PARAM_MAP", routeParamMapPhp).replace("PLACEHOLDER_LOAD_FNS", loadFnsPhp).replace("PLACEHOLDER_INLINE_MODE", JSON.stringify(inlineMode)).replaceAll("PLACEHOLDER_APP_ID", appHash);
+          const dataPhp = getDataPhp(includes, basePath, relToRoot).replace("PLACEHOLDER_ROUTE_ID", () => phpArrayString(routeId)).replace("PLACEHOLDER_TEMPLATE_B64", Buffer.from(templateJson, "utf8").toString("base64")).replace("PLACEHOLDER_ROUTE_REGEX", routeRegex).replace("PLACEHOLDER_ROUTE_PARAM_MAP", routeParamMapPhp).replace("PLACEHOLDER_LOAD_FNS", loadMapPhp(loadMapItems, nodeCount)).replace("PLACEHOLDER_INLINE_MODE", JSON.stringify(inlineMode)).replaceAll("PLACEHOLDER_APP_ID", appHash);
           const pageDep = deps.find((d) => d.includes("+page.server"));
           const pagePrefix = pageDep ? fnPrefixMap.get(pageDep) : null;
           const actionPhp = getActionPhp(includes, routeId, pagePrefix ?? null, relToRoot);
@@ -6191,6 +6408,14 @@ if (is_file($fallback_200)) {
           emittedPageBridges = true;
         }
         builder.log.minor("Generating API endpoints");
+        const phpEndpoints = [...allServerRelPosix].filter((rel) => rel.endsWith("/+server.php")).map((rel) => path7.posix.dirname(rel));
+        const withMatcher = phpEndpoints.filter((id) => id.includes("=") && !builder.routes.some((route) => route.id === id));
+        if (withMatcher.length) {
+          const message = `Parameter matchers are JavaScript and cannot run in PHP, so these endpoints would never answer: ${withMatcher.join(", ")}. Use a plain [parameter] and check its value in PHP.`;
+          if (strict)
+            throw new Error(message);
+          builder.log.warn(message);
+        }
         for (const relPosix of allServerRelPosix) {
           if (relPosix.endsWith("+server.php")) {
             const routeDir = path7.dirname(relPosix);
@@ -6205,29 +6430,29 @@ if (is_file($fallback_200)) {
               const routePart = routeDir.startsWith("/") ? routeDir : "/" + routeDir;
               fsPath = normalizedBase + routePart;
             }
-            const outDir = path7.join(prerenderedRoot, stripLeadingSlash(fsPath));
-            if (await isFile(outDir)) {
+            const outDir2 = path7.join(prerenderedRoot, stripLeadingSlash(fsPath));
+            if (await isFile(outDir2)) {
               builder.log.minor(`Skipping prerendered PHP endpoint file: ${routeDir}`);
               continue;
             }
-            builder.log.minor(`Creating output directory: ${outDir}`);
-            builder.mkdirp(outDir);
+            builder.log.minor(`Creating output directory: ${outDir2}`);
+            builder.mkdirp(outDir2);
             const relToRoot = phpRelToRootFromNav(fsPath + "/");
             const include = "require_once __DIR__ . '/" + relToRoot + protectedRel.replace(/^\//, "") + "';";
             builder.log.minor(`Generated include: ${include}`);
             const { phpRegex: routeRegex, phpMap: routeParamMapPhp } = compilePhpRouteMatcher(routeDir);
             emittedApi = true;
             const apiPhp = getApiPhp([include], prefix, basePath || "", routeRegex, routeParamMapPhp, relToRoot + "_runtime/compat.php");
-            const indexPhp = path7.join(outDir, "index.php");
+            const indexPhp = path7.join(outDir2, "index.php");
             let pageFile = null;
-            const indexHtml = path7.join(outDir, "index.html");
+            const indexHtml = path7.join(outDir2, "index.html");
             if (await exists(indexPhp)) {
               pageFile = indexPhp;
             } else if (await exists(indexHtml)) {
               pageFile = indexHtml;
             } else if (stripLeadingSlash(routeDir) !== "" && stripLeadingSlash(routeDir) !== ".") {
-              const siblingPhp = outDir + ".php";
-              const siblingHtml = outDir + ".html";
+              const siblingPhp = outDir2 + ".php";
+              const siblingHtml = outDir2 + ".html";
               if (await exists(siblingPhp)) {
                 pageFile = siblingPhp;
               } else if (await exists(siblingHtml)) {
@@ -6238,14 +6463,14 @@ if (is_file($fallback_200)) {
             if (pageFile) {
               builder.log.minor(`Collision found at ${pageFile}`);
               if (pageFile === indexPhp) {
-                await rename(pageFile, path7.join(outDir, "_page.php"));
+                await rename(pageFile, path7.join(outDir2, "_page.php"));
               } else {
                 let content = await readFile5(pageFile, "utf8");
                 content = content.replace(/require_once __DIR__ \. '\//g, "require_once __DIR__ . '/../");
-                await writeFile(path7.join(outDir, "_page.php"), content, "utf8");
+                await writeFile(path7.join(outDir2, "_page.php"), content, "utf8");
                 await builder.rimraf(pageFile);
               }
-              await writeFile(path7.join(outDir, "_server_dispatch.php"), apiPhp, "utf8");
+              await writeFile(path7.join(outDir2, "_server_dispatch.php"), apiPhp, "utf8");
               const negotiationPhp = `<?php
 // SvelteKit-style Content Negotiation
 // Generated by sveltekit-php
@@ -6354,23 +6579,23 @@ if (sk_prefers_html($accept)) {
               const routePart = routeDir.startsWith("/") ? routeDir : "/" + routeDir;
               fsPath = normalizedBase + routePart;
             }
-            const outDir = path7.join(prerenderedRoot, stripLeadingSlash(fsPath));
-            if (await isFile(outDir)) {
+            const outDir2 = path7.join(prerenderedRoot, stripLeadingSlash(fsPath));
+            if (await isFile(outDir2)) {
               builder.log.minor(`Skipping prerendered JS/TS endpoint file: ${routeDir}`);
               continue;
             }
-            builder.mkdirp(outDir);
+            builder.mkdirp(outDir2);
             const relToRoot = phpRelToRootFromNav(fsPath + "/");
             const include = "require_once __DIR__ . '/" + relToRoot + protectedRel.replace(/^\//, "") + "';";
             const { phpRegex: routeRegex, phpMap: routeParamMapPhp } = compilePhpRouteMatcher(routeDir);
             emittedApi = true;
             const apiPhp = getApiPhp([include], prefix, basePath || "", routeRegex, routeParamMapPhp, relToRoot + "_runtime/compat.php");
-            const indexPhp = path7.join(outDir, "index.php");
+            const indexPhp = path7.join(outDir2, "index.php");
             let pageFile = null;
             if (await exists(indexPhp)) {
               pageFile = indexPhp;
             } else if (stripLeadingSlash(routeDir) !== "" && stripLeadingSlash(routeDir) !== ".") {
-              const siblingPhp = outDir + ".php";
+              const siblingPhp = outDir2 + ".php";
               if (await exists(siblingPhp)) {
                 pageFile = siblingPhp;
               }
@@ -6379,14 +6604,14 @@ if (sk_prefers_html($accept)) {
             if (pageFile) {
               builder.log.minor(`Collision found at ${pageFile} for JS/TS endpoint`);
               if (pageFile === indexPhp) {
-                await rename(pageFile, path7.join(outDir, "_page.php"));
+                await rename(pageFile, path7.join(outDir2, "_page.php"));
               } else {
                 let content = await readFile5(pageFile, "utf8");
                 content = content.replace(/require_once __DIR__ \. '\//g, "require_once __DIR__ . '/../");
-                await writeFile(path7.join(outDir, "_page.php"), content, "utf8");
+                await writeFile(path7.join(outDir2, "_page.php"), content, "utf8");
                 await builder.rimraf(pageFile);
               }
-              await writeFile(path7.join(outDir, "_server_dispatch.php"), apiPhp, "utf8");
+              await writeFile(path7.join(outDir2, "_server_dispatch.php"), apiPhp, "utf8");
               const negotiationPhp = `<?php
 // SvelteKit-style Content Negotiation
 // Generated by sveltekit-php
@@ -6471,8 +6696,8 @@ if (sk_prefers_html($accept)) {
           if (!protectedRel || !prefix)
             continue;
           const outFs = path7.join(prerenderedRoot, protectedRel.replace(/^\//, ""));
-          const outDir = path7.dirname(outFs);
-          builder.mkdirp(outDir);
+          const outDir2 = path7.dirname(outFs);
+          builder.mkdirp(outDir2);
           conversions.push((async () => {
             const src = normalizedPhpSourceCache.get(relPosix) ?? normalizePhpHandlerSource(await readFile5(absFs, "utf8"), relPosix, prefix);
             await writeFile(outFs, src, "utf8");
@@ -6481,41 +6706,13 @@ if (sk_prefers_html($accept)) {
         await Promise.all(conversions);
         builder.log.minor("Generating route manifest");
         debug("DEBUG: About to call generateRouteManifest for php-static mode");
-        const routeManifestRaw = await generateRouteManifest(builder);
-        const filteredManifest = [];
-        for (const entry of routeManifestRaw) {
-          const checkExists = async (relPath) => {
-            if (!relPath)
-              return false;
-            const safeRel = relPath.startsWith("/") ? relPath.slice(1) : relPath;
-            return await exists(path7.join(prerenderedRoot, safeRel));
-          };
-          let exists_ = true;
-          if (entry.type === "page" || entry.type === "endpoint") {
-            if (entry.shim) {
-              if (!await checkExists(entry.shim)) {
-                exists_ = false;
-              }
-            }
-          } else if (entry.type === "negotiate") {
-            let pExists = false;
-            let eExists = false;
-            if (entry.page && await checkExists(entry.page))
-              pExists = true;
-            if (entry.endpoint && await checkExists(entry.endpoint))
-              eExists = true;
-            if (!pExists && !eExists)
-              exists_ = false;
-          }
-          if (exists_)
-            filteredManifest.push(entry);
-          else {
-            builder.log.minor(`Removing phantom route manifest entry type=${entry.type}`);
-          }
-        }
-        debug("DEBUG: generateRouteManifest returned:", JSON.stringify(filteredManifest, null, 2));
+        const routeManifest = await generateRouteManifest(builder, {
+          phpEndpoints: phpEndpoints.filter((id) => !withMatcher.includes(id)),
+          written: (file) => exists(path7.join(prerenderedRoot, stripLeadingSlash(file)))
+        });
+        debug("DEBUG: generateRouteManifest returned:", JSON.stringify(routeManifest, null, 2));
         const manifestPhp = `<?php
-return ${phpArrayString(filteredManifest)};
+return ${phpArrayString(routeManifest)};
 `;
         const manifestDir = path7.join(prerenderedRoot, "adapter");
         builder.mkdirp(manifestDir);

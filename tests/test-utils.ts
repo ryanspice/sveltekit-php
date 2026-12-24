@@ -104,6 +104,8 @@ export async function startPhpAndSidecar(options: ServerOptions): Promise<Server
 		phpProcess = spawn('php', ['-S', `127.0.0.1:${port}`, '-t', outDir, routerPath], {
 			env: {
 				...process.env,
+				// The PHP side refuses form posts unless it knows the site's own origin.
+				SK_ORIGIN: `http://127.0.0.1:${port}`,
 				...env,
 				SK_BASE_PATH: basePath,
 				// Pass sidecar config to PHP if in js-ssr mode.

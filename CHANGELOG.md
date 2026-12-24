@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Keep trailing-slash redirects on the site.
+- Rename only a PHP file's own handlers. Calls such as `$document->load()`, methods, strings and comments keep their text, in `js-ssr` as well.
+- Run `+server.php` endpoints in folders with parameters or groups in `php-static`. A parameter matcher on such an endpoint stops a strict build.
+- Serve page data and form actions for pages with parameters, with their parameters.
+- Follow SvelteKit's route order in `router.php`. A prerendered or client-only page is no longer replaced by a page with parameters.
+- Open pages that are not prerendered with the configured fallback instead of the home page, and answer `SK_Redirect` and `SK_Error` from their loads.
+- Give layout data the position SvelteKit uses. A `+layout.server.php` in a folder without a SvelteKit layout always runs.
+- Correct the README's endpoint example.
+
 ## 1.1.0-alpha.0 — 2026-10-06 (unpublished)
 
 - Add backward-compatible SvelteKit 3 adapter support alongside SvelteKit 2. Normalize the flat Kit 3 builder configuration without mutating the upstream builder.

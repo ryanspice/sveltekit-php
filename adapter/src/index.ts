@@ -16,8 +16,8 @@ import {
 	buildLayoutChainCandidates,
 	compilePhpRouteMatcher,
 	generateRouteManifest,
-	readTrailingSlashFromRoute,
-	type RouteManifestEntry
+	pageDataFolders,
+	readTrailingSlashFromRoute
 } from './utils/routing.js';
 import {
 	buildPageModule,
@@ -530,7 +530,8 @@ export default function sveltekitPhpAdapter(options: AdapterOptions = {}): Adapt
 			// JS/TS server files will be added to maps after they are discovered
 
 			// Helper: build deps for a route
-			function getRouteDeps(routeIdPosix: string) {
+			const layoutsWithoutPosition = new Set<string>();
+			async function getRouteDeps(routeIdPosix: string) {
 				const chain = buildLayoutChainCandidates(routeIdPosix); // ["(app)/dashboard", "(app)", ""]
 				const activeSegments: string[] = [];
 				let stop = false;
@@ -569,6 +570,7 @@ export default function sveltekitPhpAdapter(options: AdapterOptions = {}): Adapt
 				const hierarchy = activeSegments.reverse(); // Root -> Leaf
 				const files: string[] = [];
 				const loadMapItems: { index: number | 'PAGE'; fn: string }[] = [];
+				const folders = await pageDataFolders(routeIdPosix, routesBaseFs);
 
 				hierarchy.forEach((seg, i) => {
 					const base = seg ? '/' + seg : '';
@@ -586,7 +588,18 @@ export default function sveltekitPhpAdapter(options: AdapterOptions = {}): Adapt
 						files.push(layoutFound);
 						const prefix = fnPrefixMap.get(layoutFound);
 						if (prefix) {
-							loadMapItems.push({ index: i, fn: prefix + '_load' });
+							const position = folders.findIndex((f) => f.folder === seg && !f.empty);
+							loadMapItems.push({ index: position, fn: prefix + '_load' });
+							if (
+								mode === 'php-static' &&
+								position < 0 &&
+								!layoutsWithoutPosition.has(layoutFound)
+							) {
+								layoutsWithoutPosition.add(layoutFound);
+								builder.log.warn(
+									`${layoutFound} runs, but the browser does not receive its data: SvelteKit has no layout in that folder. Add a +layout.svelte or +layout.server.js next to it, or read the data through parentdata.`
+								);
+							}
 						}
 					}
 
@@ -608,8 +621,22 @@ export default function sveltekitPhpAdapter(options: AdapterOptions = {}): Adapt
 					}
 				});
 
-				return { files, loadMapItems };
+				return {
+					files,
+					loadMapItems,
+					nodeCount: folders.length + 1,
+					gaps: folders.flatMap((f, i) => (f.empty ? [i] : []))
+				};
 			}
+			// The key is the position in the page's data. A load without one still needs a key of its own:
+			// it may guard the pages below, and PHP would silently drop the first of two equal keys.
+			const loadMapPhp = (items: { index: number | 'PAGE'; fn: string }[], nodeCount: number) => {
+				const page = nodeCount - 1;
+				const keys = items.map(({ index }, i) =>
+					index === 'PAGE' ? page : index >= 0 && index < page ? index : `none${i}`
+				);
+				return `[${items.map(({ fn }, i) => `'${keys[i]}' => '${fn}'`).join(', ')}]`;
+			};
 
 			// Kit includes HTML +server responses in prerendered.pages as well as documents.
 			// Preserve endpoint bytes and avoid generating PHP stubs that shadow them under a base.
@@ -701,7 +728,8 @@ export default function sveltekitPhpAdapter(options: AdapterOptions = {}): Adapt
 
 				const { phpRegex: routeRegex, phpMap: routeParamMapPhp } = compilePhpRouteMatcher(routeId);
 
-				const { files: deps, loadMapItems } = getRouteDeps(routeId);
+				const routeDeps = await getRouteDeps(routeId);
+				const { files: deps, loadMapItems } = routeDeps;
 				for (const d of deps) usedServerFiles.add(d);
 
 				// Find the directory where the page was written
@@ -943,7 +971,11 @@ export default function sveltekitPhpAdapter(options: AdapterOptions = {}): Adapt
 						const ids = nodeIdsMatch[1].split(',').filter((s) => s.trim() !== '');
 						nodeCount = ids.length;
 					} else {
-						nodeCount = 2; // Fallback: Layout + Page
+						nodeCount = loadMapItems.length ? routeDeps.nodeCount : 2; // Fallback: Layout + Page
+					}
+					// The HTML leaves out empty positions; __data.json needs them back.
+					if (loadMapItems.length && nodeCount + routeDeps.gaps.length === routeDeps.nodeCount) {
+						nodeCount = routeDeps.nodeCount;
 					}
 
 					// Synthesize a template with null nodes (or minimal objects)
@@ -967,6 +999,7 @@ export default function sveltekitPhpAdapter(options: AdapterOptions = {}): Adapt
 				if (nodeCount === 0) {
 					nodeCount = 2;
 				}
+				const gaps = nodeCount === routeDeps.nodeCount ? routeDeps.gaps : [];
 
 				// Adjust navPath for filesystem depth calculation if base path is present.
 				// We want to preserve the base path structure in the output so that php -S works correctly
@@ -989,14 +1022,7 @@ export default function sveltekitPhpAdapter(options: AdapterOptions = {}): Adapt
 					.filter(Boolean);
 
 				// Use the load map we generated earlier
-				const loadMapStrings = loadMapItems.map((item) => {
-					let idx = item.index;
-					if (idx === 'PAGE') {
-						idx = nodeCount - 1;
-					}
-					return `'${idx}' => '${item.fn}'`;
-				});
-				const loadFnsPhp = '[' + loadMapStrings.join(', ') + ']';
+				const loadFnsPhp = loadMapPhp(loadMapItems, nodeCount);
 
 				const pageDep = deps.find((d) => d.includes('+page.server'));
 				const pagePrefix = pageDep ? fnPrefixMap.get(pageDep) : null;
@@ -1006,7 +1032,7 @@ export default function sveltekitPhpAdapter(options: AdapterOptions = {}): Adapt
 				const appHash = appHashMatch ? `__sveltekit_${appHashMatch[1]}` : '__sveltekit_unknown';
 
 				// Generate PHP content
-				const dataPhp = getDataPhp(includes, basePath, relToRoot)
+				const dataPhp = getDataPhp(includes, basePath, relToRoot, gaps)
 					.replace('PLACEHOLDER_ROUTE_ID', () => phpArrayString(navPath))
 					.replace('PLACEHOLDER_TEMPLATE_B64', Buffer.from(templateJson, 'utf8').toString('base64'))
 					.replace('PLACEHOLDER_ROUTE_REGEX', routeRegex)
@@ -1028,6 +1054,7 @@ export default function sveltekitPhpAdapter(options: AdapterOptions = {}): Adapt
 					baseMode === 'fixed' &&
 					inlineMode === 'nodes' &&
 					!loadMapItems.length &&
+					!gaps.length &&
 					!html.includes('<?') &&
 					!html.includes('.resolve(') &&
 					route &&
@@ -1586,16 +1613,16 @@ if (sk_prefers_html($accept)) {
 
 						conversions.push(
 							(async () => {
-								let src = await readFile(absFs, 'utf8');
-								src = src.replace(/function\s+load\s*\(/m, 'function ' + prefix + '_load(');
-								src = src.replace(
-									/function\s+action_([A-Za-z0-9_]+)\s*\(/g,
-									(_, name) => 'function ' + prefix + '_action_' + name + '('
-								);
-								src = src.replace(
-									/function\s+(GET|POST|PUT|DELETE|PATCH|OPTIONS|HEAD)\s*\(/g,
-									(_, name) => 'function ' + prefix + '_' + name + '('
-								);
+								let src = normalizedPhpSourceCache.get(relPosix);
+								if (src === undefined) {
+									// TypeScript overrides this file, so a mistake in it must not stop the build.
+									src = await readFile(absFs, 'utf8');
+									try {
+										src = normalizePhpHandlerSource(src, relPosix, prefix);
+									} catch (error) {
+										builder.log.minor(`Copied unused ${relPosix} as it is: ${error}`);
+									}
+								}
 								await writeFile(outFs, src, 'utf8');
 							})()
 						);
@@ -1631,6 +1658,10 @@ if (sk_prefers_html($accept)) {
 				debug(`DEBUG: allServerRelPosix size: ${allServerRelPosix.size}`);
 				debug(`DEBUG: allServerRelPosix content:`, Array.from(allServerRelPosix));
 
+				// router.php would run a .php fallback itself, so only a finished page is used here.
+				const fallbackFile = fallback === true ? '200.html' : fallback || '';
+				const fallbackPage = fallbackFile.endsWith('.php') ? '' : fallbackFile;
+
 				for (const r of builder.routes) {
 					if (r.prerender === true) continue;
 
@@ -1665,7 +1696,7 @@ if (sk_prefers_html($accept)) {
 					if (await exists(outSiblingPhp)) continue;
 					if (await exists(outSiblingHtml)) continue;
 
-					const { files: deps, loadMapItems } = getRouteDeps(routeId);
+					const { files: deps, loadMapItems, nodeCount } = await getRouteDeps(routeId);
 					for (const d of deps) usedServerFiles.add(d);
 
 					const fsPathForRel = fsPath.endsWith('/') ? fsPath : fsPath + '/';
@@ -1790,7 +1821,17 @@ foreach ($loadFns as $fn) {
 		'server' => $_SERVER
 	];
 
-	$res = $fn($event);
+	try {
+		$res = $fn($event);
+	} catch (SK_Redirect $e) {
+		header('Location: ' . $e->location, true, $e->status);
+		exit;
+	} catch (SK_Error $e) {
+		http_response_code($e->status);
+		header('Content-Type: application/json; charset=utf-8');
+		echo json_encode(['error' => $e->body]);
+		exit;
+	}
 	if (is_array($res)) {
 		$base = array_merge($base, $res);
 	}
@@ -1802,7 +1843,19 @@ $fallback_200 = __DIR__ . '/${relToRoot.replace(/^\.\//, '')}${basePath ? stripL
 
 header('X-SvelteKit-PHP-Page-Mode: client-fallback');
 header('X-SvelteKit-PHP-SSR: unsupported-in-php-static');
-
+${
+	fallbackPage
+		? `
+// The configured fallback can render any route. The home page below can only render itself.
+$fallback_page = __DIR__ . '/${relToRoot.replace(/^\.\//, '')}${fallbackPage}';
+if (is_file($fallback_page)) {
+	header('content-type: text/html; charset=utf-8');
+	readfile($fallback_page);
+	exit;
+}
+`
+		: ''
+}
 if (is_file($fallback_php)) {
 	$_SERVER['SCRIPT_FILENAME'] = realpath($fallback_php);
 	require $fallback_php;
@@ -1831,7 +1884,6 @@ if (is_file($fallback_200)) {
 
 					// Generate __data.php and __action.php for this dynamic route
 					// We use a synthesized template with minimal nodes since we don't have prerendered data
-					const nodeCount = loadMapItems.length > 0 ? loadMapItems.length : 2; // Approximate
 					const nodes = new Array(nodeCount).fill(null);
 					const templateJson = JSON.stringify({ type: 'data', nodes });
 					const inlineMode = 'unknown';
@@ -1845,7 +1897,7 @@ if (is_file($fallback_200)) {
 						)
 						.replace('PLACEHOLDER_ROUTE_REGEX', routeRegex)
 						.replace('PLACEHOLDER_ROUTE_PARAM_MAP', routeParamMapPhp)
-						.replace('PLACEHOLDER_LOAD_FNS', loadFnsPhp)
+						.replace('PLACEHOLDER_LOAD_FNS', loadMapPhp(loadMapItems, nodeCount))
 						.replace('PLACEHOLDER_INLINE_MODE', JSON.stringify(inlineMode))
 						.replaceAll('PLACEHOLDER_APP_ID', appHash);
 
@@ -1860,6 +1912,18 @@ if (is_file($fallback_200)) {
 
 				// 4.5) Handle API endpoints (+server.php, +server.js, +server.ts)
 				builder.log.minor('Generating API endpoints');
+
+				const phpEndpoints = [...allServerRelPosix]
+					.filter((rel) => rel.endsWith('/+server.php'))
+					.map((rel) => path.posix.dirname(rel));
+				const withMatcher = phpEndpoints.filter(
+					(id) => id.includes('=') && !builder.routes.some((route) => route.id === id)
+				);
+				if (withMatcher.length) {
+					const message = `Parameter matchers are JavaScript and cannot run in PHP, so these endpoints would never answer: ${withMatcher.join(', ')}. Use a plain [parameter] and check its value in PHP.`;
+					if (strict) throw new Error(message);
+					builder.log.warn(message);
+				}
 
 				// Process PHP server endpoints
 				for (const relPosix of allServerRelPosix) {
@@ -2266,45 +2330,12 @@ if (sk_prefers_html($accept)) {
 				// 6.5) Generate route manifest
 				builder.log.minor('Generating route manifest');
 				debug('DEBUG: About to call generateRouteManifest for php-static mode');
-				const routeManifestRaw = await generateRouteManifest(builder);
-
-				// Filter phantom entries (routes that claim to have a shim but the shim doesn't exist)
-				const filteredManifest: RouteManifestEntry[] = [];
-				for (const entry of routeManifestRaw) {
-					// entry.shim is now a root-relative path string like "/foo/index.php"
-					// We need to check existence relative to prerenderedRoot
-
-					const checkExists = async (relPath: string) => {
-						if (!relPath) return false;
-						// Remove leading slash to join correctly
-						const safeRel = relPath.startsWith('/') ? relPath.slice(1) : relPath;
-						return await exists(path.join(prerenderedRoot, safeRel));
-					};
-
-					let exists_ = true;
-					if (entry.type === 'page' || entry.type === 'endpoint') {
-						if (entry.shim) {
-							if (!(await checkExists(entry.shim))) {
-								exists_ = false;
-							}
-						}
-					} else if (entry.type === 'negotiate') {
-						let pExists = false;
-						let eExists = false;
-						if (entry.page && (await checkExists(entry.page))) pExists = true;
-						if (entry.endpoint && (await checkExists(entry.endpoint))) eExists = true;
-
-						if (!pExists && !eExists) exists_ = false;
-					}
-
-					if (exists_) filteredManifest.push(entry);
-					else {
-						builder.log.minor(`Removing phantom route manifest entry type=${entry.type}`);
-					}
-				}
-
-				debug('DEBUG: generateRouteManifest returned:', JSON.stringify(filteredManifest, null, 2));
-				const manifestPhp = `<?php\nreturn ${phpArrayString(filteredManifest)};\n`;
+				const routeManifest = await generateRouteManifest(builder, {
+					phpEndpoints: phpEndpoints.filter((id) => !withMatcher.includes(id)),
+					written: (file) => exists(path.join(prerenderedRoot, stripLeadingSlash(file)))
+				});
+				debug('DEBUG: generateRouteManifest returned:', JSON.stringify(routeManifest, null, 2));
+				const manifestPhp = `<?php\nreturn ${phpArrayString(routeManifest)};\n`;
 				const manifestDir = path.join(prerenderedRoot, 'adapter');
 				builder.mkdirp(manifestDir);
 				await writeFile(path.join(manifestDir, 'route-manifest.php'), manifestPhp, 'utf8');

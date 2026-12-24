@@ -162,7 +162,12 @@ function requestGuard(relToRoot: string) {
 sk_validate_action_origin();`;
 }
 
-export function getDataPhp(includes: string[], base: string = '', relToRoot: string = './') {
+export function getDataPhp(
+	includes: string[],
+	base: string = '',
+	relToRoot: string = './',
+	gaps: number[] = []
+) {
 	return `<?php
 declare(strict_types=1);
 ${requestGuard(relToRoot)}
@@ -189,7 +194,7 @@ if (isset($skPageDirectory) || basename($_SERVER['SCRIPT_FILENAME']) === '__data
 	$skPageTemplate = 'PLACEHOLDER_TEMPLATE_B64';
 	$skPageLoads = PLACEHOLDER_LOAD_FNS;
 	$skPageRoute = PLACEHOLDER_ROUTE_ID;
-	$skPageMode = PLACEHOLDER_INLINE_MODE;
+	$skPageMode = PLACEHOLDER_INLINE_MODE;${gaps.length ? `\n	$skPageGaps = [${gaps.join(', ')}];` : ''}
 }
 require_once __DIR__ . '/${relToRoot}_runtime/data.php';
 `;
@@ -720,7 +725,7 @@ function sk_decode_template_payload(string $templateJson): array {
 }
 
 if (!function_exists('sk_build_embed_data')) {
-function sk_build_embed_data(string $routeid, array $loadFns, string $templateJson, string $inline_mode, bool $streaming = false): array {
+function sk_build_embed_data(string $routeid, array $loadFns, string $templateJson, string $inline_mode, bool $streaming = false, array $gaps = []): array {
 	$payload = sk_decode_template_payload($templateJson);
 	if (!$payload) return ['[]', []];
 
@@ -741,6 +746,8 @@ function sk_build_embed_data(string $routeid, array $loadFns, string $templateJs
 	} else {
 		$nodes = &$finalPayload;
 	}
+	// Kit lists positions without a layout in __data.json, but not in the page's own data.
+	if ($gaps) $nodes = array_values(array_diff_key($nodes, array_flip($gaps)));
 	// Inline hydration receives decoded values; only __data navigation receives wire tables.
 	foreach ($nodes as &$node) {
 		if (is_array($node) && ($node['type'] ?? '') === 'data' && is_array($node['data'] ?? null)) {
@@ -1208,7 +1215,7 @@ $loadFns = $skPageLoads;
 $templateJson = base64_decode($skPageTemplate);
 $inlineMode = $skPageMode;
 // Build data with streaming support
-list($data, $sk_deferreds) = sk_build_embed_data($routeId, $loadFns, $templateJson, $inlineMode, true);
+list($data, $sk_deferreds) = sk_build_embed_data($routeId, $loadFns, $templateJson, $inlineMode, true, $skPageGaps ?? []);
 
 $dataPayload = $data;
 sk_debug_log("DEBUG: dataPayload=" . substr($dataPayload, 0, 500));
@@ -1376,6 +1383,8 @@ function sk_extract_params(string $request_uri, string $base, string $regex, arr
 		$path = substr($path, strlen($base));
 		if ($path === '') $path = '/';
 	}
+	// A page's data and action addresses carry the same parameters as the page.
+	$path = preg_replace('~/(?:__data\\.json|__action)$~', '', $path);
 	if ($path !== '/' && str_ends_with($path, '/')) $path = rtrim($path, '/');
 	if ($path === '') $path = '/';
 

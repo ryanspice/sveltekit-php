@@ -81,10 +81,72 @@ $manifest_file = $root . '/adapter/route-manifest.php';
 $manifest_real = router_safe_path($root, $manifest_file);
 $manifest = ($manifest_real !== null && is_file($manifest_real)) ? require $manifest_real : [];
 
-// Check Manifest Routes
-foreach ($manifest as $route) {
+if (!function_exists('router_page_file')) {
+    // A page with parameters keeps its data and action files next to its route's shim.
+    function router_page_file($manifest, $root, $page_uri, $name) {
+        foreach ($manifest as $route) {
+            if (!preg_match($route['re'], $page_uri === '' ? '/' : $page_uri)) continue;
+            return isset($route['shim']) ? router_safe_path($root, $root . dirname($route['shim']) . $name) : null;
+        }
+        return null;
+    }
+}
+
+// Special handling for SvelteKit __data.json requests, ahead of the route list:
+// a page with parameters would otherwise match the longer address.
+// Map /path/__data.json to /path/__data.php
+$suffix = '/__data.json';
+if (substr($uri, -strlen($suffix)) === $suffix) {
+    $php_file_rel = str_replace($suffix, '/__data.php', $uri);
+    // If base path is set, the data files are nested under it (created by adapter)
+    $prefix = ($base !== '' && $base !== '/') ? $base : '';
+    $php_file = $root . $prefix . $php_file_rel;
+    $php_file_real = router_safe_path($root, $php_file)
+        ?? router_page_file($manifest, $root, substr($uri, 0, -strlen($suffix)), '/__data.php');
+
+    if ($php_file_real !== null && is_file($php_file_real)) {
+		header('Content-Type: application/json');
+		header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+		$_SERVER['SCRIPT_FILENAME'] = $php_file_real;
+		require $php_file_real;
+		return;
+	} else {
+        http_response_code(404);
+        header('Content-Type: application/json');
+        echo json_encode(["error" => "Data not found", "path" => $uri]);
+        $out = ob_get_clean();
+        echo $out;
+        return;
+    }
+}
+
+$action_suffix = '/__action';
+if (substr($uri, -strlen($action_suffix)) === $action_suffix) {
+    $php_file_rel = str_replace($action_suffix, '/__action.php', $uri);
+    // If base path is set, the action files are nested under it (created by adapter)
+    $prefix = ($base !== '' && $base !== '/') ? $base : '';
+    $php_file = $root . $prefix . $php_file_rel;
+    $php_file_real = router_safe_path($root, $php_file)
+        ?? router_page_file($manifest, $root, substr($uri, 0, -strlen($action_suffix)), '/__action.php');
+
+    if ($php_file_real !== null && is_file($php_file_real)) {
+        $_SERVER['SCRIPT_FILENAME'] = $php_file_real;
+        require $php_file_real;
+        // Same here
+        return;
+    } else {
+        http_response_code(404);
+        return;
+    }
+}
+
+// Check Manifest Routes, most specific first. A missing asset is never a page.
+foreach (strpos($uri, '/_app/') === 0 ? [] : $manifest as $route) {
     if (preg_match($route['re'], $uri)) {
         router_log("Matched regex: {$route['re']} for URI: $uri");
+
+        // This address belongs to a route without a PHP entry. Later routes must not answer for it.
+        if ($route['type'] === 'static') break;
 
         // Enforce canonical trailing slash redirects (308)
         // If manifest entry says "always" but URI lacks slash -> 308 redirect
@@ -115,7 +177,12 @@ foreach ($manifest as $route) {
         }
 
         if ($route['type'] === 'page' || $route['type'] === 'endpoint') {
-            $shim = router_safe_path($root, $root . ($route['shim'] ?? ''));
+            $shim = null;
+            if ($route['type'] === 'page') {
+                // A page prerendered at this address outranks the one its route builds on request.
+                $shim = router_safe_path($root, $root . $base . rtrim($uri, '/') . '/index.php');
+            }
+            $shim = $shim ?? router_safe_path($root, $root . ($route['shim'] ?? ''));
             router_log("Checking shim: $shim");
             if ($shim !== null && is_file($shim)) {
                 $_SERVER['SCRIPT_FILENAME'] = $shim;
@@ -179,51 +246,6 @@ foreach ($manifest as $route) {
                 return;
             }
         }
-    }
-}
-
-// Special handling for SvelteKit __data.json requests
-// Map /path/__data.json to /path/__data.php
-$suffix = '/__data.json';
-if (substr($uri, -strlen($suffix)) === $suffix) {
-    $php_file_rel = str_replace($suffix, '/__data.php', $uri);
-    // If base path is set, the data files are nested under it (created by adapter)
-    $prefix = ($base !== '' && $base !== '/') ? $base : '';
-    $php_file = $root . $prefix . $php_file_rel;
-    $php_file_real = router_safe_path($root, $php_file);
-
-    if ($php_file_real !== null && is_file($php_file_real)) {
-		header('Content-Type: application/json');
-		header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
-		$_SERVER['SCRIPT_FILENAME'] = $php_file_real;
-		require $php_file_real;
-		return;
-	} else {
-        http_response_code(404);
-        header('Content-Type: application/json');
-        echo json_encode(["error" => "Data not found", "path" => $uri]);
-        $out = ob_get_clean();
-        echo $out;
-        return;
-    }
-}
-
-$action_suffix = '/__action';
-if (substr($uri, -strlen($action_suffix)) === $action_suffix) {
-    $php_file_rel = str_replace($action_suffix, '/__action.php', $uri);
-    // If base path is set, the action files are nested under it (created by adapter)
-    $prefix = ($base !== '' && $base !== '/') ? $base : '';
-    $php_file = $root . $prefix . $php_file_rel;
-    $php_file_real = router_safe_path($root, $php_file);
-
-    if ($php_file_real !== null && is_file($php_file_real)) {
-        $_SERVER['SCRIPT_FILENAME'] = $php_file_real;
-        require $php_file_real;
-        // Same here
-        return;
-    } else {
-        http_response_code(404);
-        return;
     }
 }
 

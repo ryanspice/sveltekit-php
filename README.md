@@ -275,6 +275,11 @@ function load($params) {
 ?>
 ```
 
+A `+layout.server.php` runs before every page below its folder, so it can also guard those pages with
+`throw new SK_Error(403, [...])` or `sk_redirect(303, '/login')`. The browser receives its data only
+when SvelteKit has a layout in the same folder: add a `+layout.svelte` next to it. Without one, the
+build warns and the data reaches the pages below through `$event['parentdata']` only.
+
 ### 3. API Endpoints
 
 Create `+server.php` files for pure API endpoints.
@@ -283,13 +288,19 @@ Create `+server.php` files for pure API endpoints.
 
 ```php
 <?php
-function GET($params) {
-    return new Response(json_encode(['msg' => 'Hello from PHP']), [
-        'Content-Type' => 'application/json'
-    ]);
+function GET($event) {
+    return ['body' => ['msg' => 'Hello from PHP']];
 }
 ?>
 ```
+
+Return `body` and, if needed, `status` and `headers`. An array body is sent as JSON.
+
+In `php-static`, folders with parameters work for pages and endpoints:
+`src/routes/api/items/[id]/+server.php` reads `$event['params']['id']`. Groups, optional and rest
+parameters follow SvelteKit's order of precedence. A parameter matcher such as `[id=integer]` is
+JavaScript and cannot run in PHP: use `[id]` and check the value in your handler. With `strict`,
+the build stops at a PHP endpoint that has one.
 
 ---
 

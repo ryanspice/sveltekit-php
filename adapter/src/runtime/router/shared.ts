@@ -12,6 +12,8 @@ if (!is_string($path) || $path === '') $path = '/';
 $path = preg_replace('#/+#', '/', $path);
 $uri_raw = rawurldecode($path);
 $uri_raw = str_replace('\\\\', '/', $uri_raw);
+// Decoding can bring back a double slash. A redirect to //host would leave this site.
+$uri_raw = preg_replace('#/+#', '/', $uri_raw);
 $base_env = getenv('SK_BASE_PATH');
 $base = $base_env !== false ? $base_env : '${base}';
 if ($base === '/' || $base === '.') $base = '';

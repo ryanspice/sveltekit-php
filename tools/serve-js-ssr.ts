@@ -63,6 +63,8 @@ const phpServer = spawn(
 		env: {
 			...process.env,
 			SK_BASE_PATH: basePath,
+			// The PHP side refuses form posts unless it knows the site's own origin.
+			SK_ORIGIN: process.env.SK_ORIGIN || `http://127.0.0.1:${phpPort}`,
 			PHP_SIDECAR_URL: `http://127.0.0.1:${port}`
 		}
 	}
