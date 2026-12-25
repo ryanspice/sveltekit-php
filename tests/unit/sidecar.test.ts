@@ -236,6 +236,18 @@ describe('a request to the Node server', () => {
 		expect(await sendRaw(origin, parts + body + next)).toMatch(both);
 	});
 
+	it('closes a stalled 413 request after its drain timeout', { timeout: 10_000 }, async () => {
+		const { origin, marker } = await run({ SK_BODY_SIZE_LIMIT: '4' });
+		const started = Date.now();
+		const answer = await sendRaw(
+			origin,
+			'POST / HTTP/1.1\r\nHost: app.example\r\nContent-Length: 100\r\n\r\n12345'
+		);
+		expect(answer).toMatch(/^HTTP\/1\.1 413 [^]+\r\n\r\nPayload Too Large$/);
+		expect(Date.now() - started).toBeGreaterThanOrEqual(4500);
+		expect(marker('dispatched')).toBe(null);
+	});
+
 	it('does not reach the app when its body breaks off', async () => {
 		const { origin, marker, json, log } = await run();
 		await new Promise<void>((resolve) => {

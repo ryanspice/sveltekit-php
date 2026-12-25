@@ -82,7 +82,9 @@ const onApache = [
 	{ at: '/old-address', status: [301], headers: { location: '/status' } },
 	{ at: '/older-address', status: [301], headers: { location: '/status' } },
 	{ at: '/legacy/internal.php', status: [403] },
-	{ at: '/legacy/internal', status: [403] }
+	{ at: '/legacy/internal', status: [403] },
+	{ at: '/router.php', status: [403] },
+	{ at: '/ROUTER.PHP', status: [403] }
 ];
 
 /** @type {Record<string, Check[]>} */

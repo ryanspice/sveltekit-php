@@ -1435,8 +1435,13 @@ AddDefaultCharset utf-8
 	# Files that only the server may read.
 	RewriteRule ^_runtime/build-stamp\\.json$ - [L]
 	RewriteRule ^(?:server|adapter|_runtime)[.\\x20]*(?:/|$) - [F,NC]
+	RewriteCond %{THE_REQUEST} \\s[^\\s?]*/router\\.php(?:[/?\\s]|$) [NC]
+	RewriteRule ^router\\.php[.\\x20]*(?:/|$) - [F,NC]
 	RewriteRule (?:^|/)(?:_protected[.\\x20]*(?:/|$)|_page\\.php|[^/]*\\.server(?:[.\\x20]|/|$)) - [F,NC]
 	RewriteRule ^\\.(?!well-known(?:/|$))|/\\. - [F]
+	# Direct requests to the router itself are refused; internal rewrites still run it.
+	RewriteCond %{ENV:REDIRECT_STATUS} ^$
+	RewriteRule ^router\\.php[.\\x20]*(?:/|$) - [F,NC]
 
 	# PHP does not get this header from every server.
 	RewriteCond %{HTTP:Authorization} .
@@ -1484,8 +1489,8 @@ ${hasData ? data : ""}${precompress ? compressedCopies : ""}
 	SetEnvIf Request_URI "/${appDir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/immutable/" SK_IMMUTABLE
 	Header set Cache-Control "public, max-age=31536000, immutable" env=SK_IMMUTABLE
 
-	<FilesMatch "^__data\\.json$">
-		Header set Cache-Control "no-cache"
+	<FilesMatch "^__data\\.(?:json|php)$">
+		Header set Cache-Control "private, no-store"
 	</FilesMatch>
 </IfModule>
 ${precompress ? compressedHeaders : ""}`;
