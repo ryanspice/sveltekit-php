@@ -29,19 +29,13 @@ Thumbs.db
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
 
-# Adapter debug artifacts
+# Written by version 1 of the adapter
 adapter_debug.log
 debug_env.txt
 debug_payload.json
 router.log
 router_e2e.log
 /report/
-
-# Local scratch/audit leftovers
-.htaccess.test
-test.php
-verbose/.last-run.json
-tools/*.patch
 
 # Playwright
 /test-results/
