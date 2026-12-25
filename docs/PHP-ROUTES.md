@@ -77,6 +77,9 @@ objects, objects that implement `JsonSerializable`, enums with values, and dates
 JavaScript `Date`. Any other object is an error, so that a database row or a user with a password does
 not get out by accident. The key `__proto__` and the numbers `NAN` and `INF` are errors as well.
 
+Everything that a load returns goes to the browser, also what the page does not show, and every script on the
+page can read it. Return the values that the page needs, and never all of `$_COOKIE`, `$_SERVER` or `$_SESSION`.
+
 ### Images and HTML
 
 When SvelteKit starts, it corrects what is different in the page now. Svelte 5 leaves two things as they are in the

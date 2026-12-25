@@ -25,6 +25,8 @@ const FORM = '/form-basic';
 const ENHANCED = { 'x-sveltekit-action': 'true' };
 const COMPRESSED = { 'accept-encoding': 'br, gzip' };
 const LOGIN = { authorization: 'Bearer demo' };
+/** A page and its data must not repeat it: scripts on the page could read a cookie that is not for them. */
+const VISITOR = { cookie: 'session=only-for-the-server' };
 
 /**
  * What to ask for, and what the answer has to be. Every text only has to be a part of it.
@@ -155,9 +157,9 @@ const pages = globSync('src/routes/**/+page.svelte').flatMap((file) => {
 	const addresses = EXAMPLES[id] ?? [id];
 	if (addresses[0].includes('[')) throw new Error(`Add an address for ${id} to verify-build.mjs.`);
 	return addresses.flatMap((at) => [
-		{ at, send: HTML, status: [200, 302, 307, 308] },
+		{ at, send: { ...HTML, ...VISITOR }, status: [200, 302, 307, 308] },
 		// Pages without data of their own have no such file.
-		{ at: `${at.replace(/\/$/, '')}/__data.json`, status: [200, 404], has: '{"' }
+		{ at: `${at.replace(/\/$/, '')}/__data.json`, send: VISITOR, status: [200, 404], has: '{"' }
 	]);
 });
 
@@ -227,6 +229,7 @@ async function verify(folder, server) {
 		if (PHP_MESSAGE.test(answer.text) || answer.text.includes('<?php')) {
 			wrong.push('message or source of PHP');
 		}
+		if (answer.text.includes('only-for-the-server')) wrong.push('a cookie of the visitor');
 		if (wrong.length) {
 			const start = answer.text.slice(0, 200).replace(/\s+/g, ' ');
 			problems.push(`${method} ${at || site.base}: ${wrong.join(', ')}\n    ${start}`);

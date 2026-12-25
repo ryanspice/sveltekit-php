@@ -5,7 +5,6 @@ export interface DebugPayload {
 	timing: Record<string, any>;
 	ids: Record<string, any>;
 	runtime: Record<string, any>;
-	cookies: Array<{ name: string; value?: string }>;
 	flags: Record<string, any>;
 	extras: Record<string, any>;
 	display_hints: {
@@ -40,7 +39,6 @@ const KNOWN_KEYS = new Set([
 	'page_uuid',
 	'php_engine',
 	'memory_usage',
-	'cookies',
 	'global_layout_loaded'
 ]);
 
@@ -60,7 +58,6 @@ export function transformDebugData(input: any): TransformResult {
 		timing: {},
 		ids: {},
 		runtime: {},
-		cookies: [],
 		flags: {},
 		extras: {}
 	};
@@ -115,17 +112,7 @@ export function transformDebugData(input: any): TransformResult {
 		}
 	}
 
-	// Group G: cookies
-	if (Array.isArray(input.cookies)) {
-		groups.cookies = input.cookies.map((c: any) => {
-			if (typeof c === 'string') return { name: c };
-			return c && typeof c === 'object' ? c : { name: String(c) };
-		});
-	} else if (input.cookies && typeof input.cookies === 'object') {
-		groups.cookies = Object.entries(input.cookies).map(([k, v]) => ({ name: k, value: String(v) }));
-	}
-
-	// Group H: flags
+	// Group G: flags
 	if (input.global_layout_loaded !== undefined) {
 		groups.flags.global_layout_loaded = input.global_layout_loaded;
 	}
@@ -158,7 +145,7 @@ export function transformDebugData(input: any): TransformResult {
 		display_hints: {
 			hide_by_default: ['ids', 'runtime'],
 			primary_sections: ['app', 'message', 'navigation'],
-			secondary_sections: ['timing', 'cookies', 'flags']
+			secondary_sections: ['timing', 'flags']
 		}
 	};
 
@@ -171,7 +158,7 @@ export function transformDebugData(input: any): TransformResult {
 
 		if (obj && typeof obj === 'object') {
 			if (Array.isArray(obj)) {
-				// For arrays (like cookies), just count the array itself as one path or items?
+				// For arrays, just count the array itself as one path or items?
 				// Let's list the array path
 				paths.push(path);
 				keyCount++;

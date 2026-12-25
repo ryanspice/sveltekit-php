@@ -105,8 +105,9 @@ function load($event) {
 }
 ```
 
-The page gets it like any other data: `let { data } = $props();`. SvelteKit renders the page without
-PHP, so at that time the values are missing: write `data.title ?? ''`.
+The page gets it like any other data: `let { data } = $props();`. All of it goes to the browser, so only
+return what visitors may see. SvelteKit renders the page without PHP, so at that time the values are
+missing: write `data.title ?? ''`.
 
 **A form**, in `src/routes/contact/+page.server.php`:
 
