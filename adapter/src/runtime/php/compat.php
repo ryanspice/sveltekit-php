@@ -219,8 +219,9 @@ function sk_read_limited_body(): string {
 	static $body = null;
 	if ($body !== null) return $body;
 	$limit = sk_size_limit('SK_BODY_SIZE_LIMIT');
-	$length = $_SERVER['CONTENT_LENGTH'] ?? null;
-	if ($length !== null && (!sk_is_ascii_digits((string)$length) || (int)$length > $limit)) {
+	// nginx passes on an empty length for a request that names none.
+	$length = (string)($_SERVER['CONTENT_LENGTH'] ?? '');
+	if ($length !== '' && (!sk_is_ascii_digits($length) || (int)$length > $limit)) {
 		sk_abort(413, 'Payload Too Large');
 	}
 	// PHP has a limit of its own, and drops the whole body of a form that exceeds it.
@@ -693,12 +694,15 @@ function sk_fetch(string $input, array $init = []): SK_FetchResponse {
 	if (!preg_match('~^https?://~i', $input)) return sk_fetch_error_response('unsupported-url', 'only http and https can be fetched');
 
 	$method = strtoupper((string)($init['method'] ?? 'GET'));
-	$body = $init['body'] ?? null;
-	if ($body !== null && !is_string($body)) $body = json_encode($body);
 	$configured = getenv('SK_FETCH_TIMEOUT_MS');
 	$timeout = is_numeric($configured) && (int)$configured > 0 ? (int)$configured : 10000;
 	$headers = [];
 	foreach ($init['headers'] ?? [] as $name => $value) $headers[] = is_int($name) ? (string)$value : $name . ': ' . $value;
+	$body = $init['body'] ?? null;
+	if ($body !== null && !is_string($body)) {
+		$body = json_encode($body);
+		if (!preg_grep('/^content-type\s*:/i', $headers)) $headers[] = 'Content-Type: application/json';
+	}
 
 	$response = sk_fetch_with_curl($input, $method, $headers, $body, $timeout);
 	if ($response !== null) return $response;

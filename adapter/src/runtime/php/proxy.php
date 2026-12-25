@@ -172,6 +172,8 @@ function sk_proxy_request_headers(string $id, string $origin, ?SK_ProxyBody $bod
 	foreach (sk_request_headers() as $name => $value) {
 		$key = strtolower((string)$name);
 		if (in_array($key, $replaced, true) || str_starts_with($key, 'x-forwarded-')) continue;
+		// Apache adds this to the tag of a page that it compresses, and Node would not know the tag.
+		if ($key === 'if-none-match') $value = str_replace('-gzip"', '"', $value);
 		$headers[] = $name . ': ' . $value;
 	}
 	$type = $body === null ? (string)($_SERVER['CONTENT_TYPE'] ?? '') : $body->type;

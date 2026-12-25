@@ -1,27 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { execFileSync } from 'node:child_process';
 import { request as httpRequest } from 'node:http';
 import { cpSync, existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { transports } from '../helpers/php-curl';
 import { fixture, port, start } from '../helpers/runtime-security';
-
-const [php, extensionDir, hasCurl] = JSON.parse(
-	execFileSync(
-		'php',
-		[
-			'-n',
-			'-r',
-			"echo json_encode([PHP_BINARY, ini_get('extension_dir'), function_exists('curl_init')]);"
-		],
-		{ encoding: 'utf8' }
-	)
-) as [string, string, boolean];
-/** The extension on Windows and on Linux, unless it is a part of PHP itself. */
-const curlFile = [
-	path.join(path.dirname(php), 'ext', 'php_curl.dll'),
-	path.join(extensionDir, 'curl.so')
-].find((file) => existsSync(file));
-const transports = ['stream', ...(hasCurl || curlFile ? ['curl'] : [])];
 
 async function proxyFixture(
 	base = '',
@@ -67,11 +49,7 @@ sk_proxy('${base}');
 		'-n',
 		'-d',
 		'display_errors=0',
-		...(transport === 'curl'
-			? hasCurl
-				? []
-				: ['-d', `extension=${curlFile}`]
-			: ['-d', 'disable_functions=ctype_digit,curl_init']),
+		...transports[transport],
 		...ini.flatMap((value) => ['-d', value]),
 		'-S',
 		origin.slice(7),
@@ -79,7 +57,7 @@ sk_proxy('${base}');
 		f.root,
 		'index.php'
 	];
-	await start(f, php, args, origin, {
+	await start(f, 'php', args, origin, {
 		PHP_SIDECAR_URL: upstream,
 		SK_ORIGIN: origin,
 		MAX_BODY_BYTES: '10485760',
@@ -132,7 +110,7 @@ describe('PHP proxy path forwarding', () => {
 });
 
 describe('PHP multipart proxy forwarding', () => {
-	for (const transport of transports) {
+	for (const transport of Object.keys(transports)) {
 		for (const base of ['', '/sites/demo']) {
 			it(`${transport} ${base || '/'} preserves parsed fields, nested arrays, binary uploads and empty filenames`, async () => {
 				const f = await proxyFixture(base, transport);

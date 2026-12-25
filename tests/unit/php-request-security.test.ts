@@ -56,7 +56,15 @@ echo sk_client_address();
 		}
 	);
 
-	it.each(['', '-1', '+1', ' 1', '1\n', '1.0', '1e0', '١'])(
+	it('takes an empty content length, which nginx sends when there is none, as no length', () => {
+		const result = runSecurityProbe(`
+$_SERVER['CONTENT_LENGTH'] = '';
+echo json_encode(sk_read_limited_body());
+`);
+		expect(result).toBe('""');
+	});
+
+	it.each(['-1', '+1', ' 1', '1\n', '1.0', '1e0', '١'])(
 		'rejects malformed content length %j before reading a body',
 		(length) => {
 			const result = runSecurityProbe(

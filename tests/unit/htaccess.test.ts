@@ -1,0 +1,80 @@
+import { execFileSync } from 'node:child_process';
+import { describe, expect, it } from 'vitest';
+import { getHtaccess } from '../../adapter/src/build/htaccess.ts';
+
+const everything = getHtaccess({ appDir: '_app', hasData: true, precompress: true });
+
+/** What the rules for Apache decide about a path, which Apache has decoded and tidied. */
+function apacheRefuses(path: string) {
+	for (const [, pattern, flags] of everything.matchAll(/^\tRewriteRule (\S+) - \[([FL]\S*)\]$/gm)) {
+		if (new RegExp(pattern, flags.includes('NC') ? 'i' : '').test(path)) return flags[0] === 'F';
+	}
+	return false;
+}
+
+function routerRefuses(paths: string[]): boolean[] {
+	const code =
+		"require 'adapter/src/runtime/php/router.php'; echo json_encode(array_map('sk_is_private_path', json_decode($argv[1])));";
+	return JSON.parse(
+		execFileSync('php', ['-n', '-r', code, JSON.stringify(paths)], { encoding: 'utf8' })
+	);
+}
+
+describe('the .htaccess file', () => {
+	it('keeps the same files private as the router', () => {
+		const refused = [
+			'_runtime',
+			'_runtime/compat.php',
+			'_RUNTIME/compat.php',
+			'_runtime./compat.php',
+			'_runtime /compat.php',
+			'_runtime/build-stamp.json/x',
+			'server/index.js',
+			'adapter',
+			'_protected/_layout.php',
+			'blog/_protected/_page.php',
+			'blog/_Protected. /x',
+			'blog/_page.php',
+			'x.server.js',
+			'blog/+page.server.php',
+			'blog/x.server/y',
+			'.htaccess',
+			'.git/config',
+			'blog/.env',
+			'.well-known/.env'
+		];
+		const answered = [
+			'',
+			'_runtime/build-stamp.json',
+			'server.html',
+			'servers/x',
+			'api/server',
+			'api/adapter/x',
+			'api/_runtime/x',
+			'_protected-area/x',
+			'blog/_pages.php',
+			'blog/x.serverless.js',
+			'blog/x..y',
+			'.well-known',
+			'.well-known/acme-challenge/token'
+		];
+		expect(refused.filter((path) => !apacheRefuses(path))).toEqual([]);
+		expect(answered.filter((path) => apacheRefuses(path))).toEqual([]);
+		expect(routerRefuses(refused)).toEqual(refused.map(() => true));
+		expect(routerRefuses(answered)).toEqual(answered.map(() => false));
+	});
+
+	it('decides about private files before any rule that ends the search', () => {
+		const lastRefusal = everything.lastIndexOf('[F');
+		expect(everything.indexOf('__data.php')).toBeGreaterThan(lastRefusal);
+		expect(everything.indexOf('$0.br [L]')).toBeGreaterThan(lastRefusal);
+		expect(everything.indexOf('router.php [L]')).toBeGreaterThan(lastRefusal);
+	});
+
+	it('only has the rules that the build needs, and no base path', () => {
+		const plain = getHtaccess({ appDir: 'my.app', hasData: false, precompress: false });
+		expect(plain).not.toMatch(/__data\.php|AddEncoding|ForceType|Accept-Encoding/);
+		expect(plain).toContain('SetEnvIf Request_URI "/my\\.app/immutable/" SK_IMMUTABLE');
+		expect(plain).not.toContain('RewriteBase');
+	});
+});

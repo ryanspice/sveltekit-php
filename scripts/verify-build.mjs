@@ -1,20 +1,33 @@
 /**
  * Ask finished builds of the demo app for its pages, its data, its endpoints and its private files.
- * Without arguments these are the builds of `bun run build:e2e`.
+ * Without arguments these are the builds of `bun run build:e2e`. PHP's own server serves them, or
+ * with `--server=apache` and `--server=nginx` the ones that hosts use.
  */
 import { existsSync, globSync } from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
+import { parseArgs } from 'node:util';
 import { builds } from './utils/e2e-builds.mjs';
 import { serveBuild } from './utils/serve-build.mjs';
 
+const { values, positionals } = parseArgs({
+	options: { server: { type: 'string', multiple: true, default: ['php'] } },
+	allowPositionals: true
+});
+const servers = /** @type {Array<'php' | 'apache' | 'nginx'>} */ (values.server);
+const folders = positionals.length ? positionals : builds.map(({ out }) => out);
+
 const JSON_TYPE = 'application/json';
+const HTML = { accept: 'text/html' };
 const FORM = '/form-basic';
 const ENHANCED = { 'x-sveltekit-action': 'true' };
+const COMPRESSED = { 'accept-encoding': 'br, gzip' };
 
 /**
  * What to ask for, and what the answer has to be. Every text only has to be a part of it.
  * @typedef {{
  *   at: string,
+ *   method?: string,
  *   post?: Record<string, string>,
  *   send?: Record<string, string>,
  *   status?: number[],
@@ -27,8 +40,10 @@ const ENHANCED = { 'x-sveltekit-action': 'true' };
 /** @type {Check[]} */
 const everywhere = [
 	{ at: '/', type: 'text/html', has: 'SvelteKit PHP Adapter' },
+	{ at: '/', method: 'HEAD', type: 'text/html' },
 	{ at: '/ssr-data/', type: 'text/html', has: 'hello-from-server' },
-	{ at: FORM, post: { val: 'hello' }, send: { accept: 'text/html' }, type: 'text/html' },
+	{ at: FORM, method: 'OPTIONS', status: [204], headers: { allow: 'GET, HEAD, OPTIONS, POST' } },
+	{ at: FORM, post: { val: 'hello' }, send: HTML, type: 'text/html' },
 	{ at: FORM, post: { val: 'hello' }, send: ENHANCED, type: JSON_TYPE, has: 'hello' },
 	{ at: FORM, post: { val: 'fail' }, send: ENHANCED, status: [400], has: '"type":"failure"' },
 	{ at: FORM, post: { val: 'x' }, send: { origin: 'https://other.example' }, status: [403] },
@@ -46,12 +61,7 @@ const inMode = {
 		{ at: '/status/__data.json?code=200', type: JSON_TYPE, has: '"type":"data"' },
 		{ at: '/redirect-me', status: [302], headers: { location: '/ssr-data?redirected_from=' } },
 		{ at: '/redirect-me/__data.json', type: JSON_TYPE, has: '"type":"redirect"' },
-		{
-			at: '/negotiate',
-			send: { accept: 'text/html' },
-			headers: { vary: 'Accept' },
-			has: 'Negotiated Page'
-		},
+		{ at: '/negotiate', send: HTML, headers: { vary: 'Accept' }, has: 'Negotiated Page' },
 		{
 			at: '/negotiate',
 			send: { accept: JSON_TYPE },
@@ -62,24 +72,40 @@ const inMode = {
 		{ at: '/error-throw', send: { accept: JSON_TYPE }, status: [500], type: JSON_TYPE }
 	],
 	'js-ssr': [
-		{ at: FORM, post: { val: 'hello' }, send: { accept: 'text/html' }, has: 'hello' },
+		{ at: FORM, post: { val: 'hello' }, send: HTML, has: 'hello' },
 		{ at: '/api/ping', type: JSON_TYPE },
 		{ at: '/ssr/basic/__data.json', type: JSON_TYPE, has: '"type":"data"' }
 	]
 };
 
-/** Files that only the server may read. */
+/** Files that only the server may read, in the spellings that lead to them, and lists of files. */
 const PRIVATE = [
+	'/_runtime/',
 	'/_runtime/compat.php',
+	'/_runtime/compat.php/x',
+	'/_runtime./compat.php',
+	'/_protected',
 	'/_protected/_layout.php',
+	'//_protected/_layout.php',
+	'/_PROTECTED/_layout.php',
+	'/%5Fprotected/_layout.php',
 	'/_protected%2F_layout.php',
+	'/_protected\\_layout.php',
+	'/blog/../_protected/_layout.php',
+	'/blog/%2e%2e/_protected/_layout.php',
+	'/negotiate/_page.php',
+	'/x.server.js',
+	'/server/index.js',
+	'/.server/index.js',
 	'/.htaccess',
-	'/.server/index.js'
+	'/_app/',
+	'/_app/immutable/',
+	'/..%2f..%2fetc/passwd'
 ].map((at) => ({ at, status: [400, 403, 404] }));
 
 /** Addresses of the pages with parameters. */
 const EXAMPLES = {
-	'/blog/[slug]': ['/blog/hello-world', '/blog/other'],
+	'/blog/[slug]': ['/blog/hello-world', '/blog/other', '/blog/a%20b%3F%25%C3%A9'],
 	'/optional/[[id]]': ['/optional', '/optional/test-id', '/optional/7'],
 	'/path-viewer/[...path]': ['/path-viewer', '/path-viewer/docs/readme.md', '/path-viewer/a/b/c']
 };
@@ -91,7 +117,7 @@ const pages = globSync('src/routes/**/+page.svelte').flatMap((file) => {
 	const addresses = EXAMPLES[id] ?? [id];
 	if (addresses[0].includes('[')) throw new Error(`Add an address for ${id} to verify-build.mjs.`);
 	return addresses.flatMap((at) => [
-		{ at, send: { accept: 'text/html' }, status: [200, 302, 307, 308] },
+		{ at, send: HTML, status: [200, 302, 307, 308] },
 		// Pages without data of their own have no such file.
 		{ at: `${at.replace(/\/$/, '')}/__data.json`, status: [200, 404], has: '{"' }
 	]);
@@ -99,50 +125,115 @@ const pages = globSync('src/routes/**/+page.svelte').flatMap((file) => {
 
 const PHP_MESSAGE = /\b(?:PHP |<b>)(?:Warning|Notice|Deprecated|Fatal error|Parse error)\b/;
 
-/** @param {string} folder */
-async function verify(folder) {
-	const site = await serveBuild(folder);
+/**
+ * Send a request as it is. `fetch` would tidy the address first.
+ * @param {string} origin
+ * @param {string} at
+ * @param {{ method: string, headers: Record<string, string>, body?: string }} init
+ * @returns {Promise<{ status: number, headers: Record<string, string>, text: string }>}
+ */
+const send = (origin, at, { body, ...init }) =>
+	new Promise((resolve, reject) => {
+		const { hostname, port } = new URL(origin);
+		const request = http.request({ hostname, port, path: at, ...init }, (response) => {
+			let text = '';
+			const headers = Object.fromEntries(
+				Object.entries(response.headers).map(([name, value]) => [name, String(value)])
+			);
+			response
+				.setEncoding('utf8')
+				.on('data', (part) => (text += part))
+				.on('error', reject)
+				.on('end', () => resolve({ status: response.statusCode ?? 0, headers, text }));
+		});
+		request.on('error', reject).end(body);
+	});
+
+/** @param {string} folder @param {typeof servers[number]} server */
+async function verify(folder, server) {
+	const site = await serveBuild(folder, { server });
 	/** @type {string[]} */
 	const problems = [];
 	let count = 0;
 
 	/** @param {Check} check */
-	async function ask({ at, post, send, status = [200], type = '', headers, has = '' }) {
+	async function ask({
+		at,
+		method,
+		post,
+		send: sent,
+		status = [200],
+		type = '',
+		headers,
+		has = ''
+	}) {
 		count++;
-		const response = await fetch(new URL(at.startsWith('/') ? site.url + at : at, `${site.url}/`), {
-			redirect: 'manual',
-			method: post ? 'POST' : 'GET',
-			headers: { ...(post && { origin: site.origin }), ...send },
-			body: post && new URLSearchParams(post)
+		const body = post && new URLSearchParams(post).toString();
+		const form = post && {
+			origin: site.origin,
+			'content-type': 'application/x-www-form-urlencoded',
+			'content-length': String(body?.length)
+		};
+		method ??= post ? 'POST' : 'GET';
+		const answer = await send(site.origin, site.base + at, {
+			method,
+			headers: { ...form, ...sent },
+			body
 		});
-		const text = await response.text();
-		const wrong = status.includes(response.status) ? [] : [`status ${response.status}`];
+		const wrong = status.includes(answer.status) ? [] : [`status ${answer.status}`];
 		for (const [name, part] of Object.entries({ 'content-type': type, ...headers })) {
-			const value = response.headers.get(name) ?? '';
+			const value = answer.headers[name] ?? '';
 			if (!value.includes(part)) wrong.push(`${name} "${value}" without "${part}"`);
 		}
-		if (!text.includes(has)) wrong.push(`no "${has}"`);
-		if (PHP_MESSAGE.test(text) || text.includes('<?php')) wrong.push('message or source of PHP');
-		if (wrong.length) {
-			const start = text.slice(0, 200).replace(/\s+/g, ' ');
-			problems.push(`${post ? 'POST ' : ''}${at}: ${wrong.join(', ')}\n    ${start}`);
+		if (!answer.text.includes(has)) wrong.push(`no "${has}"`);
+		if (PHP_MESSAGE.test(answer.text) || answer.text.includes('<?php')) {
+			wrong.push('message or source of PHP');
 		}
-		return { response, text };
+		if (wrong.length) {
+			const start = answer.text.slice(0, 200).replace(/\s+/g, ' ');
+			problems.push(`${method} ${at || site.base}: ${wrong.join(', ')}\n    ${start}`);
+		}
+		return answer;
 	}
 
 	try {
 		for (const check of [...everywhere, ...inMode[site.mode], ...PRIVATE, ...pages]) {
 			await ask(check);
 		}
+		// The address of the site itself has a slash at the end.
+		if (site.base)
+			await ask({ at: '', status: [301, 308], headers: { location: `${site.base}/` } });
+
 		const { text } = await ask({ at: '/' });
-		const assets = [...text.matchAll(/(?:href|src)="([^"]*_app\/[^"]+)"/g)].map(([, at]) => at);
-		if (!assets.length) problems.push('/: no files of the client');
-		for (const at of new Set(assets)) await ask({ at: new URL(at, `${site.url}/`).href });
-		if (site.base) {
-			const root = await ask({ at: `${site.origin}/`, status: [308] });
-			const to = root.response.headers.get('location');
-			if (to !== `${site.base}/`) problems.push(`The root of the host leads to ${to}`);
+		const files = [...text.matchAll(/(?:href|src)="[^"]*(\/_app\/[^"]+)"/g)].map(([, at]) => at);
+		if (!files.length) problems.push('/: no files of the client');
+		for (const at of new Set(files)) {
+			const type = at.endsWith('.css') ? 'text/css' : 'javascript';
+			await ask({
+				at,
+				type,
+				headers: server === 'php' ? {} : { 'cache-control': 'immutable' }
+			});
+			if (server !== 'apache' || !existsSync(`${folder}${at}.br`)) continue;
+			for (const encoding of ['br', 'gzip']) {
+				await ask({
+					at,
+					send: { 'accept-encoding': encoding },
+					type,
+					headers: { 'content-encoding': encoding, vary: 'Accept-Encoding' }
+				});
+			}
 		}
+
+		// A browser that still has a page only hears that it is the same. With PHP most pages of the
+		// demo show the time.
+		for (const at of site.mode === 'js-ssr' ? ['/status', '/blog/hello-world'] : ['/status']) {
+			for (const encoding of [{}, COMPRESSED]) {
+				const { headers } = await ask({ at, send: encoding, headers: { etag: '"' } });
+				await ask({ at, send: { ...encoding, 'if-none-match': headers.etag }, status: [304] });
+			}
+		}
+
 		if (['server', '.server'].some((name) => existsSync(path.join(folder, name)))) {
 			problems.push('The server of the app is in the public folder');
 		}
@@ -150,14 +241,13 @@ async function verify(folder) {
 	} finally {
 		await site.stop();
 	}
-	console.log(`${problems.length ? 'FAIL' : 'ok'} ${folder}: ${count} requests`);
+	console.log(`${problems.length ? 'FAIL' : 'ok'} ${folder} (${server}): ${count} requests`);
 	for (const problem of problems) console.log(`  ${problem}`);
 	return problems.length === 0;
 }
 
-const args = process.argv.slice(2);
 let ok = true;
-for (const folder of args.length ? args : builds.map(({ out }) => out)) {
-	ok = (await verify(folder)) && ok;
+for (const server of servers) {
+	for (const folder of folders) ok = (await verify(folder, server)) && ok;
 }
 process.exit(ok ? 0 : 1);

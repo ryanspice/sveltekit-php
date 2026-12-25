@@ -23,7 +23,7 @@ describe('private sidecar request boundary', () => {
 			`import { appendFileSync } from 'node:fs';
 export const server = { init: async () => {}, respond: async (request, options) => {
 appendFileSync(new URL('./dispatched.marker', import.meta.url), 'executed');
-return Response.json({ url: request.url, address: options.getClientAddress(), body: await request.text(), forwarded: request.headers.get('x-forwarded-host') });
+return Response.json({ url: request.url, address: options.getClientAddress(), body: await request.text(), forwarded: request.headers.get('x-forwarded-host'), tag: request.headers.get('if-none-match') });
 } };`
 		);
 		writeFileSync(path.join(f.root, 'handler.mjs'), await nodeHandler('', true));
@@ -93,7 +93,8 @@ return Response.json({ url: request.url, address: options.getClientAddress(), bo
 			headers: {
 				Origin: 'https://public.example',
 				'X-Forwarded-Host': 'attacker.example',
-				'X-Forwarded-For': '203.0.113.1'
+				'X-Forwarded-For': '203.0.113.1',
+				'If-None-Match': '"page-gzip"'
 			},
 			body: 'proxy-body'
 		});
@@ -102,6 +103,7 @@ return Response.json({ url: request.url, address: options.getClientAddress(), bo
 		expect(data.url).toBe('https://public.example/live');
 		expect(data.body).toBe('proxy-body');
 		expect(data.address).toBe('127.0.0.1');
+		expect(data.tag).toBe('"page"');
 	}, 15000);
 	it('refuses Host-only origin on the PHP proxy when SK_ORIGIN is unset', async () => {
 		const f = await sidecarFixture({ SK_ORIGIN: 'https://public.example' });

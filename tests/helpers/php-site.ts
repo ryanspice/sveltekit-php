@@ -458,7 +458,7 @@ export async function openPage(html: string, address: string) {
 export async function serve(
 	files: Record<string, string>,
 	pages: Record<string, Page> = {},
-	{ env = {}, ...options }: SiteOptions & { env?: NodeJS.ProcessEnv } = {}
+	{ env = {}, php = [], ...options }: SiteOptions & { env?: NodeJS.ProcessEnv; php?: string[] } = {}
 ) {
 	const site = await build(files, pages, options);
 	const { owned, out } = site;
@@ -479,7 +479,8 @@ export async function serve(
 	}
 	const host = path.join(owned.root, 'out');
 	const router = options.folder ? [] : [path.join(out, 'router.php')];
-	await start(owned, 'php', ['-n', '-S', origin.slice(7), '-t', host, ...router], origin, settings);
+	const args = ['-n', ...php, '-S', origin.slice(7), '-t', host, ...router];
+	await start(owned, 'php', args, origin, settings);
 
 	const request = (address: string, init: RequestInit = {}) =>
 		fetch(origin + base + address, { redirect: 'manual', ...init });

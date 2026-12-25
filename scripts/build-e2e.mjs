@@ -9,7 +9,7 @@ const { values } = parseArgs({ options: { mode: { type: 'string' } } });
 const wanted = values.mode && normalizeAdapterMode(values.mode);
 
 execSync('bun run build:adapter', { stdio: 'inherit' });
-for (const { out, mode, base, baseMode } of builds) {
+for (const { out, mode, base, baseMode, precompress = false } of builds) {
 	if (wanted && mode !== wanted) continue;
 	console.log(`\nBuilding ${out} (${mode} at ${base || '/'}, baseMode ${baseMode})`);
 	rmSync(out, { recursive: true, force: true });
@@ -21,6 +21,7 @@ for (const { out, mode, base, baseMode } of builds) {
 			ADAPTER_ASSETS: out,
 			ADAPTER_BASE_MODE: baseMode,
 			ADAPTER_FALLBACK: '200.html',
+			PRECOMPRESS: String(precompress),
 			SVELTEKIT_OUTDIR: `.svelte-kit-${out.slice('build-e2e-'.length)}`
 		}
 	});

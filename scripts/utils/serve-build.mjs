@@ -1,7 +1,10 @@
 import { spawn } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
-import { createServer } from 'node:net';
+import { existsSync, readFileSync } from 'node:fs';
+import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { connect, createServer } from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
+import { webServers } from './web-servers.mjs';
 
 /** @returns {Promise<number>} */
 const freePort = () =>
@@ -14,14 +17,27 @@ const freePort = () =>
 			});
 	});
 
+/** Whether something answers at a port. @param {string} port */
+const isOpen = (port) =>
+	new Promise((resolve) => {
+		const socket = connect(Number(port), '127.0.0.1')
+			.on('connect', () => resolve(socket.destroy() && true))
+			.on('error', () => resolve(false));
+	});
+
 /**
  * Serve a finished build with PHP's own server, in js-ssr mode together with Node.
  *
  * @param {string} outDir
- * @param {{ basePath?: string, port?: number, env?: Record<string, string> }} [options] The base
- *   path is only needed for a build with `baseMode: 'auto'`.
+ * @param {{
+ *   basePath?: string,
+ *   port?: number,
+ *   env?: Record<string, string>,
+ *   server?: 'php' | keyof typeof webServers
+ * }} [options] The base path is only needed for a build with `baseMode: 'auto'`. Other servers than
+ *   PHP's own serve a copy of the build, in the folder that the base path names.
  */
-export async function serveBuild(outDir, { basePath, port, env = {} } = {}) {
+export async function serveBuild(outDir, { basePath, port, env = {}, server = 'php' } = {}) {
 	const stamp = await readFile(path.join(outDir, '_runtime', 'build-stamp.json'), 'utf8').catch(
 		() => {
 			throw new Error(`There is no build in ${outDir}. Run \`bun run build:e2e\` first.`);
@@ -32,10 +48,17 @@ export async function serveBuild(outDir, { basePath, port, env = {} } = {}) {
 	const base = (basePath ?? builtBase).replace(/\/$/, '');
 	const origin = `http://127.0.0.1:${port ?? (await freePort())}`;
 	/** @type {Record<string, string>} */
-	const settings = { SK_ORIGIN: origin, SK_BASE_PATH: base || '/', ...env };
+	const settings = { SK_ORIGIN: origin, ...env };
+	/** @type {string | undefined} */
+	let copy;
 	/** @type {import('node:child_process').ChildProcess[]} */
 	const children = [];
 	let log = '';
+	const errorLog = () => path.join(copy ?? '', 'error.log');
+	/** What the servers printed, without the three lines that PHP has for every request. */
+	const messages = () =>
+		log.replace(/^\[[^\]]+\] [\d.]+:\d+ (?:Accepted|Closing|\[\d+\]:.*)\r?\n/gm, '') +
+		(copy && existsSync(errorLog()) ? readFileSync(errorLog(), 'utf8') : '');
 
 	async function stop() {
 		await Promise.all(
@@ -46,9 +69,10 @@ export async function serveBuild(outDir, { basePath, port, env = {} } = {}) {
 				return gone;
 			})
 		);
+		if (copy) await rm(copy, { recursive: true, force: true });
 	}
 
-	/** @param {string} command @param {string[]} args @param {string} address */
+	/** @param {string} command @param {string[]} args @param {string} address An URL, or a port. */
 	async function start(command, args, address) {
 		const child = spawn(command, args, {
 			env: { ...process.env, ...settings },
@@ -60,11 +84,13 @@ export async function serveBuild(outDir, { basePath, port, env = {} } = {}) {
 			stream.on('data', (data) => (log += data));
 		}
 		for (let attempt = 0; attempt < 100 && child.exitCode === null; attempt++) {
-			const answer = await fetch(address, { redirect: 'manual' }).catch(() => null);
+			const answer = address.includes(':')
+				? await fetch(address, { redirect: 'manual' }).catch(() => null)
+				: await isOpen(address);
 			if (answer) return;
 			await new Promise((resolve) => setTimeout(resolve, 100));
 		}
-		throw new Error(`${command} does not answer at ${address}:\n${log}`);
+		throw new Error(`${command} does not answer at ${address}:\n${messages()}`);
 	}
 
 	try {
@@ -74,14 +100,26 @@ export async function serveBuild(outDir, { basePath, port, env = {} } = {}) {
 			const program = path.join(`${outDir}-server`, 'handler.mjs');
 			await start('node', [program], `${settings.PHP_SIDECAR_URL}/__health`);
 		}
-		const router = path.join(outDir, 'router.php');
-		await start('php', ['-S', origin.slice(7), '-t', outDir, router], `${origin}${base}/`);
+		if (server === 'php') {
+			// This server cannot tell where the site is.
+			settings.SK_BASE_PATH ??= base || '/';
+			const router = path.join(outDir, 'router.php');
+			await start('php', ['-S', origin.slice(7), '-t', outDir, router], `${origin}${base}/`);
+		} else {
+			copy = await mkdtemp(path.join(os.tmpdir(), 'sk-host-'));
+			const root = path.join(copy, 'public');
+			await cp(outDir, path.join(root, base), { recursive: true });
+			const phpPort = await freePort();
+			settings.PHP_FCGI_CHILDREN = '4';
+			await start('php-cgi', ['-b', `127.0.0.1:${phpPort}`], String(phpPort));
+			const host = { dir: copy, root, base, port: Number(new URL(origin).port), phpPort };
+			const { command, args, config } = webServers[server](host);
+			await writeFile(path.join(copy, 'server.conf'), config);
+			await start(command, args, `${origin}${base}/`);
+		}
 	} catch (error) {
 		await stop();
 		throw error;
 	}
-	/** What the servers printed, without the three lines that PHP has for every request. */
-	const messages = () =>
-		log.replace(/^\[[^\]]+\] [\d.]+:\d+ (?:Accepted|Closing|\[\d+\]:.*)\r?\n/gm, '');
 	return { mode, origin, base, url: origin + base, stop, messages };
 }

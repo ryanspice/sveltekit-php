@@ -120,6 +120,10 @@ jobs:
         run: bunx playwright install --with-deps chromium
       - name: Check every page, endpoint and private file over HTTP
         run: bun run verify:build 2>&1 | tee .ai/evidence/ci/http.log
+      - name: Check the same on Apache and nginx
+        run: |
+          command -v php-cgi || sudo apt-get install --yes php${{ matrix.php }}-cgi
+          bun run verify:servers 2>&1 | tee .ai/evidence/ci/servers.log
       - name: Verify compatibility router against generated output
         run: bun run verify:root-router-parity -- --build build-e2e-php-static 2>&1 | tee .ai/evidence/ci/router.log
       - name: Run browser tests

@@ -11,7 +11,8 @@ export const builds = [
 		out: 'build-e2e-php-static-base-auto',
 		mode: 'php-static',
 		base: '/test-subdirectory',
-		baseMode: 'auto'
+		baseMode: 'auto',
+		precompress: true
 	},
 	{ out: 'build-e2e-js-ssr-root', mode: 'js-ssr', base: '', baseMode: 'fixed' },
 	{ out: 'build-e2e-js-ssr-subdir', mode: 'js-ssr', base: '/dev/sveltekit', baseMode: 'fixed' }

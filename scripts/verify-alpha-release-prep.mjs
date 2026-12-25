@@ -701,6 +701,7 @@ async function verifyCiWorkflow() {
 		'bun run verify:release-prep',
 		'bun run test:unit',
 		'bun run verify:build',
+		'bun run verify:servers',
 		'bun run test:e2e',
 		'git diff --exit-code -- adapter/index.js adapter/declarations'
 	];
