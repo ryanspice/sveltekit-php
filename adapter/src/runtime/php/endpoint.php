@@ -19,7 +19,9 @@ function sk_prefers_html(): bool {
 	foreach (explode(',', $_SERVER['HTTP_ACCEPT'] ?? '*/*') as $i => $range) {
 		if (!preg_match('~^\s*([^/\s]+)/([^;\s]+)\s*(?:;.*?\bq=([0-9.]+))?~', $range, $part)) continue;
 		// Quality first, then exact types before wildcards, then the order in the header.
-		$ranges[] = [-(float)($part[3] ?? 1), $part[2] === '*', $part[1] === '*', $i, $part[1] . '/' . $part[2]];
+		$quality = (float)($part[3] ?? 1);
+		if ($quality <= 0) continue;
+		$ranges[] = [-$quality, $part[2] === '*', $part[1] === '*', $i, strtolower($part[1] . '/' . $part[2])];
 	}
 	sort($ranges);
 	foreach ($ranges as $range) {

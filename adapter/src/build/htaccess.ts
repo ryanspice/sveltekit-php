@@ -143,7 +143,7 @@ ${hasData ? data : ''}${precompress ? compressedCopies : ''}
 	SetEnvIf Request_URI "/${appDir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/immutable/" SK_IMMUTABLE
 	Header set Cache-Control "public, max-age=31536000, immutable" env=SK_IMMUTABLE
 
-	<FilesMatch "^__data\\.json">
+	<FilesMatch "^__data\\.json$">
 		Header set Cache-Control "no-cache"
 	</FilesMatch>
 </IfModule>

@@ -33,11 +33,8 @@ function sk_script_hash(string $script): string {
 function sk_static_page(?string $hash, bool $slash = false): void {
 	$method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 	$isRead = $method === 'GET' || $method === 'HEAD';
-	if (!$isRead || $slash || sk_has_extra_slash()) {
-		require_once __DIR__ . '/compat.php';
-		$slash ? sk_add_slash() : sk_link_canonical();
-	}
 	if (!$isRead) {
+		require_once __DIR__ . '/compat.php';
 		// Such a page has no actions. SvelteKit's `use:enhance` reads the reason as JSON.
 		if ($method === 'POST' && ($_SERVER['HTTP_X_SVELTEKIT_ACTION'] ?? '') === 'true') {
 			header('Allow: GET');
@@ -45,6 +42,10 @@ function sk_static_page(?string $hash, bool $slash = false): void {
 			sk_send_json(['type' => 'error', 'status' => 405, 'error' => $error], 405);
 		}
 		sk_method_not_allowed(['GET', 'HEAD', 'OPTIONS']);
+	}
+	if ($slash || sk_has_extra_slash()) {
+		require_once __DIR__ . '/compat.php';
+		$slash ? sk_add_slash() : sk_link_canonical();
 	}
 	header('Content-Type: text/html; charset=utf-8');
 	if ($hash === null) return;

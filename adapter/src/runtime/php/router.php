@@ -89,7 +89,7 @@ function sk_answer_with(string $file): ?string {
 	if ($type === null && function_exists('mime_content_type')) $type = mime_content_type($file) ?: null;
 	header('Content-Type: ' . ($type ?? 'application/octet-stream'));
 	header('Content-Length: ' . filesize($file));
-	readfile($file);
+	if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'HEAD') readfile($file);
 	return null;
 }
 

@@ -377,7 +377,8 @@ function sk_error_page(array $page, array $error): never {
 /** The form's address without the name of the action, which is where its result belongs. */
 function sk_action_location(): string {
 	[$path, $query] = explode('?', (string)($_SERVER['REQUEST_URI'] ?? '/'), 2) + [1 => ''];
-	// A browser would take `//host` for another site.
+	// Browsers read a backslash as a slash, and `//host` as another site.
+	$path = strtr($path, '\\', '/');
 	if (str_starts_with($path, '//')) $path = '/.' . $path;
 	$name = null;
 	$kept = [];

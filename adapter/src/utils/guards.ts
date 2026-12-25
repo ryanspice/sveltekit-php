@@ -19,14 +19,17 @@ export type ResolvedBuildIdentityContract = Required<
 > &
 	Pick<BuildIdentityContract, 'name'>;
 
+const pathKey = (value: string) =>
+	process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value);
+
 /** Both can be relative to the working directory. */
 export function isInside(parent: string, child: string): boolean {
-	const rel = path.relative(parent, child);
+	const rel = path.relative(pathKey(parent), pathKey(child));
 	return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
 }
 
 export function isInsideOrSame(parent: string, child: string): boolean {
-	return path.resolve(parent) === path.resolve(child) || isInside(parent, child);
+	return pathKey(parent) === pathKey(child) || isInside(parent, child);
 }
 
 export async function collectRemoteFunctionFiles(root: string): Promise<string[]> {
@@ -302,7 +305,7 @@ export function assertSafeBuildTarget(target: string, label: string, sources: st
 		...sources
 	];
 	const isKept = (folder: string) =>
-		[path.parse(folder).root, cwd, home].includes(folder) ||
+		[path.parse(folder).root, cwd, home].map(pathKey).includes(pathKey(folder)) ||
 		kept.some((source) => isInsideOrSame(source, folder));
 	if (isKept(resolved) || [cwd, ...kept].some((folder) => isInside(resolved, folder))) {
 		throw new Error(`Unsafe build target for ${label}: ${resolved}`);
@@ -326,8 +329,11 @@ export function assertSafeBuildTarget(target: string, label: string, sources: st
 			(folder) =>
 				isInsideOrSame(folder, resolved) && (own === undefined || !isInsideOrSame(folder, own))
 		);
+	if (pathKey(resolved) === pathKey(temp)) {
+		throw new Error(`Unsafe build target for ${label}: ${resolved} (denied directory)`);
+	}
 	if ([cwd, temp].some((own) => isInside(own, resolved) && !isDenied(own))) return;
-	if (resolved === temp || isDenied()) {
+	if (isDenied()) {
 		throw new Error(`Unsafe build target for ${label}: ${resolved} (denied directory)`);
 	}
 	if (!external.some((folder) => isInsideOrSame(folder, resolved))) {

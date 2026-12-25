@@ -1484,7 +1484,7 @@ ${hasData ? data : ""}${precompress ? compressedCopies : ""}
 	SetEnvIf Request_URI "/${appDir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/immutable/" SK_IMMUTABLE
 	Header set Cache-Control "public, max-age=31536000, immutable" env=SK_IMMUTABLE
 
-	<FilesMatch "^__data\\.json">
+	<FilesMatch "^__data\\.json$">
 		Header set Cache-Control "no-cache"
 	</FilesMatch>
 </IfModule>
@@ -1729,12 +1729,13 @@ var RESERVED_PART = /^(?:_protected|_page\.php|index\.php|__data(?:\.\w+)?|\..*|
 var REMOTE_FUNCTIONS_ALPHA_POLICY_MARKER = "remote-functions-alpha-policy";
 var REMOTE_FUNCTIONS_UNSUPPORTED_MESSAGE = "sveltekit-php: SvelteKit remote functions are not supported by the PHP runtime. Remote functions generate server HTTP endpoints that are not mapped through the PHP router. Disable kit.experimental.remoteFunctions and remove .remote.* files, or use a Node/edge adapter until remote-functions-alpha-policy has fixture proof.";
 var REMOTE_FUNCTION_FILE_RE = /\.remote(?:\.svelte)?\.(?:js|ts|mjs|mts|cjs|cts)$/i;
+var pathKey = (value) => process.platform === "win32" ? path9.resolve(value).toLowerCase() : path9.resolve(value);
 function isInside(parent, child) {
-  const rel = path9.relative(parent, child);
+  const rel = path9.relative(pathKey(parent), pathKey(child));
   return rel !== "" && !rel.startsWith("..") && !path9.isAbsolute(rel);
 }
 function isInsideOrSame(parent, child) {
-  return path9.resolve(parent) === path9.resolve(child) || isInside(parent, child);
+  return pathKey(parent) === pathKey(child) || isInside(parent, child);
 }
 async function collectRemoteFunctionFiles(root) {
   const files = [];
@@ -1920,7 +1921,7 @@ function assertSafeBuildTarget(target, label, sources) {
     "tests",
     ...sources
   ];
-  const isKept = (folder) => [path9.parse(folder).root, cwd, home].includes(folder) || kept.some((source) => isInsideOrSame(source, folder));
+  const isKept = (folder) => [path9.parse(folder).root, cwd, home].map(pathKey).includes(pathKey(folder)) || kept.some((source) => isInsideOrSame(source, folder));
   if (isKept(resolved) || [cwd, ...kept].some((folder) => isInside(resolved, folder))) {
     throw new Error(`Unsafe build target for ${label}: ${resolved}`);
   }
@@ -1935,9 +1936,12 @@ function assertSafeBuildTarget(target, label, sources) {
     ...["Documents", "Downloads", "Desktop", "OneDrive"].map((name) => path9.join(home, name))
   ];
   const isDenied = (own) => denied.some((folder) => isInsideOrSame(folder, resolved) && (own === undefined || !isInsideOrSame(folder, own)));
+  if (pathKey(resolved) === pathKey(temp)) {
+    throw new Error(`Unsafe build target for ${label}: ${resolved} (denied directory)`);
+  }
   if ([cwd, temp].some((own) => isInside(own, resolved) && !isDenied(own)))
     return;
-  if (resolved === temp || isDenied()) {
+  if (isDenied()) {
     throw new Error(`Unsafe build target for ${label}: ${resolved} (denied directory)`);
   }
   if (!external.some((folder) => isInsideOrSame(folder, resolved))) {

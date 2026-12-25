@@ -139,6 +139,8 @@ describe('the result of a form action, for use:enhance', () => {
 		const { submit: submitAtRoot } = await start();
 		const { text } = await submitAtRoot('//forms/a?/save&next=1', {}, { enhance: true });
 		expect(deserialize(text).location).toBe('/.//forms/a?next=1');
+		const backslash = await submitAtRoot('/\\forms/a?/save&next=1', {}, { enhance: true });
+		expect(deserialize(backslash.text).location).toBe('/.//forms/a?next=1');
 	});
 
 	it('tells when there is no such action, before any of them runs', async () => {

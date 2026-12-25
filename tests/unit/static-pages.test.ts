@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { build, serve, type SiteOptions } from '../helpers/php-site.ts';
+import { build, put, serve, type SiteOptions } from '../helpers/php-site.ts';
 
 const load = (body: string) => `<?php\nfunction load(array $event) { ${body} }\n`;
 
@@ -36,9 +36,25 @@ describe('a page without PHP files', () => {
 		expect([options.status, options.headers.get('allow')]).toEqual([204, 'GET, HEAD, OPTIONS']);
 		for (const method of ['POST', 'PUT', 'DELETE']) {
 			const { status, headers } = await ask('/about', { method });
-			expect([status, headers.get('allow')], method).toEqual([405, 'GET, HEAD, OPTIONS']);
+			expect([status, headers.get('allow'), headers.get('link')], method).toEqual([
+				405,
+				'GET, HEAD, OPTIONS',
+				null
+			]);
 		}
 		expect((await submit('/about')).status).toBe(405);
+	});
+
+	it('returns 405 without bouncing trailingSlash = always pages first', async () => {
+		const { ask } = await serve(
+			{
+				'docs/+page.svelte': '',
+				'docs/+page.ts': "export const trailingSlash = 'always' as const;"
+			},
+			{ '/docs': { prerendered: ['/docs/'] } }
+		);
+		const answer = await ask('/docs', { method: 'POST' });
+		expect([answer.status, answer.location, answer.headers.get('link')]).toEqual([405, null, null]);
 	});
 });
 
@@ -77,6 +93,21 @@ describe('the slash at the end of an address', () => {
 		);
 		const { headers } = await raw('/about/', { headers: { host: 'attacker.example' } });
 		expect(headers.link).toBe('</about>; rel="canonical"');
+	});
+
+	it('keeps a leading slash when the canonical target is the root', async () => {
+		const { out, raw } = await serve(
+			{ '+page.svelte': '' },
+			{ '/': { prerendered: ['/'] } },
+			{ env: { SK_ORIGIN: '' } }
+		);
+		put(
+			out,
+			'canon.php',
+			"<?php require_once __DIR__ . '/_runtime/compat.php'; $_SERVER['REQUEST_URI'] = '/index.php'; sk_link_canonical(); echo 'ok';"
+		);
+		const root = await raw('/canon.php', { headers: { host: 'attacker.example' } });
+		expect(root.headers.link).toBe('</>; rel="canonical"');
 	});
 
 	it("is added for pages with trailingSlash = 'always'", async () => {

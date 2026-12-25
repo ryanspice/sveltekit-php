@@ -188,6 +188,24 @@ describe('a folder that a build may empty', () => {
 		expect(() => check(os.tmpdir())).toThrow('denied directory');
 	});
 
+	it('rejects the temp directory itself even when CI puts it inside the project', () => {
+		const ciTemp = path.join(repoRoot, '.ai', 'evidence', 'ci', 'tmp');
+		vi.spyOn(os, 'tmpdir').mockReturnValue(ciTemp);
+		expect(() => check(ciTemp)).toThrow('denied directory');
+		expect(() => check(path.join(ciTemp, 'site'))).not.toThrow();
+	});
+
+	if (process.platform === 'win32') {
+		it('treats Windows path casing as the same folder', () => {
+			const flipped = (value: string) =>
+				/^[A-Z]:/.test(value) ? value[0].toLowerCase() + value.slice(1) : value;
+			expect(() => check(flipped(path.join(repoRoot, 'src')))).toThrow('Unsafe build target');
+			expect(() => check(flipped(os.tmpdir()))).toThrow('denied directory');
+			vi.stubEnv('SVELTEKIT_PHP_SAFE_EXTERNAL_ROOTS', flipped(home));
+			expect(() => check('build')).toThrow('Unsafe configured external build root');
+		});
+	}
+
 	it('can be in one of these when the project is', () => {
 		const project = path.join(home, 'Documents', 'my-app');
 		vi.spyOn(process, 'cwd').mockReturnValue(project);

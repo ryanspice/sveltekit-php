@@ -270,6 +270,7 @@ describe('requests to a PHP endpoint from other sites', () => {
 		expect(await send(origin)).toBe(200);
 		// A proxy in front of PHP may have ended HTTPS.
 		expect(await send(origin.replace('http:', 'https:'))).toBe(200);
+		expect(await send('http://127.0.0.1:9999')).toBe(403);
 		expect(await send('https://other.example')).toBe(403);
 	});
 
@@ -328,6 +329,9 @@ describe('an endpoint at the address of a page', () => {
 			['text/html;q=0.4, application/json;q=0.9', false],
 			['application/json;q=0.4, text/html;q=0.9', true],
 			['text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8', true],
+			['TEXT/HTML', true],
+			['text/html;q=0', false],
+			['text/html;q=0, application/json;q=0.5', false],
 			['image/png', false]
 		] as const) {
 			for (const address of ['/about', '/about/', '/live/7']) {

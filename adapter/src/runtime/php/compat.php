@@ -272,7 +272,8 @@ function sk_is_foreign_form(): bool {
 	if ($origin === null || $own === null) return true;
 	if (sk_configured_origin() !== null) return $origin !== $own;
 	// Without SK_ORIGIN the scheme is a guess: a proxy in front of PHP may have ended HTTPS.
-	return parse_url($origin, PHP_URL_HOST) !== parse_url($own, PHP_URL_HOST);
+	return parse_url($origin, PHP_URL_HOST) !== parse_url($own, PHP_URL_HOST)
+		|| parse_url($origin, PHP_URL_PORT) !== parse_url($own, PHP_URL_PORT);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -322,7 +323,7 @@ function sk_add_slash(): void {
 
 /** Tell search engines that the address without the slash at its end is the one that counts. */
 function sk_link_canonical(): void {
-	$path = preg_replace('~/+(?:index\.php)?$~', '', sk_request_target()[0]);
+	$path = preg_replace('~/+(?:index\.php)?$~', '', sk_request_target()[0]) ?: '/';
 	// Without a set origin the address starts with its path: caches could keep a host that a visitor made up.
 	header('Link: <' . sk_configured_origin() . strtr($path, ['<' => '%3C', '>' => '%3E']) . '>; rel="canonical"', false);
 }
