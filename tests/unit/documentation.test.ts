@@ -68,10 +68,15 @@ describe('the examples', () => {
 			'(members)/account/+page.server.php':
 				"<?php function load($event) { return $event['locals']; }"
 		});
+		// What the examples call is where the guide tells to put shared code.
+		const shared = "<?php require_once dirname(__DIR__, 2) . '/functions.php';";
+		for (const name of Object.keys(files)) files[name] = files[name].replace('<?php', shared);
 		const { root } = fixture();
 		put(root, 'sess_member', 'user|s:3:"Ada";');
+		const php = ['-d', `session.save_path=${root}`];
+		const { owned, ask, data, inline, json, open, submit } = await serve(files, pages, { php });
 		put(
-			root,
+			owned.root,
 			'functions.php',
 			`<?php
 function find_product($id) { return $id === '7' ? ['name' => 'Lamp', 'changed' => '2026-12-24T10:00:00Z'] : null; }
@@ -81,11 +86,6 @@ function find_order($id) { return $id === '7' ? ['id' => 7] : null; }
 function delete_order($id) {}
 `
 		);
-		const php = [
-			...['-d', `auto_prepend_file=${path.join(root, 'functions.php')}`],
-			...['-d', `session.save_path=${root}`]
-		];
-		const { ask, data, inline, json, open, submit } = await serve(files, pages, { php });
 
 		const changed = new Date('2026-12-24T10:00:00Z');
 		expect(await data('/products/7')).toEqual([null, { name: 'Lamp', changed }]);

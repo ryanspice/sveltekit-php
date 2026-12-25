@@ -67,5 +67,6 @@ the packages where they are, and write `dirname(__DIR__, 3)`.
   auto_prepend_file=/home/you/vendor/autoload.php
   ```
 
-  PHP's own server does not read this file. Start it with
-  `php -d auto_prepend_file=vendor/autoload.php -S 127.0.0.1:8080 -t build build/router.php`.
+  PHP's own server does not read this file. From PHP 8.4 on, start it with
+  `php -d auto_prepend_file=vendor/autoload.php -S 127.0.0.1:8080 -t build build/router.php`. In PHP 8.3 it
+  loads no other file before a router.
