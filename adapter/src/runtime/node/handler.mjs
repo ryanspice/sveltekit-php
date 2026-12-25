@@ -100,7 +100,12 @@ async function toRequest(req, signal) {
 	const isDataHead = req.method === 'HEAD' && url.pathname.endsWith('/__data.json');
 	const method = isDataHead ? 'GET' : req.method;
 	const body = method === 'GET' || method === 'HEAD' ? undefined : await readBody(req);
-	return new Request(url, { method, headers, body, signal });
+	try {
+		return new Request(url, { method, headers, body, signal });
+	} catch {
+		// There are methods that a server gets and a Request cannot have, such as TRACE.
+		throw reject(400, 'Bad Request');
+	}
 }
 
 /** @param {http.IncomingMessage} req */

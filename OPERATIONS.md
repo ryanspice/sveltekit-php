@@ -101,7 +101,7 @@ demo and the scripts here. Copy [.env.example](.env.example) for the common ones
 | `DEPLOY_IDENTITY_FILE`                              | The private key for that                                                         |
 | `DEPLOY_LOCAL`, `DEPLOY_REMOTE`                     | The folder to upload, and the one to replace                                     |
 | `DEPLOY_PROFILE`                                    | A name for the target, in the output                                             |
-| `DEPLOY_THRESHOLD_FILES`, `DEPLOY_THRESHOLD_BYTES`  | How much of a site may change before the upload uses an archive                  |
+| `DEPLOY_THRESHOLD_FILES`, `DEPLOY_THRESHOLD_BYTES`  | The share of changed files or bytes, 0 to 1, from which all of them are uploaded |
 | `ALPHA_SMOKE_BASE_URL`                              | The deployed demo that `alpha:remote:smoke` asks. No password, no query          |
 | `ALPHA_SMOKE_EXPECTED_VERSION`                      | The version that it has to have                                                  |
 | `ALPHA_SMOKE_TIMEOUT_MS`, `ALPHA_SMOKE_REPORT_PATH` | How long to wait for an answer, and where the result goes                        |

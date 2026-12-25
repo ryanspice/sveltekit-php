@@ -189,6 +189,16 @@ describe('the lists', () => {
 		const rows = section.split('\n## ')[0].matchAll(/^\| `(\w+)`/gm);
 		expect([...rows].map(([, name]) => name).sort()).toEqual(names.sort());
 	});
+
+	it('have every command, and none that is gone', () => {
+		const commands = Object.keys(JSON.parse(read('package.json')).scripts);
+		const documented = read('SCRIPTS.md');
+		expect(commands.filter((name) => !documented.includes(`\`${name}\``))).toEqual([]);
+		for (const file of fs.globSync('*.md')) {
+			const named = [...read(file).matchAll(/\bbun run ([\w:-]+)/g)].map(([, name]) => name);
+			expect(commands, file).toEqual(expect.arrayContaining(named));
+		}
+	});
 });
 
 it('names the same version everywhere', () => {

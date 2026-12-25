@@ -172,6 +172,16 @@ describe('a request to the Node server', () => {
 		expect(marker('dispatched')).toBe(null);
 	});
 
+	it('is refused when SvelteKit cannot have its method, and the log stays empty', async () => {
+		const { origin, marker, log } = await run();
+		const answer = await sendRaw(
+			origin,
+			'TRACE / HTTP/1.1\r\nHost: app.example\r\nConnection: close\r\n\r\n'
+		);
+		expect(answer).toMatch(/^HTTP\/1\.1 400 [^]+Bad Request/);
+		expect([marker('dispatched'), log()]).toEqual([null, '']);
+	});
+
 	it('only keeps what a trusted proxy says about the visitor', async () => {
 		const headers = {
 			Forwarded: 'for=203.0.113.1',
