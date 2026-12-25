@@ -115,8 +115,8 @@ async function main() {
 	]);
 	requireMarkers('docs/ALPHA-LATEST-SVELTEKIT-AUDIT.md', latestAudit, [
 		'remote-functions-alpha-policy',
-		'Official SvelteKit remote-functions guidance',
-		'generated HTTP endpoint support is blocked'
+		'REMOTE-FUNCTIONS-ALPHA-POLICY.md',
+		'kit.experimental.remoteFunctions'
 	]);
 	requireMarkers('scripts/verify-alpha-release-prep.mjs', releasePrep, [
 		'verifyRemoteFunctionsAlphaPolicy',

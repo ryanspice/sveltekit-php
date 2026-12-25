@@ -76,6 +76,41 @@ The follow-up merge commit `363df54871fe4fe9692b0d16cab46bcc088a5758` is an ance
 
 Preimages, source hashes, document destinations and unresolved items are recorded in `.ai/evidence/integration-20261106/history-synthesis.json`. The archived originals remain available; synthesis does not authorize their deletion.
 
+## Findings reconciled in version 2, December 25, 2026
+
+Two reviews of November 13, the results of the five releases of December 12, and the open points of November were
+compared with the source of `2.0.0-alpha.0`. Tests are in `tests/unit/` unless another folder is named. The original
+reports stay under `.ai/`, with their hashes in `.ai/SYNTHESIS-QUEUE.json`.
+
+| Subject | In version 2 | Checked by |
+| --- | --- | --- |
+| Start script and data of a page | The adapter reads the script itself, and stops the build when it does not recognize it. Code samples in a page stay as they are | `html.test.ts` |
+| Position of layout data, also below folders without a layout | It comes from the parts that SvelteKit rendered | `dynamic-php-routes.test.ts`, `php-pages.test.ts` |
+| The runtime in every route | One copy in `_runtime/`. A page only describes itself | `static-pages.test.ts` |
+| `__data.php` and `__action.php` for every page | There is no `__action.php`, and `__data.php` only where PHP comes first. The options that left them out are gone | `php-pages.test.ts`, `static-pages.test.ts` |
+| Precomputed data, shared layouts and pinned modules for pages without PHP loads | Not needed: PHP does not touch the data of such a page | `php-pages.test.ts` |
+| Methods of endpoints | The functions that the file declares for a method answer. All other methods get 405 with `Allow` | `php-endpoints.test.ts`, `php-handlers.test.ts` |
+| Redirects and errors of loads | They follow SvelteKit's format for pages, data and forms | `php-pages.test.ts`, `php-actions.test.ts` |
+| Parameters during navigation | The event describes the page, not the request for its data | `php-pages.test.ts`, `dynamic-php-routes.test.ts` |
+| Text in a page that looks like PHP | It is printed | `html.test.ts` |
+| Forms from other sites | Endpoints refuse them like pages do, as in SvelteKit. `csrf.trustedOrigins` applies | `php-endpoints.test.ts` |
+| Cookies | SvelteKit's defaults for `HttpOnly`, `SameSite` and `Secure` | `php-pages.test.ts`, `php-endpoints.test.ts` |
+| `sk_fetch` | It opens `http` and `https` addresses | `php-fetch.test.ts` |
+| Size of requests | `SK_BODY_SIZE_LIMIT` counts for endpoints as well | `php-endpoints.test.ts`, `php-request-security.test.ts` |
+| Errors in values that follow the page | The promise is rejected, and `HEAD` does not compute them | `php-pages.test.ts` |
+| `router.php` and Apache | One order of routes, one way to negotiate, and one set of rules for private files | `router.test.ts`, `router-parity.test.ts`, `verify:servers` |
+| A page next to an endpoint in `js-ssr` | One file answers for both | `php-endpoints.test.ts`, `verify:build` |
+| The address of the Node server | `PHP_SIDECAR_URL` is read on the host | `sidecar-security.test.ts` |
+| Forms without JavaScript in `php-static` | The action runs; only a redirect shows its result. [Documented](PHP-ROUTES.md#forms) | `php-actions.test.ts`, `tests/e2e/` |
+| Release numbers in the documents | One test compares them, the options, the settings and the links | `documentation.test.ts` |
+| Measurements for changes to speed | Size, time and memory of both versions, in the [changelog](../CHANGELOG.md) | measured once |
+
+Still open: a shared host with PHP-FPM, HTTPS and a proxy; measurements under load; the owner's look at a finished
+site; and moving the sites that use version 1. Their deployments replace single files and keep the
+modules of earlier versions for a way back. Version 2 has no such modules, so it needs
+[an empty folder](HOSTING-CONTRACT.md#upload-a-site) for each upload. `npm pack` still needs Bun. The browser test
+that failed once on November 6 because of an interrupted image did not fail again; its trace is kept.
+
 ## Agents, sequence and commit slices
 
 | Wave | Owner | Output | Acceptance/dependency |

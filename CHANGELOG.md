@@ -21,8 +21,9 @@ New:
 
 Better:
 
-- A site has fewer files and answers with less PHP. The demo went from 333 to 243 files, and the adapter from 256 to
-  90 KB.
+- A site has fewer files and answers with less PHP. The demo went from 333 to 246 files, and the adapter from 256 to
+  90 KB. A page with data from PHP takes about half the time in PHP: 0.14 ms instead of 0.28, with PHP 8.3 on Linux.
+  Other requests take the same time as before, with less memory.
 - Pages have an `ETag`, and addresses need no redirect to a slash.
 - The PHP and Node servers pass on parts of an answer when they come, and stop when the visitor leaves.
 - The build names route files that nothing runs, values that cannot reach a page, and names that would collide.
