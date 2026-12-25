@@ -169,7 +169,7 @@ async function assertBuildOutput(tempRoot, versions) {
 	const htaccess = path.join(buildRoot, '.htaccess');
 	const routerPhp = path.join(buildRoot, 'router.php');
 	const compatPhp = path.join(buildRoot, '_runtime', 'compat.php');
-	const routeManifest = path.join(buildRoot, 'adapter', 'route-manifest.php');
+	const routeManifest = path.join(buildRoot, '_runtime', 'route-manifest.php');
 
 	for (const filePath of [indexPhp, htaccess, routerPhp, compatPhp, routeManifest]) {
 		await assertFileExists(filePath);

@@ -159,7 +159,7 @@ async function assertBuildOutput(tempRoot, publishedVersion) {
 		path.join(buildRoot, '.htaccess'),
 		path.join(buildRoot, 'router.php'),
 		path.join(buildRoot, '_runtime', 'compat.php'),
-		path.join(buildRoot, 'adapter', 'route-manifest.php')
+		path.join(buildRoot, '_runtime', 'route-manifest.php')
 	];
 
 	for (const filePath of requiredFiles) {

@@ -41,11 +41,10 @@ const requiredGeneratedFiles = [
 
 const requiredSourceFiles = [
 	'router.php',
-	'adapter/src/runtime/router/shared.ts',
-	'adapter/src/runtime/router/php-static.ts',
-	'adapter/src/runtime/router/js-ssr.ts',
-	'adapter/src/dev-adapter.ts',
-	'adapter/src/vite-dev-adapter.ts',
+	'adapter/src/runtime/php/router.php',
+	'adapter/src/runtime/php/static.php',
+	'adapter/src/runtime/php/proxy.php',
+	'adapter/src/runtime/node/handler.mjs',
 	'src/lib/alpha-readiness.ts',
 	'src/lib/alpha-required-evidence.ts',
 	'docs/ALPHA-LATEST-SVELTEKIT-AUDIT.md',
@@ -108,7 +107,6 @@ const requiredSourceFiles = [
 	'tests/unit/php-handlers.test.ts',
 	'tests/unit/router-parity.test.ts',
 	'tests/unit/native-host-event-bridge.test.ts',
-	'tests/unit/dev-adapters.test.ts',
 	'tests/unit/deploy-precheck.test.ts',
 	'scripts/collect-alpha-community-analytics.mjs',
 	'scripts/export-alpha-readiness.mjs',

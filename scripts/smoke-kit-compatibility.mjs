@@ -129,7 +129,7 @@ async function fixture(root, lane) {
 		adapter: adapter({ mode: process.env.FIXTURE_MODE, out: 'build', assets: 'build', fallback: false, precompress: true }),
 		files: { routes: 'src/marketing-routes' },
 		paths: { base: process.env.FIXTURE_BASE || '', relative: false }, appDir: 'cos-app',
-		prerender: { entries: ['/', '/marketing', '/feed.json', '/briefs/example', '/fr/example'], crawl: false }
+		prerender: { entries: ['/', '/marketing', '/visits', '/feed.json', '/briefs/example', '/fr/example'], crawl: false }
 		${kit3 ? '' : ", experimental: { instrumentation: { server: process.env.FIXTURE_MODE === 'js-ssr' } }"}
 	}`;
 	if (!kit3)
@@ -141,7 +141,7 @@ async function fixture(root, lane) {
 	await put(
 		root,
 		'vite.config.js',
-		`import { sveltekit } from '@sveltejs/kit/vite';\n${kit3 ? "import adapter from 'sveltekit-php';" : ''}\nexport default { build: { assetsInlineLimit: 0 }, plugins: [sveltekit(${kit3 ? options : ''})] };\n`
+		`import { sveltekit } from '@sveltejs/kit/vite';\nimport ${kit3 ? 'adapter' : '{ phpLoads }'} from 'sveltekit-php';\nexport default { build: { assetsInlineLimit: 0 }, plugins: [${kit3 ? `sveltekit(${options})` : "phpLoads({ routes: 'src/marketing-routes' }), sveltekit()"}] };\n`
 	);
 	await put(
 		root,
@@ -194,6 +194,17 @@ async function fixture(root, lane) {
 		root,
 		'src/marketing-routes/php-api/+server.php',
 		'<?php\nfunction GET($event) { return ["body" => ["phpEndpoint" => true]]; }'
+	);
+	await put(root, 'src/marketing-routes/visits/+page.js', 'export const prerender = true;');
+	await put(
+		root,
+		'src/marketing-routes/visits/+page.svelte',
+		'<script>let { data } = $props();</script><p data-visits>{data.visits}</p>'
+	);
+	await put(
+		root,
+		'src/marketing-routes/visits/+page.server.php',
+		'<?php\nfunction load(array $event) { return ["visits" => 40 + 2]; }'
 	);
 	await put(
 		root,
@@ -285,16 +296,21 @@ async function acceptance(root, mode, base) {
 				const detail = await fetch(url);
 				assert.equal(detail.status, 200);
 				assert.match(await detail.text(), /briefs\/\[slug\]/);
-				const page = emitted.find((f) => f.endsWith(path.join('briefs', 'example', 'index.php')));
-				assert(page);
-				assert.match(
-					await readFile(page, 'utf8'),
-					/\$dataPayload = '/,
-					'precomputed matcher overlap'
-				);
+				assert(emitted.some((f) => f.endsWith(path.join('briefs', 'example', 'index.php'))));
 				const data = await fetch(url + '/__data.json');
 				assert.equal(data.status, 200);
 				assert.match(JSON.stringify(await data.json()), /briefs\/\[slug\]/);
+				assert.match(await (await fetch(origin + base + '/visits')).text(), /"visits":42/);
+				const visits = await (await fetch(origin + base + '/visits/__data.json')).json();
+				assert.deepEqual(visits.nodes.at(-1).data, [{ visits: 1 }, 42]);
+				const client = emitted.filter((file) =>
+					/immutable.*\.js$/.test(file.replaceAll('\\', '/'))
+				);
+				const code = await Promise.all(client.map((file) => readFile(file, 'utf8')));
+				assert(
+					code.some((text) => /\[["'`]\/visits["'`]\]/.test(text)),
+					'the client asks PHP for the data of /visits'
+				);
 				const phpResponse = await fetch(origin + base + '/php-api');
 				assert.equal(phpResponse.status, 200);
 				assert.match(await phpResponse.text(), /phpEndpoint/);

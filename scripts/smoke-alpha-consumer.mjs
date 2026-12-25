@@ -11,7 +11,9 @@ const requiredPackFiles = [
 	'adapter/index.js',
 	'adapter/declarations/index.d.ts',
 	'adapter/declarations/types.d.ts',
-	'adapter/src/runtime/php-compat.php',
+	'adapter/src/runtime/node/handler.mjs',
+	'adapter/src/runtime/php/compat.php',
+	'adapter/src/runtime/php/router.php',
 	'docs/ALPHA-READINESS.md'
 ];
 const forbiddenPackExactFiles = new Set(['.env', 'bun.lock', 'package-lock.json']);

@@ -1,39 +1,10 @@
-import { expect, test } from '@playwright/test';
-import { verifyBuildStamp } from '../../../scripts/utils/stamp.mjs';
-import { startPhpAndSidecar, type ServerInstance } from '../../test-utils';
+import { expect, test } from './site';
 
-let server: ServerInstance;
-let origin: string;
-let basePath: string;
-
-// Static client fallback and SSR can canonicalize the final slash differently.
-// Both must retain the exact origin, deployment base and route without a query/hash.
-function atRoute(path: string) {
-	return (url: URL) =>
-		url.origin === origin &&
-		url.pathname.replace(/\/+$/, '') === `${basePath}${path}` &&
-		url.search === '' &&
-		url.hash === '';
-}
-
-test.beforeAll(async () => {
-	const deployment = test.info().project.metadata as {
-		mode: 'php-static' | 'js-ssr';
-		basePath: string;
-		outDir: string;
-	};
-	basePath = deployment.basePath;
-	const stamp = await verifyBuildStamp(deployment.outDir, deployment.mode, basePath);
-	expect(stamp.ok, stamp.error).toBe(true);
-	server = await startPhpAndSidecar(deployment);
-	origin = `http://127.0.0.1:${server.port}`;
-});
-
-test.afterAll(async () => {
-	if (server) await server.cleanup();
-});
-
-test('hydrates, navigates, submits actions, and uploads under its base path', async ({ page }) => {
+test('hydrates, navigates, submits actions, and uploads under its base path', async ({
+	page,
+	site
+}) => {
+	const { origin, url } = site;
 	const errors: string[] = [];
 	const failedAssets: string[] = [];
 	page.on('pageerror', (error) => errors.push(error.message));
@@ -52,27 +23,27 @@ test('hydrates, navigates, submits actions, and uploads under its base path', as
 			failedAssets.push(`HTTP ${response.status()}: ${response.url()}`);
 		}
 	});
-	const home = await page.goto(`${origin}${basePath}/`);
+	const home = await page.goto('./');
 	expect(home?.status()).toBe(200);
 	await expect(
 		page.getByRole('heading', { name: 'SvelteKit PHP Adapter', exact: true })
 	).toBeVisible();
 
 	await page.getByRole('link', { name: 'Client-Side Rendering (Hydration)' }).click();
-	await expect(page).toHaveURL(atRoute('/client-side'));
+	await expect(page).toHaveURL(`${url}/client-side`);
 	await expect(page.getByRole('heading', { name: '✔ Hydrated' })).toBeVisible();
-	await page.evaluate(() => Object.assign(window, { kit3NavigationProof: true }));
+	await page.evaluate(() => Object.assign(window, { stayed: true }));
 	await page.getByRole('link', { name: 'Back to Home' }).click();
 	await page.getByRole('link', { name: 'Form Actions (POST)' }).click();
-	await expect(page).toHaveURL(atRoute('/form-basic'));
-	expect(await page.evaluate(() => Reflect.get(window, 'kit3NavigationProof'))).toBe(true);
-	await page.getByRole('textbox').fill('kit3-browser');
+	await expect(page).toHaveURL(`${url}/form-basic`);
+	expect(await page.evaluate(() => Reflect.get(window, 'stayed'))).toBe(true);
+	await page.getByRole('textbox').fill('browser-value');
 	const successResponse = page.waitForResponse(
 		(response) => response.request().method() === 'POST' && response.url().includes('/form-basic')
 	);
 	await page.getByRole('button', { name: 'Submit' }).click();
 	expect((await successResponse).status()).toBe(200);
-	await expect(page.locator('pre')).toContainText('kit3-browser');
+	await expect(page.locator('pre')).toContainText('browser-value');
 
 	await page.getByRole('textbox').fill('fail');
 	const failureResponse = page.waitForResponse(
@@ -82,19 +53,18 @@ test('hydrates, navigates, submits actions, and uploads under its base path', as
 	expect((await failureResponse).status()).toBe(400);
 	await expect(page.locator('pre')).toContainText('invalid');
 
-	// Non-prerendered PHP-static pages use the documented client fallback.
 	await page.getByRole('link', { name: 'Back to Home' }).click();
 	await page.getByRole('link', { name: 'Multipart Form Actions', exact: true }).click();
-	await expect(page).toHaveURL(atRoute('/actions/multipart'));
-	expect(await page.evaluate(() => Reflect.get(window, 'kit3NavigationProof'))).toBe(true);
-	await page.getByLabel('Title', { exact: true }).fill('Kit 3 browser proof');
+	await expect(page).toHaveURL(`${url}/actions/multipart`);
+	expect(await page.evaluate(() => Reflect.get(window, 'stayed'))).toBe(true);
+	await page.getByLabel('Title', { exact: true }).fill('Browser proof');
 	await page.getByLabel('Description').fill('Synthetic multipart verification');
 	await page.locator('input[type="file"]').setInputFiles({
-		name: 'kit3-proof.txt',
+		name: 'proof.txt',
 		mimeType: 'text/plain',
-		buffer: Buffer.from('kit3-upload')
+		buffer: Buffer.from('uploaded')
 	});
-	await expect(page.locator('.file-info')).toContainText('kit3-proof.txt');
+	await expect(page.locator('.file-info')).toContainText('proof.txt');
 	await page.getByRole('checkbox').check();
 	const uploadResponse = page.waitForResponse(
 		(response) =>
@@ -103,33 +73,37 @@ test('hydrates, navigates, submits actions, and uploads under its base path', as
 	await page.getByRole('button', { name: 'Upload File' }).click();
 	const uploaded = await uploadResponse;
 	expect(uploaded.status()).toBe(200);
-	expect(await uploaded.text()).toContain('kit3-proof.txt');
-	await expect(page.locator('.success')).toContainText('kit3-proof.txt');
+	expect(await uploaded.text()).toContain('proof.txt');
+	await expect(page.locator('.success')).toContainText('proof.txt');
 	expect(errors).toEqual([]);
 	expect(failedAssets).toEqual([]);
 });
 
-test('preserves parameterized links, breadcrumbs, and readiness downloads', async ({ page }) => {
-	await page.goto(`${origin}${basePath}/optional/test-id`);
+test('preserves parameterized links, breadcrumbs, and readiness downloads', async ({
+	page,
+	site
+}) => {
+	const { base } = site;
+	await page.goto('./optional/test-id');
 	await expect(page.getByRole('heading', { name: 'Route with ID: test-id' })).toBeVisible();
 	await expect(page.getByRole('link', { name: '/optional/123', exact: true })).toHaveAttribute(
 		'href',
-		`${basePath}/optional/123`
+		`${base}/optional/123`
 	);
-	await page.goto(`${origin}${basePath}/path-viewer/docs/readme.md`);
+	await page.goto('./path-viewer/docs/readme.md');
 	await expect(page.getByRole('heading', { name: 'Path: docs/readme.md' })).toBeVisible();
 	const breadcrumbs = page.getByRole('navigation', { name: 'Breadcrumb' });
 	await expect(breadcrumbs.getByRole('link', { name: 'Root', exact: true })).toHaveAttribute(
 		'href',
-		`${basePath}/path-viewer`
+		`${base}/path-viewer`
 	);
 	await expect(breadcrumbs.getByRole('link', { name: 'docs', exact: true })).toHaveAttribute(
 		'href',
-		`${basePath}/path-viewer/docs`
+		`${base}/path-viewer/docs`
 	);
-	await page.goto(`${origin}${basePath}/alpha-readiness`);
+	await page.goto('./alpha-readiness');
 	const report = page.getByRole('link', { name: 'Download report JSON', exact: true });
-	await expect(report).toHaveAttribute('href', `${basePath}/alpha-readiness/report.json`);
+	await expect(report).toHaveAttribute('href', `${base}/alpha-readiness/report.json`);
 	const [download] = await Promise.all([page.waitForEvent('download'), report.click()]);
 	expect(download.suggestedFilename()).toBe('sveltekit-php-alpha-readiness-report.json');
 	const stream = await download.createReadStream();
@@ -140,19 +114,19 @@ test('preserves parameterized links, breadcrumbs, and readiness downloads', asyn
 	expect(payload.readinessAreas).toEqual(expect.any(Array));
 });
 
-test('keeps csr=false documents and private output boundaries', async ({ page, request }) => {
-	const response = await page.goto(`${origin}${basePath}/alpha-readiness/no-hydration`);
+test('keeps csr=false documents and private output boundaries', async ({ page, request, site }) => {
+	const response = await page.goto('./alpha-readiness/no-hydration');
 	expect(response?.status()).toBe(200);
 	await expect(page.getByRole('heading', { name: 'No hydration prerender fixture' })).toBeVisible();
 	const html = await response!.text();
 	expect(html).toContain('csr-disabled-prerender-contract');
 	expect(html).not.toMatch(/<script\b|sveltekit:start|data-sveltekit-hydrate/i);
 	for (const privatePath of ['/.server/server/index.js', '/_protected/runtime.php']) {
-		const denied = await request.get(`${origin}${basePath}${privatePath}`);
+		const denied = await request.get(`${site.url}${privatePath}`);
 		expect(denied.status()).toBe(403);
 		expect(await denied.text()).not.toContain('<?php');
 	}
-	const missing = await request.get(`${origin}${basePath}/_app/immutable/kit3-missing.js`, {
+	const missing = await request.get('./_app/immutable/missing.js', {
 		maxRedirects: 0
 	});
 	expect(missing.status()).toBe(404);
@@ -161,10 +135,11 @@ test('keeps csr=false documents and private output boundaries', async ({ page, r
 	expect(await missing.text()).not.toMatch(/<!doctype|<html\b|sveltekit:start|<script\b/i);
 });
 
-test('preserves native form rendering without JavaScript in js-ssr', async ({
-	browser
+test('shows the result of a form without JavaScript in js-ssr', async ({
+	browser,
+	site
 }, testInfo) => {
-	test.skip(testInfo.project.metadata.mode !== 'js-ssr', 'PHP-static actions use client fallback');
+	test.skip(site.mode !== 'js-ssr', 'php-static shows it with the client');
 	const device = testInfo.project.use;
 	const context = await browser.newContext({
 		javaScriptEnabled: false,
@@ -176,13 +151,13 @@ test('preserves native form rendering without JavaScript in js-ssr', async ({
 	});
 	try {
 		const page = await context.newPage();
-		await page.goto(`${origin}${basePath}/form-basic`);
-		await page.getByRole('textbox').fill('native-kit3');
+		await page.goto(`${site.url}/form-basic`);
+		await page.getByRole('textbox').fill('native-value');
 		await Promise.all([
 			page.waitForNavigation(),
 			page.getByRole('button', { name: 'Submit' }).click()
 		]);
-		await expect(page.locator('pre')).toContainText('native-kit3');
+		await expect(page.locator('pre')).toContainText('native-value');
 		await page.getByRole('textbox').fill('fail');
 		const [failure] = await Promise.all([
 			page.waitForNavigation(),

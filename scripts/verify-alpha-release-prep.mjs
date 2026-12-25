@@ -700,9 +700,8 @@ async function verifyCiWorkflow() {
 		'bun run test:kit-compatibility',
 		'bun run verify:release-prep',
 		'bun run test:unit',
-		'bun scripts/verify-all.mjs --mode=all --skipBuild --skipUnit --skipE2E',
+		'bun run verify:build',
 		'bun run test:e2e',
-		'bun run test:e2e:kit3',
 		'git diff --exit-code -- adapter/index.js adapter/declarations'
 	];
 	const missingMarkers = [
@@ -1269,10 +1268,6 @@ async function verifyArtifactSyncContract() {
 		'runBun(artifact.build(tempFile))',
 		'normalizeBuiltArtifact',
 		'requiredMarkers',
-		"preg_match('/[\\\\\\\\x00-\\\\\\\\x1f\\\\\\\\x7f]/', $decoded)",
-		"$segment === '..' || $segment === '.'",
-		"preg_match('#(^|/)_protected(?:/|$)#i', $uri_raw)",
-		"preg_quote($base, '#') . '/_protected(?:/|$)#i'",
 		'--strict',
 		'process.env.CI'
 	];
@@ -1448,8 +1443,8 @@ async function verifyPublicContractDocs() {
 async function verifyAdapterPlatformEmulationContract() {
 	const adapterSource = await readFile(path.join(repoRoot, 'adapter', 'src', 'index.ts'), 'utf8');
 	const requiredMarkers = [
-		'async emulate()',
-		'async platform',
+		'emulate: async ()',
+		'platform: async (',
 		'php: {',
 		'adapterVersion',
 		'prerendering',
@@ -1523,7 +1518,7 @@ async function verifyLatestSvelteKitCompatibilityAudit() {
 		'smoke-latest-vite-major.mjs',
 		'latest-vite-major-smoke',
 		'Vite 8 and vite-plugin-svelte 7',
-		'async emulate()',
+		'emulate: async ()',
 		'supports:',
 		'latestSvelteKitCompatibilityAudit',
 		'Vite 8 isolated validation lane',

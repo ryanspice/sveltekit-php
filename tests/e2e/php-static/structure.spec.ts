@@ -1,73 +1,37 @@
-import { test, expect } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { readFile } from 'node:fs/promises';
-
-const outDir = process.env.ADAPTER_OUT ?? 'build-e2e-php-static';
-const routerPath = path.resolve(outDir, 'router.php');
-let basePath = '';
-
-test.beforeAll(async () => {
-	try {
-		const router = await readFile(routerPath, 'utf8');
-		const match = router.match(
-			/\$base\s*=\s*\$base_env\s*!==\s*false\s*\?\s*\$base_env\s*:\s*'([^']*)'/
-		);
-		basePath = normalizeBasePath(match?.[1] ?? '');
-	} catch {
-		basePath = process.env.DEPLOY_BASE || '';
-	}
-});
+import { expect, test } from '../site';
 
 test.describe('PHP Static Output Structure', () => {
-	test('Normalizes name.html to name/index.php', async () => {
-		const baseFs = basePath.startsWith('/') ? basePath.slice(1) : basePath;
-		const pageDir = path.join(outDir, baseFs, 'client-side');
-		const indexPhp = path.join(pageDir, 'index.php');
-		const legacyHtml = path.join(outDir, baseFs, 'client-side.html');
-
-		expect(fs.existsSync(indexPhp), `Expected ${indexPhp} to exist`).toBeTruthy();
-		expect(fs.existsSync(legacyHtml), `Expected ${legacyHtml} NOT to exist`).toBeFalsy();
-
-		const content = fs.readFileSync(indexPhp, 'utf8');
-		expect(content).toContain('<?php');
-		// Check if __data.php is alongside
-		expect(fs.existsSync(path.join(pageDir, '__data.php'))).toBeTruthy();
+	test('every page is a folder with an index.php', () => {
+		const { outDir } = test.info().project.metadata;
+		const files = fs.readdirSync(path.join(outDir, 'client-side'));
+		expect(files.sort()).toEqual(['__data.php', 'index.php']);
+		expect(fs.existsSync(path.join(outDir, 'client-side.html'))).toBe(false);
 	});
 
-	test('API path prefix special-casing removed', async ({ page }) => {
-		// /api/demo should work as a page
-		const response = await page.goto(joinBasePath(basePath, '/api/demo'));
+	test('a page may be below /api', async ({ page }) => {
+		const response = await page.goto('./api/demo');
 		expect(response?.status()).toBe(200);
 		await expect(page.locator('h1')).toHaveText('API Demo Page');
 	});
 
-	test('Canonicalization: status route trailingSlash behavior (never)', async ({ request }) => {
-		const targetPath = joinBasePath(basePath, '/status');
-		const slashPath = targetPath + '/';
+	test('a page answers with and without a slash, and names its real address', async ({
+		page,
+		request
+	}) => {
+		const plain = await request.get('./status', { maxRedirects: 0 });
+		expect(plain.status()).toBe(200);
+		expect(plain.headers()['link']).toBeUndefined();
 
-		// 1. Verify correct path (no slash) works
-		const resOk = await request.get(targetPath, { maxRedirects: 0 });
-		expect(resOk.status()).toBe(200);
+		const slash = await request.get('./status/', { maxRedirects: 0 });
+		expect(slash.status()).toBe(200);
+		expect(slash.headers()['link']).toMatch(/\/status>; rel="canonical"$/);
 
-		const resRedirect = await request.get(slashPath, { maxRedirects: 0 });
-
-		expect(resRedirect.status()).toBe(308);
-		const location = resRedirect.headers()['location'];
-		expect(location?.endsWith('/status')).toBeTruthy();
-		expect(location?.endsWith('/status/')).toBeFalsy();
+		await page.goto('./status/');
+		await page.evaluate(() => Object.assign(window, { stayed: true }));
+		await page.getByRole('link', { name: 'Back to Home' }).click();
+		await expect(page.getByRole('heading', { name: 'Test Scenarios' })).toBeVisible();
+		expect(await page.evaluate(() => Reflect.get(window, 'stayed'))).toBe(true);
 	});
 });
-
-function normalizeBasePath(value: string) {
-	if (!value) return '';
-	const trimmed = value.trim();
-	if (trimmed === '/') return '';
-	return trimmed.startsWith('/') ? trimmed.replace(/\/$/, '') : `/${trimmed.replace(/\/$/, '')}`;
-}
-
-function joinBasePath(base: string, routePath: string) {
-	const route = routePath.startsWith('/') ? routePath : `/${routePath}`;
-	if (!base) return route;
-	return `${base}${route === '/' ? '' : route}`;
-}
