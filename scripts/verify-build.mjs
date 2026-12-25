@@ -18,6 +18,8 @@ const servers = /** @type {Array<'php' | 'apache' | 'nginx'>} */ (values.server)
 const folders = positionals.length ? positionals : builds.map(({ out }) => out);
 
 const JSON_TYPE = 'application/json';
+/** @type {Record<string, string>} */
+const TYPES = { '.css': 'text/css', '.js': 'javascript', '.json': JSON_TYPE };
 const HTML = { accept: 'text/html' };
 const FORM = '/form-basic';
 const ENHANCED = { 'x-sveltekit-action': 'true' };
@@ -82,9 +84,7 @@ const onApache = [
 	{ at: '/old-address', status: [301], headers: { location: '/status' } },
 	{ at: '/older-address', status: [301], headers: { location: '/status' } },
 	{ at: '/legacy/internal.php', status: [403] },
-	{ at: '/legacy/internal', status: [403] },
-	{ at: '/router.php', status: [403] },
-	{ at: '/ROUTER.PHP', status: [403] }
+	{ at: '/legacy/internal', status: [403] }
 ];
 
 /** @type {Record<string, Check[]>} */
@@ -133,6 +133,9 @@ const PRIVATE = [
 	'/server/index.js',
 	'/.server/index.js',
 	'/.htaccess',
+	'/router.php',
+	'/ROUTER.PHP',
+	'/router.php/x',
 	'/_app/',
 	'/_app/immutable/',
 	'/..%2f..%2fetc/passwd'
@@ -241,22 +244,27 @@ async function verify(folder, server) {
 			await ask({ at: '', status: [301, 308], headers: { location: `${site.base}/` } });
 
 		const { text } = await ask({ at: '/' });
-		const files = [...text.matchAll(/(?:href|src)="[^"]*(\/_app\/[^"]+)"/g)].map(([, at]) => at);
-		if (!files.length) problems.push('/: no files of the client');
-		for (const at of new Set(files)) {
-			const type = at.endsWith('.css') ? 'text/css' : 'javascript';
-			await ask({
-				at,
-				type,
-				headers: server === 'php' ? {} : { 'cache-control': 'immutable' }
-			});
+		/** Files, and how long a browser may keep them. @type {Map<string, string>} */
+		const files = new Map(
+			[...text.matchAll(/(?:href|src)="[^"]*(\/_app\/[^"]+)"/g)].map(([, at]) => [at, 'immutable'])
+		);
+		if (!files.size) problems.push('/: no files of the client');
+		// The data of a page from the build. Only the rules for Apache say something about it.
+		if (server === 'apache' && site.mode === 'js-ssr') {
+			files.set('/blog/hello-world/__data.json', 'no-cache');
+		}
+		for (const [at, kept] of files) {
+			const type = TYPES[path.extname(at)];
+			/** @type {Record<string, string>} */
+			const headers = server === 'php' ? {} : { 'cache-control': kept };
+			await ask({ at, type, headers });
 			if (server !== 'apache' || !existsSync(`${folder}${at}.br`)) continue;
 			for (const encoding of ['br', 'gzip']) {
 				await ask({
 					at,
 					send: { 'accept-encoding': encoding },
 					type,
-					headers: { 'content-encoding': encoding, vary: 'Accept-Encoding' }
+					headers: { ...headers, 'content-encoding': encoding, vary: 'Accept-Encoding' }
 				});
 			}
 		}

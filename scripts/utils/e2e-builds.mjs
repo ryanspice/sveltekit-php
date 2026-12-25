@@ -14,6 +14,12 @@ export const builds = [
 		baseMode: 'auto',
 		precompress: true
 	},
-	{ out: 'build-e2e-js-ssr-root', mode: 'js-ssr', base: '', baseMode: 'fixed' },
+	{
+		out: 'build-e2e-js-ssr-root',
+		mode: 'js-ssr',
+		base: '',
+		baseMode: 'fixed',
+		precompress: true
+	},
 	{ out: 'build-e2e-js-ssr-subdir', mode: 'js-ssr', base: '/dev/sveltekit', baseMode: 'fixed' }
 ];

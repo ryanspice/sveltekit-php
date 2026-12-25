@@ -340,7 +340,10 @@ export async function writeShellPage(
 			lines.push(openPage(site, folder, route.id, page, options), 'sk_document($skPage);');
 			await writeData(site, folder, route.id, page);
 		} else {
-			lines.push(phpRequire(folder, '_runtime/static.php'), 'sk_static_page(null);');
+			lines.push(
+				phpRequire(folder, '_runtime/static.php'),
+				`sk_static_page(null${slash ? ', true' : ''});`
+			);
 		}
 		lines.push(phpRequire(folder, '_runtime/shell.php', false));
 	}

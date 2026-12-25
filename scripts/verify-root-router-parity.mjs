@@ -1,3 +1,4 @@
+// This runs with Node. The HTTP client of Bun 1.2 waits forever for some answers of PHP's own server.
 import { access } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import http from 'node:http';
@@ -47,9 +48,15 @@ try {
 	const failures = [];
 
 	for (const fixture of fixtures) {
-		const generatedResponse = await request(generated.port, fixture);
-		const rootResponse = await request(root.port, fixture);
-		const comparison = compareResponses(generatedResponse, rootResponse);
+		let generatedResponse;
+		let rootResponse;
+		let comparison;
+		// Some answers have the time in them, and that may move on between the two requests.
+		for (let attempt = 0; attempt < 3 && !comparison?.ok; attempt++) {
+			generatedResponse = await request(generated.port, fixture);
+			rootResponse = await request(root.port, fixture);
+			comparison = compareResponses(generatedResponse, rootResponse);
+		}
 
 		if (comparison.ok) {
 			console.log(`ok: ${fixture.name} ${fixture.path} status=${generatedResponse.statusCode}`);

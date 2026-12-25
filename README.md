@@ -72,7 +72,8 @@ export default {
 };
 ```
 
-SvelteKit 2 also needs a plugin in `vite.config.js`. It tells the client which pages have data from PHP:
+For `php-static`, SvelteKit 2 also needs a plugin in `vite.config.js`. It tells the client which pages have
+data from PHP:
 
 ```js
 import { sveltekit } from '@sveltejs/kit/vite';

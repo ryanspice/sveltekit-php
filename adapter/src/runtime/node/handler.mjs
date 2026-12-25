@@ -184,17 +184,9 @@ http
 			if (status !== 413) return void res.end(text);
 			// Most senders only listen when they are done, and miss it if the connection closes before.
 			res.write(text);
-			const drainTimer = setTimeout(() => {
-				req.destroy();
-				res.end();
-			}, 5000);
-			drainTimer.unref();
-			req
-				.once('close', () => {
-					clearTimeout(drainTimer);
-					res.end();
-				})
-				.resume();
+			req.once('close', () => res.end()).resume();
+			// One that stops in the middle must not keep the connection.
+			req.setTimeout(5000);
 		}
 	})
 	.listen(PORT, HOST, () => console.log(`Listening on port ${PORT}`));

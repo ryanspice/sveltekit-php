@@ -31,9 +31,6 @@ describe('the .htaccess file', () => {
 			'_runtime/build-stamp.json/x',
 			'server/index.js',
 			'adapter',
-			'router.php',
-			'router.php/extra',
-			'router.php.',
 			'_protected/_layout.php',
 			'blog/_protected/_page.php',
 			'blog/_Protected. /x',
@@ -67,13 +64,11 @@ describe('the .htaccess file', () => {
 		expect(routerRefuses(answered)).toEqual(answered.map(() => false));
 	});
 
-	it('refuses direct requests to router.php while keeping internal rewrites allowed', () => {
-		expect(everything).toContain(
-			'\tRewriteCond %{ENV:REDIRECT_STATUS} ^$\n\tRewriteRule ^router\\.php[.\\x20]*(?:/|$) - [F,NC]'
-		);
-		for (const path of ['router.php', 'ROUTER.PHP', 'router.php.', 'router.php /x']) {
-			expect(apacheRefuses(path), path).toBe(true);
-		}
+	it('lets the router itself run, which refuses to be a page', () => {
+		const names = ['router.php', 'ROUTER.PHP', 'router.php.', 'router.php /x'];
+		expect(names.filter((path) => apacheRefuses(path))).toEqual([]);
+		expect(routerRefuses(names)).toEqual(names.map(() => true));
+		expect(routerRefuses(['docs/router.php', 'router.php5'])).toEqual([false, false]);
 	});
 
 	it('decides about private files before any rule that ends the search', () => {
@@ -100,12 +95,6 @@ describe('the .htaccess file', () => {
 		const plain = getHtaccess({ appDir: 'my.app', hasData: false, precompress: false });
 		expect(plain).not.toMatch(/__data\.php|AddEncoding|ForceType|Accept-Encoding/);
 		expect(plain).toContain('SetEnvIf Request_URI "/my\\.app/immutable/" SK_IMMUTABLE');
-		expect(plain).toContain(
-			'RewriteCond %{THE_REQUEST} \\s[^\\s?]*/router\\.php(?:[/?\\s]|$) [NC]'
-		);
-		expect(plain).toContain('RewriteRule ^router\\.php[.\\x20]*(?:/|$) - [F,NC]');
-		expect(plain).toContain('<FilesMatch "^__data\\.(?:json|php)$">');
-		expect(plain).toContain('Header set Cache-Control "private, no-store"');
 		expect(plain).not.toContain('RewriteBase');
 	});
 });

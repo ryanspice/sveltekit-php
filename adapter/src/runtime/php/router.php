@@ -48,7 +48,7 @@ function sk_is_private_path(string $path): bool {
 		// Windows ignores letter case, and dots and spaces at the end of a name.
 		$name = strtolower(rtrim($segment, ' .'));
 		if ($i === 0) {
-			if ($name === 'server' || $name === 'adapter') return true;
+			if (in_array($name, ['server', 'adapter', 'router.php'], true)) return true;
 			if ($name === '_runtime') return array_slice($segments, 1) !== ['build-stamp.json'];
 			if ($name === '.well-known') continue;
 		}
@@ -73,8 +73,7 @@ function sk_find_file(string $root, string $path): ?string {
 	$root = rtrim((string)realpath($root), '/\\');
 	$file = realpath($root . rawurldecode($path));
 	if ($file === false || !is_file($file) || !str_starts_with($file, $root . DIRECTORY_SEPARATOR)) return null;
-	$name = substr($file, strlen($root) + 1);
-	return $name === 'router.php' || sk_is_private_path($name) ? null : $file;
+	return sk_is_private_path(substr($file, strlen($root) + 1)) ? null : $file;
 }
 
 /** Send a file. PHP files are returned: the caller runs them, in the global scope. */

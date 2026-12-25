@@ -102,14 +102,14 @@ reports stay under `.ai/`, with their hashes in `.ai/SYNTHESIS-QUEUE.json`.
 | A page next to an endpoint in `js-ssr` | One file answers for both | `php-endpoints.test.ts`, `verify:build` |
 | The address of the Node server | `PHP_SIDECAR_URL` is read on the host | `sidecar-security.test.ts` |
 | Forms without JavaScript in `php-static` | The action runs; only a redirect shows its result. [Documented](PHP-ROUTES.md#forms) | `php-actions.test.ts`, `tests/e2e/` |
-| Release numbers in the documents | One test compares them, the options, the settings and the links | `documentation.test.ts` |
+| Release numbers in the documents | One test compares them, the options, the settings, the commands and the links | `documentation.test.ts` |
 | Measurements for changes to speed | Size, time and memory of both versions, in the [changelog](../CHANGELOG.md) | measured once |
 
 Still open: a shared host with PHP-FPM, HTTPS and a proxy; measurements under load; the owner's look at a finished
 site; and moving the sites that use version 1. Their deployments replace single files and keep the
 modules of earlier versions for a way back. Version 2 has no such modules, so it needs
 [an empty folder](HOSTING-CONTRACT.md#upload-a-site) for each upload. `npm pack` still needs Bun. The browser test
-that failed once on November 6 because of an interrupted image did not fail again; its trace is kept.
+that failed once on November 6 because of an interrupted image did not fail again.
 
 ## Agents, sequence and commit slices
 

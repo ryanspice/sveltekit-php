@@ -236,17 +236,35 @@ describe('a request to the Node server', () => {
 		expect(await sendRaw(origin, parts + body + next)).toMatch(both);
 	});
 
-	it('closes a stalled 413 request after its drain timeout', { timeout: 10_000 }, async () => {
-		const { origin, marker } = await run({ SK_BODY_SIZE_LIMIT: '4' });
-		const started = Date.now();
-		const answer = await sendRaw(
-			origin,
-			'POST / HTTP/1.1\r\nHost: app.example\r\nContent-Length: 100\r\n\r\n12345'
-		);
-		expect(answer).toMatch(/^HTTP\/1\.1 413 [^]+\r\n\r\nPayload Too Large$/);
-		expect(Date.now() - started).toBeGreaterThanOrEqual(4500);
-		expect(marker('dispatched')).toBe(null);
-	});
+	it('is over when the rest of such a body stops coming, but not when it is slow', async () => {
+		const { origin, json, log } = await run({ SK_BODY_SIZE_LIMIT: '4' });
+		/** Sends this many of the seven parts of the body, one every second. */
+		const send = (count: number) =>
+			new Promise<{ answer: string; seconds: number }>((resolve, reject) => {
+				const started = performance.now();
+				let answer = '';
+				const socket = connect(Number(new URL(origin).port), '127.0.0.1', async () => {
+					const head = 'POST / HTTP/1.1\r\nHost: app.example\r\nConnection: close\r\n';
+					socket.write(`${head}Content-Length: 35\r\n\r\n`);
+					for (let i = 0; i < count; i++) {
+						if (i) await new Promise((next) => setTimeout(next, 1000));
+						socket.write('12345');
+					}
+				});
+				socket
+					.on('data', (part) => (answer += part))
+					.on('close', () => resolve({ answer, seconds: (performance.now() - started) / 1000 }))
+					.on('error', reject);
+			});
+		const [stopped, slow] = await Promise.all([send(1), send(7)]);
+		for (const { answer } of [stopped, slow]) {
+			expect(answer).toMatch(/^HTTP\/1\.1 413 [^]+\r\n\r\nPayload Too Large$/);
+		}
+		expect(stopped.seconds).toBeGreaterThan(4.5);
+		expect(slow.seconds).toBeGreaterThan(5.5);
+		expect((await json('/', { method: 'POST', body: '1' })).body).toBe('1');
+		expect(log()).toBe('');
+	}, 20_000);
 
 	it('does not reach the app when its body breaks off', async () => {
 		const { origin, marker, json, log } = await run();

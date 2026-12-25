@@ -58,7 +58,9 @@ function load($event) {
 ```
 
 PHP runs whenever someone opens the page or navigates to it. The data goes into the page's script, so it
-shows up as soon as SvelteKit starts in the browser.
+shows up as soon as SvelteKit starts in the browser. A page that is not prerendered, or has `ssr = false`,
+has no such script: the browser asks for the data. When someone opens such a page, its loads run twice, the
+first time only to guard it.
 
 **PHP does not run during the build.** The HTML of a page is the same for every visitor, and it is made
 without the data from PHP. That has three consequences:
@@ -73,7 +75,7 @@ without the data from PHP. That has three consequences:
 A load returns an array with names. It can hold strings, numbers, booleans, `null`, arrays, `stdClass`
 objects, objects that implement `JsonSerializable`, enums with values, and dates, which become a
 JavaScript `Date`. Any other object is an error, so that a database row or a user with a password does
-not get out by accident. The key `__proto__` and non-finite floats (`NAN`, `INF`) are errors as well.
+not get out by accident. The key `__proto__` and the numbers `NAN` and `INF` are errors as well.
 
 ### Images and HTML
 
@@ -125,9 +127,8 @@ function load($event) {
 ```
 
 Nothing can be sent as a header or cookie from such a function: the page has left by then. If the host
-[holds answers back](HOSTING-CONTRACT.md#streaming) until they are complete, the value just arrives with
-the rest. When a page uses a content security policy with script hashes, deferred values are computed in
-place instead of streamed in extra `<script>` tags; nonce-based CSP does not cover streamed chunks.
+[holds answers back](HOSTING-CONTRACT.md#streaming) until they are complete, or the page has a
+[content security policy](HOSTING-CONTRACT.md#headers-and-caches), the value just arrives with the rest.
 
 ### Data from layouts
 
@@ -168,9 +169,7 @@ header and `exit`. A file can also consist of such code only.
 A guard counts for every way to a page: its address, a link in the app, its data and its forms. One thing is as
 in SvelteKit: between pages of the same folder, the browser does not ask again if there is only the `load` of a
 layout, and [nothing changed](#when-a-load-runs-again) that it depends on. Code outside of the functions runs
-every time. On unprerendered pages (and pages with `ssr = false`), a direct visit runs PHP loads and
-top-level guards twice: once before sending the HTML shell, and again when the browser requests
-`__data.json`; deferred values arrive on that second request.
+every time.
 
 What a load does not guard:
 
@@ -348,6 +347,4 @@ TypeScript does not know what PHP returns. Give `data` a type of your own:
 </script>
 ```
 
-With `SK_DEBUG=1`, the error log also tells about output that was dropped, and why `sk_fetch` failed. On
-SvelteKit 2, only include `phpLoads()` in `vite.config.js` when building in `php-static` mode, so `js-ssr`
-builds do not mark PHP-only routes as having server loads.
+With `SK_DEBUG=1`, the error log also tells about output that was dropped, and why `sk_fetch` failed.

@@ -135,7 +135,7 @@
 		"verify": "bun run verify:all",
 		"verify:build": "node scripts/verify-build.mjs",
 		"verify:servers": "node scripts/verify-build.mjs --server=apache --server=nginx",
-		"verify:root-router-parity": "bun scripts/verify-root-router-parity.mjs",
+		"verify:root-router-parity": "node scripts/verify-root-router-parity.mjs",
 		"verify:artifacts": "bun scripts/verify-artifact-sync.mjs",
 		"precheck:deploy": "bun scripts/deploy-precheck.mjs",
 		"alpha:analytics": "bun scripts/collect-alpha-community-analytics.mjs",

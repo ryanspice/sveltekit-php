@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { build, put, serve, type SiteOptions } from '../helpers/php-site.ts';
+import { build, serve, type SiteOptions } from '../helpers/php-site.ts';
 
 const load = (body: string) => `<?php\nfunction load(array $event) { ${body} }\n`;
 
@@ -95,20 +95,24 @@ describe('the slash at the end of an address', () => {
 		expect(headers.link).toBe('</about>; rel="canonical"');
 	});
 
-	it('keeps a leading slash when the canonical target is the root', async () => {
-		const { out, raw } = await serve(
-			{ '+page.svelte': '' },
-			{ '/': { prerendered: ['/'] } },
-			{ env: { SK_ORIGIN: '' } }
-		);
-		put(
-			out,
-			'canon.php',
-			"<?php require_once __DIR__ . '/_runtime/compat.php'; $_SERVER['REQUEST_URI'] = '/index.php'; sk_link_canonical(); echo 'ok';"
-		);
-		const root = await raw('/canon.php', { headers: { host: 'attacker.example' } });
-		expect(root.headers.link).toBe('</>; rel="canonical"');
-	});
+	it.each(['', '/b'])(
+		'stays for the home page when that has a parameter, at "%s"',
+		async (base) => {
+			const { ask, origin } = await serve(
+				{ '[[lang]]/+page.svelte': '', '[[lang]]/+page.server.php': load('return [];') },
+				{ '/[[lang]]': {} },
+				{ base }
+			);
+			for (const [address, counts] of [
+				['/', '/'],
+				['/de/', '/de']
+			]) {
+				const { status, headers } = await ask(address);
+				const link = `<${origin}${base}${counts}>; rel="canonical"`;
+				expect([status, headers.get('link')], address).toEqual([200, link]);
+			}
+		}
+	);
 
 	it("is added for pages with trailingSlash = 'always'", async () => {
 		const { ask } = await serve(
@@ -116,12 +120,15 @@ describe('the slash at the end of an address', () => {
 				'docs/+page.svelte': '',
 				'docs/[id]/+page.svelte': '',
 				'docs/[id]/+page.ts': "export const trailingSlash = 'always' as const;",
-				'docs/[id]/+page.server.php': load('return [];')
+				'docs/[id]/+page.server.php': load('return [];'),
+				'docs/live/+page.svelte': '',
+				'docs/live/+page.ts': "export const trailingSlash = 'always' as const;",
+				'docs/live/+server.php': "<?php function POST() { return ['body' => 1]; }"
 			},
-			{ '/docs': { prerendered: ['/docs/'] }, '/docs/[id]': {} },
+			{ '/docs': { prerendered: ['/docs/'] }, '/docs/[id]': {}, '/docs/live': {} },
 			{ base: '/b' }
 		);
-		for (const address of ['/docs', '/docs/7']) {
+		for (const address of ['/docs', '/docs/7', '/docs/live']) {
 			expect(await ask(address + '?a=1'), address).toMatchObject({
 				status: 308,
 				location: `/b${address}/?a=1`

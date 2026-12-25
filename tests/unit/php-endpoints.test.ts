@@ -258,19 +258,16 @@ describe('requests to a PHP endpoint from other sites', () => {
 	});
 
 	it('are recognized by the Host header when SK_ORIGIN is not set', async () => {
-		const { request, origin } = await serve(files, {}, { env: { SK_ORIGIN: '' } });
-		const send = async (from: string) =>
-			(
-				await request('/hook', {
-					method: 'POST',
-					headers: { origin: from, 'content-type': form },
-					body: 'a=1'
-				})
-			).status;
+		const { raw, origin } = await serve(files, {}, { env: { SK_ORIGIN: '' } });
+		const send = async (from: string, host = new URL(origin).host) => {
+			const headers = { host, origin: from, 'content-type': form };
+			return (await raw('/hook', { method: 'POST', headers, body: 'a=1' })).status;
+		};
 		expect(await send(origin)).toBe(200);
-		// A proxy in front of PHP may have ended HTTPS.
+		// A proxy in front of PHP may have ended HTTPS, and name its own port.
 		expect(await send(origin.replace('http:', 'https:'))).toBe(200);
-		expect(await send('http://127.0.0.1:9999')).toBe(403);
+		expect(await send('https://shop.example', 'shop.example:443')).toBe(200);
+		expect(await send('http://127.0.0.1:9')).toBe(403);
 		expect(await send('https://other.example')).toBe(403);
 	});
 
