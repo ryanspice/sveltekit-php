@@ -55,7 +55,8 @@ export function createAppConfig(env = process.env) {
 		outDir: env.SVELTEKIT_OUTDIR ?? '.svelte-kit',
 		paths: {
 			base,
-			relative: false,
+			// The client's files can only move to another base when they do not name one.
+			relative: baseMode === 'auto',
 			assets
 		},
 
@@ -63,7 +64,6 @@ export function createAppConfig(env = process.env) {
 			mode,
 			baseMode,
 			basePath: base, // keep adapter in sync with paths.base
-			ssr: true,
 			out: env.ADAPTER_OUT || 'build',
 			assets: env.ADAPTER_ASSETS || 'build',
 			precompress: env.PRECOMPRESS === 'true',

@@ -1,6 +1,15 @@
-const HTTP_METHODS = ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS', 'HEAD'] as const;
+const HTTP_METHODS = ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS', 'HEAD'];
 
-type PhpHandlerKind = 'page' | 'layout' | 'endpoint';
+export type PhpFileKind = 'page' | 'layout' | 'endpoint';
+
+/** The functions of a route file that the runtime calls, by their names in the build. */
+export interface PhpHandlers {
+	load?: string;
+	/** By the name of the form action. */
+	actions: Record<string, string>;
+	/** By HTTP method. */
+	methods: Record<string, string>;
+}
 
 // Everything in a PHP file that is not code: the HTML around it, comments, strings and heredocs.
 const END = String.raw`(?![\s\S])`;
@@ -23,7 +32,13 @@ const PHP_TEXT_RE = new RegExp(
 );
 const PHP_TOKEN_RE = /\??->|::|[$\\]*[A-Za-z_\x80-\uffff][\w\\\x80-\uffff]*|[{}();]/g;
 
-type PhpFunction = { name: string; at: number; declared: boolean };
+type PhpFunction = {
+	name: string;
+	at: number;
+	declared: boolean;
+	/** Not inside of anything, so that PHP declares it as soon as it loads the file. */
+	outermost: boolean;
+};
 
 /**
  * Functions a file declares and calls by plain name. Methods are left out on both sides:
@@ -66,112 +81,95 @@ function phpFunctions(source: string) {
 		const method = body !== undefined && depth === body + 1;
 		if (!called || before === 'new' || (declared && method)) return;
 		const slash = text.startsWith('\\') ? 1 : 0;
-		found.push({ name: text.slice(slash), at: token.index + slash, declared });
+		found.push({
+			name: text.slice(slash),
+			at: token.index + slash,
+			declared,
+			outermost: depth === 0
+		});
 	});
 	return found;
 }
 
-function escapeRegExp(value: string) {
-	return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
+/** The file without its comments. Strings stay: they can use variables. */
+export const withoutComments = (source: string) =>
+	source.replace(PHP_TEXT_RE, (text) => (/^(?:\/[/*]|#)/.test(text) ? ' ' : text));
 
-function kindForServerFile(rel: string): PhpHandlerKind {
-	if (rel.endsWith('+server.php')) return 'endpoint';
-	if (rel.includes('+layout')) return 'layout';
-	return 'page';
-}
-
-function actionName(name: string, prefix: string, kind: PhpHandlerKind) {
-	const canonical = name.match(/^action_([A-Za-z0-9_]+)$/);
-	if (canonical) return canonical[1];
-
-	const expected = name.match(new RegExp(`^${escapeRegExp(prefix)}_action_([A-Za-z0-9_]+)$`));
-	if (expected) return expected[1];
-
-	const legacy = name.match(new RegExp(`^sk_[A-Za-z0-9_]+_${kind}_server_action_([A-Za-z0-9_]+)$`));
-	return legacy?.[1] ?? null;
-}
-
-function loadTarget(name: string, prefix: string, kind: PhpHandlerKind) {
-	if (name === 'load' || name === `${prefix}_load`) return `${prefix}_load`;
-	if (new RegExp(`^sk_[A-Za-z0-9_]+_${kind}_server_load$`).test(name)) {
-		return `${prefix}_load`;
-	}
-	return null;
-}
-
-function endpointTarget(name: string, prefix: string) {
-	if ((HTTP_METHODS as readonly string[]).includes(name)) return `${prefix}_${name}`;
-
-	const expected = name.match(new RegExp(`^${escapeRegExp(prefix)}_(${HTTP_METHODS.join('|')})$`));
-	if (expected) return `${prefix}_${expected[1]}`;
-
-	const legacy = name.match(new RegExp(`^sk_[A-Za-z0-9_]+_server_(${HTTP_METHODS.join('|')})$`));
-	if (legacy) return `${prefix}_${legacy[1]}`;
-
-	return null;
-}
-
-function handlerTarget(name: string, kind: PhpHandlerKind, prefix: string) {
-	if (kind === 'endpoint') return endpointTarget(name, prefix);
-
-	const load = loadTarget(name, prefix, kind);
-	if (load) return load;
-
-	const action = actionName(name, prefix, kind);
-	return action ? `${prefix}_action_${action}` : null;
-}
-
-function looksLikeUnsupportedHandler(name: string, kind: PhpHandlerKind) {
+/** What a function is for, from its name: `load`, `action_save` or `POST`. */
+function roleOf(name: string, kind: PhpFileKind, prefix: string) {
+	// Version 1 also accepted names it had generated itself, and those of a file that has moved.
+	const own = name.startsWith(prefix + '_') ? name.slice(prefix.length + 1) : null;
 	if (kind === 'endpoint') {
-		if (HTTP_METHODS.some((method) => method.toLowerCase() === name.toLowerCase())) return true;
-		return /^sk_[A-Za-z0-9_]+_server_(get|post|put|delete|patch|options|head)$/i.test(name);
+		const method = own ?? /^sk_\w+_server_([A-Z]+)$/.exec(name)?.[1] ?? name;
+		return HTTP_METHODS.includes(method) ? method : null;
 	}
-
-	if (name === 'action' || /^action[A-Z]/.test(name)) return true;
-	return /_(page|layout)_server_(load|action)(_|$)/.test(name);
+	const role =
+		own ?? new RegExp(`^sk_\\w+_${kind}_server_(load|action_\\w+)$`).exec(name)?.[1] ?? name;
+	return /^(?:load|action_\w+)$/.test(role) ? role : null;
 }
 
-export function normalizePhpHandlerSource(source: string, rel: string, prefix: string) {
-	const kind = kindForServerFile(rel);
-	const renames = new Map<string, string>();
-	const targets = new Map<string, string>();
-	const errors: string[] = [];
+function looksLikeUnsupportedHandler(name: string, kind: PhpFileKind) {
+	if (kind === 'endpoint') {
+		const method = /^sk_\w+_server_([a-z]+)$/i.exec(name)?.[1] ?? name;
+		return HTTP_METHODS.includes(method.toUpperCase());
+	}
+	return /^action(?:$|[A-Z])/.test(name) || /_(page|layout)_server_(load|action)(_|$)/.test(name);
+}
 
+/**
+ * Read a route file. Its handlers get names of their own, because the files of a page's layouts
+ * run in the same process and may all have a `load`.
+ */
+export function readPhpHandlers(source: string, rel: string, kind: PhpFileKind, prefix: string) {
+	const handlers: PhpHandlers = { actions: {}, methods: {} };
+	const renames = new Map<string, string>();
+	const errors: string[] = [];
 	const functions = phpFunctions(source);
+	const code = source.replace(PHP_TEXT_RE, ' ');
+	const namespace = /(?:^|[;\s])namespace\s+([\w\\]+)\s*[;{]/i.exec(code)?.[1];
+
 	for (const { name, declared } of functions) {
 		if (!declared) continue;
-		const target = handlerTarget(name, kind, prefix);
-
-		if (!target) {
+		const role = roleOf(name, kind, prefix);
+		if (!role) {
 			if (looksLikeUnsupportedHandler(name, kind)) {
 				errors.push(`Unsupported PHP handler export "${name}" in ${rel}`);
 			}
 			continue;
 		}
-
-		const existing = targets.get(target);
+		const target = `${prefix}_${role}`;
+		const existing = [...renames].find(([, renamed]) => renamed === target)?.[0];
 		if (existing && existing !== name) {
 			errors.push(`Duplicate PHP handler export for "${target}" in ${rel}: ${existing}, ${name}`);
 		}
-
-		targets.set(target, name);
 		renames.set(name, target);
-	}
 
-	if (targets.size === 0) {
-		errors.push(`No callable PHP handler exports found in ${rel}`);
+		const callable = namespace ? `${namespace}\\${target}` : target;
+		if (role === 'load') handlers.load = callable;
+		else if (kind === 'endpoint') handlers.methods[role] = callable;
+		else handlers.actions[role.slice('action_'.length)] = callable;
 	}
+	if (renames.size === 0) errors.push(`No callable PHP handler exports found in ${rel}`);
+	if (errors.length > 0) throw new Error(errors.join('\n'));
 
-	if (errors.length > 0) {
-		throw new Error(errors.join('\n'));
-	}
-
-	let normalized = '';
+	let renamed = '';
 	let end = 0;
 	for (const { name, at } of functions) {
-		normalized += source.slice(end, at) + (renames.get(name) ?? name);
+		renamed += source.slice(end, at) + (renames.get(name) ?? name);
 		end = at + name.length;
 	}
-	return normalized + source.slice(end);
+	const names = functions.map(({ name }) => name);
+	const declares = names.filter((_, i) => functions[i].declared);
+	const helpers = functions
+		.filter(({ name, declared, outermost }) => declared && outermost && !renames.has(name))
+		.map(({ name }) => (namespace ? `${namespace}\\${name}` : name));
+	return {
+		source: renamed + source.slice(end),
+		handlers,
+		/** Functions that PHP declares in any case. No other file of the same page may have them. */
+		helpers: [...new Set(helpers)],
+		declares,
+		/** Functions the file calls but does not declare. */
+		calls: names.filter((name) => !declares.includes(name))
+	};
 }

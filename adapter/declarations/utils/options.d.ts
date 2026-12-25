@@ -6,4 +6,6 @@ export declare function normalizeAdapterOptions(options?: AdapterOptions): Adapt
     mode: AdapterMode;
     baseMode: 'fixed' | 'auto';
     fallback: boolean | string;
+    /** Names of options that no longer exist. */
+    removed: string[];
 };

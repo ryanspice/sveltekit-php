@@ -4,23 +4,14 @@ import { readdir, stat, readFile } from 'node:fs/promises';
 import type { AdapterOptions, Builder, BuildIdentityContract } from '../types.js';
 
 export const DEFAULT_BUILD_IDENTITY_EXTENSIONS = ['.php', '.html', '.json'];
-export const RESERVED_ROUTE_SEGMENTS = new Set([
-	'_app',
-	'_runtime',
-	'_protected',
-	'adapter',
-	'server'
-]);
-export const RESERVED_ROUTE_FILES = new Set([
-	'__data',
-	'__action',
-	'router',
-	'route-manifest',
-	'compat'
-]);
+/** Names that cannot start an address: the build has its own files there, or the server says no. */
+const RESERVED_START = /^(?:_app|_runtime|adapter|server|router\.php)$/i;
+/** The same for every part of an address. */
+const RESERVED_PART =
+	/^(?:_protected|_page\.php|index\.php|__data(?:\.\w+)?|\..*|.*\.server(?:\..*)?)$/i;
 export const REMOTE_FUNCTIONS_ALPHA_POLICY_MARKER = 'remote-functions-alpha-policy';
 export const REMOTE_FUNCTIONS_UNSUPPORTED_MESSAGE =
-	'sveltekit-php: SvelteKit remote functions are not supported by the PHP runtime in 1.0.2-alpha. Remote functions generate server HTTP endpoints that are not yet mapped through the PHP router. Disable kit.experimental.remoteFunctions and remove .remote.* files, or use a Node/edge adapter until remote-functions-alpha-policy has fixture proof.';
+	'sveltekit-php: SvelteKit remote functions are not supported by the PHP runtime. Remote functions generate server HTTP endpoints that are not mapped through the PHP router. Disable kit.experimental.remoteFunctions and remove .remote.* files, or use a Node/edge adapter until remote-functions-alpha-policy has fixture proof.';
 export const REMOTE_FUNCTION_FILE_RE = /\.remote(?:\.svelte)?\.(?:js|ts|mjs|mts|cjs|cts)$/i;
 
 export type ResolvedBuildIdentityContract = Required<
@@ -255,7 +246,7 @@ export function isRouteParamSegment(segment: string): boolean {
 }
 
 export function validateReservedRouteIds(
-	routes: Builder['routes'],
+	routes: Array<{ id: string }>,
 	strict: boolean,
 	builder: Builder
 ) {
@@ -264,15 +255,12 @@ export function validateReservedRouteIds(
 		.filter(Boolean)
 		.filter((routeId) => {
 			const segments = normalizeRouteIdSegments(routeId);
-			if (segments.length === 0) return false;
-			const firstSegment = segments[0];
-			const lastSegment = segments[segments.length - 1] ?? '';
-			const lastBase = lastSegment.replace(/\.[^.]+$/, '');
-
-			return (
-				RESERVED_ROUTE_SEGMENTS.has(firstSegment) ||
-				RESERVED_ROUTE_FILES.has(lastBase) ||
-				segments.some((segment) => !isRouteParamSegment(segment) && segment.includes('..'))
+			return segments.some(
+				(segment, i) =>
+					!isRouteParamSegment(segment) &&
+					(segment.includes('..') ||
+						(i === 0 && RESERVED_START.test(segment)) ||
+						(RESERVED_PART.test(segment) && !(i === 0 && segment === '.well-known')))
 			);
 		});
 
@@ -280,7 +268,7 @@ export function validateReservedRouteIds(
 
 	const message = [
 		'sveltekit-php reserved route collision detected.',
-		'These route ids overlap adapter-generated runtime paths and can break static assets, data/action dispatch, or protected PHP handler output:',
+		'These route ids overlap files that the adapter writes, or names that its server rules keep private:',
 		...conflicts.map((routeId) => `- ${routeId}`),
 		'Rename these routes or move them under a non-reserved segment.'
 	].join('\n');

@@ -1,8 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fixture, start, port } from '../helpers/runtime-security';
-import { getNodeHandlerMjs, getPhpProxy } from '../../adapter/src/runtime/js-ssr-templates';
+import { nodeHandler } from '../../adapter/src/build/sidecar.ts';
+
+/** An entry that passes every request on to Node. */
+function installProxy(root: string) {
+	mkdirSync(root);
+	cpSync('adapter/src/runtime/php', path.join(root, '_runtime'), { recursive: true });
+	writeFileSync(
+		path.join(root, 'index.php'),
+		"<?php require __DIR__ . '/_runtime/proxy.php'; sk_proxy('');"
+	);
+}
 
 describe('private sidecar request boundary', () => {
 	async function sidecarFixture(env: NodeJS.ProcessEnv = {}) {
@@ -16,7 +26,7 @@ appendFileSync(new URL('./dispatched.marker', import.meta.url), 'executed');
 return Response.json({ url: request.url, address: options.getClientAddress(), body: await request.text(), forwarded: request.headers.get('x-forwarded-host') });
 } };`
 		);
-		writeFileSync(path.join(f.root, 'handler.mjs'), getNodeHandlerMjs('', true));
+		writeFileSync(path.join(f.root, 'handler.mjs'), await nodeHandler('', true));
 		const origin = `http://127.0.0.1:${await port()}`;
 		await start(f, process.execPath, ['handler.mjs'], origin, {
 			PORT: origin.split(':').at(-1),
@@ -69,9 +79,7 @@ return Response.json({ url: request.url, address: options.getClientAddress(), bo
 	it('preserves the configured public origin through PHP while replacing spoofed forwarding', async () => {
 		const f = await sidecarFixture({ SK_ORIGIN: 'https://public.example' });
 		const publicRoot = path.join(f.root, 'public');
-		mkdirSync(path.join(publicRoot, '_runtime'), { recursive: true });
-		writeFileSync(path.join(publicRoot, '_runtime/compat.php'), '<?php');
-		writeFileSync(path.join(publicRoot, 'index.php'), getPhpProxy(f.origin));
+		installProxy(publicRoot);
 		const phpOrigin = `http://127.0.0.1:${await port()}`;
 		await start(
 			f,
@@ -98,9 +106,7 @@ return Response.json({ url: request.url, address: options.getClientAddress(), bo
 	it('refuses Host-only origin on the PHP proxy when SK_ORIGIN is unset', async () => {
 		const f = await sidecarFixture({ SK_ORIGIN: 'https://public.example' });
 		const publicRoot = path.join(f.root, 'public');
-		mkdirSync(path.join(publicRoot, '_runtime'), { recursive: true });
-		writeFileSync(path.join(publicRoot, '_runtime/compat.php'), '<?php');
-		writeFileSync(path.join(publicRoot, 'index.php'), getPhpProxy(f.origin));
+		installProxy(publicRoot);
 		const phpOrigin = `http://127.0.0.1:${await port()}`;
 		await start(
 			f,
@@ -120,9 +126,7 @@ return Response.json({ url: request.url, address: options.getClientAddress(), bo
 	it('rejects cross-site state-changing origins on the PHP proxy before forwarding', async () => {
 		const f = await sidecarFixture({ SK_ORIGIN: 'https://public.example' });
 		const publicRoot = path.join(f.root, 'public');
-		mkdirSync(path.join(publicRoot, '_runtime'), { recursive: true });
-		writeFileSync(path.join(publicRoot, '_runtime/compat.php'), '<?php');
-		writeFileSync(path.join(publicRoot, 'index.php'), getPhpProxy(f.origin));
+		installProxy(publicRoot);
 		const phpOrigin = `http://127.0.0.1:${await port()}`;
 		await start(
 			f,

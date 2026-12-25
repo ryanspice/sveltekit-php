@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { getPhpRequestSecurity } from '../../adapter/src/runtime/php-templates';
+
+const RUNTIME = "require 'adapter/src/runtime/php/page.php';";
 
 function runSecurityProbe(source: string, env: NodeJS.ProcessEnv = {}) {
 	const result = spawnSync(
 		'php',
-		['-n', '-d', 'disable_functions=ctype_digit', '-r', getPhpRequestSecurity() + source],
+		['-n', '-d', 'disable_functions=ctype_digit', '-r', RUNTIME + source],
 		{
 			encoding: 'utf8',
 			env: { ...process.env, SK_BODY_SIZE_LIMIT: '', ...env }
@@ -71,49 +72,13 @@ echo 'body read';
 		}
 	);
 
-	it('defines each helper independently when one is pre-defined', () => {
-		const result = spawnSync(
-			'php',
-			[
-				'-n',
-				'-r',
-				'function sk_is_ascii_digits(string $value): bool { return true; }' +
-					getPhpRequestSecurity() +
-					`echo json_encode([
-  'predefined' => sk_is_ascii_digits('abc'),
-  'normalize' => function_exists('sk_normalize_origin'),
-  'trusted' => function_exists('sk_trust_proxy_headers'),
-  'request_origin' => function_exists('sk_request_origin'),
-  'client_address' => function_exists('sk_client_address'),
-  'read_body' => function_exists('sk_read_limited_body'),
-  'validate' => function_exists('sk_validate_action_origin'),
-]);`
-			],
-			{
-				encoding: 'utf8',
-				env: { ...process.env, SK_BODY_SIZE_LIMIT: '' }
-			}
-		);
-		expect(result.error).toBeUndefined();
-		expect(result.status, result.stderr || result.stdout).toBe(0);
-		expect(JSON.parse(result.stdout)).toEqual({
-			predefined: true,
-			normalize: true,
-			trusted: true,
-			request_origin: true,
-			client_address: true,
-			read_body: true,
-			validate: true
-		});
-	});
-
 	it('leaves safe-method action requests unaffected by the body limit', () => {
 		const safe = runSecurityProbe(
 			`
 $_SERVER['REQUEST_METHOD'] = 'GET';
 $_SERVER['CONTENT_LENGTH'] = '999999999';
-sk_validate_action_origin();
-echo 'passed';
+sk_page(['base' => '', 'depth' => 0, 'slash' => false]);
+exit('passed');
 `,
 			{ SK_ORIGIN: 'https://app.example' }
 		);
@@ -139,8 +104,8 @@ echo 'body read';
 $_SERVER['REQUEST_METHOD'] = 'POST';
 $_SERVER['HTTP_ORIGIN'] = 'https://app.example';
 $_SERVER['CONTENT_LENGTH'] = '999999999';
-sk_validate_action_origin();
-echo 'passed';
+sk_page(['base' => '', 'depth' => 0, 'slash' => false]);
+exit('passed');
 `,
 			{ SK_ORIGIN: 'https://app.example' }
 		);

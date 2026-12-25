@@ -1,397 +1,151 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
+import { afterEach, describe, expect, it } from 'vitest';
 import adapter from '../../adapter/src/index.ts';
-import { getHtaccess } from '../../adapter/src/runtime/htaccess-templates.ts';
-import { getRouterPhpStaticPhp } from '../../adapter/src/runtime/router/php-static.ts';
-import { getRouterSharedPhp } from '../../adapter/src/runtime/router/shared.ts';
-import type { Builder as AdapterBuilder } from '@sveltejs/kit';
+import { build, put } from '../helpers/php-site.ts';
+import { fixture } from '../helpers/runtime-security.ts';
 
-const fixtureRoot = path.resolve('tests/fixtures/assets-output');
-const fixtureClient = path.join(fixtureRoot, 'client');
-const fixturePrerendered = path.join(fixtureRoot, 'prerendered');
-const fixtureRoutes = path.join(fixtureRoot, 'app', 'src', 'routes');
+const files = { '+page.svelte': '' };
+const pages = { '/': { prerendered: ['/'] } };
+const SCRIPT = '_app/immutable/entry/start.js';
 
-function collectAssetFiles(dir: string, out: string[] = []) {
-	for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-		const full = path.join(dir, entry.name);
-		if (entry.isDirectory()) {
-			collectAssetFiles(full, out);
-		} else if (entry.isFile() && (full.endsWith('.js') || full.endsWith('.css'))) {
-			out.push(full);
-		}
-	}
-	return out;
-}
-
-function createBuilder(tempRoot: string) {
-	const outDir = path.join(tempRoot, 'out');
-	const assetsDir = path.join(tempRoot, 'assets');
-	const buildDir = path.join(tempRoot, '.svelte-kit');
-	const prerenderedPages = new Map([['/', { file: 'index.html' }]]);
-	const compressCalls: string[] = [];
-	const builder = {
-		log: {
-			minor: () => {},
-			warn: () => {},
-			error: () => {}
-		},
-		rimraf: (dir: string) => fs.rmSync(dir, { recursive: true, force: true }),
-		mkdirp: (dir: string) => fs.mkdirSync(dir, { recursive: true }),
-		getBuildDirectory: (name: string) => path.join(buildDir, name),
-		writeClient: (dest: string) => {
-			fs.mkdirSync(dest, { recursive: true });
-			fs.cpSync(fixtureClient, dest, { recursive: true });
-			return [];
-		},
-		writePrerendered: (dest: string) => {
-			fs.mkdirSync(dest, { recursive: true });
-			fs.cpSync(fixturePrerendered, dest, { recursive: true });
-		},
-		copy: (src: string, dest: string) => {
-			fs.mkdirSync(path.dirname(dest), { recursive: true });
-			fs.cpSync(src, dest, { recursive: true });
-		},
-		compress: (dest: string) => {
-			compressCalls.push(dest);
-			const targets = collectAssetFiles(dest);
-			if (!targets.length) return;
-			const target = targets[0];
-			const content = fs.readFileSync(target);
-			fs.writeFileSync(target + '.br', content);
-			fs.writeFileSync(target + '.gz', content);
-		},
-		writeServer: (dest: string) => {
-			fs.mkdirSync(dest, { recursive: true });
-			fs.writeFileSync(path.join(dest, 'index.js'), '');
-		},
-		generateManifest: () => '{}',
-		generateFallback: async (dest: string) => {
-			fs.mkdirSync(path.dirname(dest), { recursive: true });
-			fs.writeFileSync(dest, '<!doctype html><title>Fallback</title>');
-		},
-		config: {
-			kit: {
-				paths: {
-					base: '',
-					assets: ''
-				},
-				files: {
-					routes: fixtureRoutes
-				}
-			}
-		},
-		routes: [],
-		prerendered: {
-			pages: prerenderedPages
-		}
-	};
-	return { builder, outDir, assetsDir, compressCalls };
-}
-
-function createExternalTempRoot() {
-	return fs.mkdtempSync(path.join(path.dirname(process.cwd()), '.sk-php-external-'));
-}
-
-let tempRoot = '';
-
-beforeEach(() => {
-	tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sk-php-assets-'));
-});
-
+const previousRoots = process.env.SVELTEKIT_PHP_SAFE_EXTERNAL_ROOTS;
+let external = '';
 afterEach(() => {
-	if (tempRoot) {
-		fs.rmSync(tempRoot, { recursive: true, force: true });
-	}
+	if (previousRoots === undefined) delete process.env.SVELTEKIT_PHP_SAFE_EXTERNAL_ROOTS;
+	else process.env.SVELTEKIT_PHP_SAFE_EXTERNAL_ROOTS = previousRoots;
+	if (external) fs.rmSync(external, { recursive: true, force: true });
+	external = '';
 });
 
-describe('assets output in js-ssr', () => {
-	it('writes client assets into outDir when assetsDir differs', async () => {
-		const { builder, outDir, assetsDir } = createBuilder(tempRoot);
-		const instance = adapter({
-			mode: 'js-ssr',
-			out: outDir,
-			assets: assetsDir,
-			precompress: false,
-			strict: false
-		});
-		await instance.adapt(builder as unknown as AdapterBuilder);
-		const assetPath = path.join(outDir, '_app', 'immutable', 'entry', 'app.js');
-		expect(fs.existsSync(assetPath)).toBe(true);
-		expect(fs.existsSync(path.join(`${outDir}-server`, 'handler.mjs'))).toBe(true);
-		expect(fs.existsSync(path.join(outDir, 'server'))).toBe(false);
+describe('the directories of a build', () => {
+	it('are emptied first, so that nothing stays from the last build', async () => {
+		const { root } = fixture();
+		const [out, assets] = ['out', 'assets'].map((name) => path.join(root, name));
+		put(out, 'old/index.php', 'old');
+		put(assets, 'old.js', 'old');
+		const { has } = await build(files, pages, { out, assets, mode: 'js-ssr' });
+		expect(has('old')).toBe(false);
+		expect(fs.existsSync(path.join(assets, 'old.js'))).toBe(false);
+		expect(has('index.php')).toBe(true);
+		// The app for Node is private, and stays out of the public files.
+		expect(has('server')).toBe(false);
+		put(`${out}-server`, 'old.js', 'old');
+		await build(files, pages, { out, assets, mode: 'js-ssr' });
+		expect(fs.existsSync(`${out}-server/handler.mjs`)).toBe(true);
+		expect(fs.existsSync(`${out}-server/old.js`)).toBe(false);
 	});
 
-	it('rejects public/private output overlap before cleaning any existing files', async () => {
-		const { builder, outDir } = createBuilder(tempRoot);
-		const privateDir = `${outDir}-server`;
-		fs.mkdirSync(privateDir, { recursive: true });
-		fs.writeFileSync(path.join(privateDir, 'preserve.txt'), 'EXISTING');
-		for (const assets of [privateDir, path.join(privateDir, 'public'), tempRoot]) {
-			await expect(
-				adapter({ mode: 'js-ssr', out: outDir, assets }).adapt(builder as unknown as AdapterBuilder)
-			).rejects.toThrow('private server output must not overlap public assets');
-			expect(fs.readFileSync(path.join(privateDir, 'preserve.txt'), 'utf8')).toBe('EXISTING');
+	it('get the files of the client where PHP and Apache look for them', async () => {
+		const { root } = fixture();
+		const assets = path.join(root, 'assets');
+		const ssr = await build(files, pages, { assets, mode: 'js-ssr' });
+		expect(ssr.has(SCRIPT)).toBe(true);
+		expect(fs.existsSync(path.join(assets, SCRIPT))).toBe(true);
+		// The option can also name the server that the app loads its files from.
+		const cdn = await build(files, pages, { assets: 'https://cdn.example.test/assets' });
+		expect(cdn.has(SCRIPT)).toBe(true);
+	});
+
+	it('are both compressed, when there are two', async () => {
+		const { root } = fixture();
+		const assets = path.join(root, 'assets');
+		const compressed = async (precompress: boolean) =>
+			(await build(files, pages, { assets, precompress })).calls.filter((call) =>
+				call.startsWith('compress')
+			);
+		expect(await compressed(false)).toEqual([]);
+		expect(await compressed(true)).toEqual(['compress out', 'compress assets']);
+	});
+});
+
+describe('directories that a build must not empty', () => {
+	it('keep their files', async () => {
+		const { root } = fixture();
+		const out = path.join(root, 'out');
+		const server = `${out}-server`;
+		put(server, 'preserve.txt', 'EXISTING');
+		put(out, 'site.txt', 'SITE');
+		const attempt = (assets: string) => build(files, pages, { mode: 'js-ssr', out, assets });
+		for (const assets of [server, path.join(server, 'public'), root]) {
+			await expect(attempt(assets), assets).rejects.toThrow(
+				'private server output must not overlap public assets'
+			);
 		}
-	});
-	it('never cleans an existing unowned private-output sibling', async () => {
-		const { builder, outDir, assetsDir } = createBuilder(tempRoot);
-		const privateDir = `${outDir}-server`;
-		fs.mkdirSync(privateDir);
-		fs.writeFileSync(path.join(privateDir, 'preserve.txt'), 'EXISTING');
-		await expect(
-			adapter({ mode: 'js-ssr', out: outDir, assets: assetsDir }).adapt(
-				builder as unknown as AdapterBuilder
-			)
-		).rejects.toThrow('refusing to clean an unowned private server directory');
-		expect(fs.readFileSync(path.join(privateDir, 'preserve.txt'), 'utf8')).toBe('EXISTING');
+		// Somebody else could have made this one.
+		await expect(attempt(path.join(root, 'assets'))).rejects.toThrow(
+			'refusing to clean an unowned private server directory'
+		);
+		expect(fs.readFileSync(path.join(server, 'preserve.txt'), 'utf8')).toBe('EXISTING');
+		expect(fs.readFileSync(path.join(out, 'site.txt'), 'utf8')).toBe('SITE');
 	});
 
-	it('writes precompressed assets into outDir when enabled', async () => {
-		const { builder, outDir, assetsDir } = createBuilder(tempRoot);
-		const instance = adapter({
-			mode: 'js-ssr',
-			out: outDir,
-			assets: assetsDir,
-			precompress: true,
-			strict: false
-		});
-		await instance.adapt(builder as unknown as AdapterBuilder);
-		const target = collectAssetFiles(outDir)[0];
-		expect(target).toBeTruthy();
-		expect(fs.existsSync(target + '.br')).toBe(true);
-		expect(fs.existsSync(target + '.gz')).toBe(true);
-	});
-
-	it('rejects unsafe build targets before cleanup', async () => {
-		const { builder, assetsDir } = createBuilder(tempRoot);
-		const instance = adapter({
-			mode: 'js-ssr',
-			out: process.cwd(),
-			assets: assetsDir,
-			strict: false
-		});
-
-		await expect(instance.adapt(builder as unknown as AdapterBuilder)).rejects.toThrow(
+	it('are the project, and all that is outside of it and not named', async () => {
+		await expect(build(files, pages, { out: process.cwd() })).rejects.toThrow(
 			/Unsafe build target for out/
 		);
-	});
-
-	it('rejects unconfigured external build roots before cleanup', async () => {
-		const externalRoot = createExternalTempRoot();
-		const previousSafeRoots = process.env.SVELTEKIT_PHP_SAFE_EXTERNAL_ROOTS;
+		external = fs.mkdtempSync(path.join(path.dirname(process.cwd()), '.sk-php-external-'));
+		const out = path.join(external, 'sites', 'example.com', 'build');
 		delete process.env.SVELTEKIT_PHP_SAFE_EXTERNAL_ROOTS;
+		await expect(build(files, pages, { out })).rejects.toThrow(/Unsafe build target for out/);
+		process.env.SVELTEKIT_PHP_SAFE_EXTERNAL_ROOTS = external;
+		expect((await build(files, pages, { out })).has('index.php')).toBe(true);
+	});
 
-		try {
-			const { builder, assetsDir } = createBuilder(tempRoot);
-			const instance = adapter({
-				mode: 'js-ssr',
-				out: path.join(externalRoot, 'sites', 'ryanspice.com', 'build'),
-				assets: assetsDir,
-				strict: false
-			});
+	it('are left alone when the app has a mistake in it', async () => {
+		const { root } = fixture();
+		const out = path.join(root, 'out');
+		put(out, 'index.php', 'the last good build');
+		const broken = { ...files, 'api/+server.php': '<?php function Get() {}' };
+		await expect(build(broken, pages, { out })).rejects.toThrow('Unsupported PHP handler export');
+		await expect(
+			build({ ...files, '_app/+server.php': '<?php function GET() {}' }, pages, { out })
+		).rejects.toThrow('reserved route collision');
+		expect(fs.readFileSync(path.join(out, 'index.php'), 'utf8')).toBe('the last good build');
+	});
+});
 
-			await expect(instance.adapt(builder as unknown as AdapterBuilder)).rejects.toThrow(
-				/Unsafe build target for out/
+describe('a build that belongs to another site', () => {
+	it('is stopped by what its files must and must not contain', async () => {
+		const identity = (required: string[], forbidden: string[]) =>
+			build(
+				files,
+				{ '/': { prerendered: ['/'], body: '<i class="skin--a">' } },
+				{
+					buildIdentity: { name: 'skin', required, forbidden }
+				}
 			);
-		} finally {
-			if (previousSafeRoots === undefined) {
-				delete process.env.SVELTEKIT_PHP_SAFE_EXTERNAL_ROOTS;
-			} else {
-				process.env.SVELTEKIT_PHP_SAFE_EXTERNAL_ROOTS = previousSafeRoots;
-			}
-			fs.rmSync(externalRoot, { recursive: true, force: true });
-		}
-	});
-
-	it('allows configured external build roots', async () => {
-		const externalRoot = createExternalTempRoot();
-		const runtimeRoot = path.join(externalRoot, '.runtime');
-		const previousSafeRoots = process.env.SVELTEKIT_PHP_SAFE_EXTERNAL_ROOTS;
-		process.env.SVELTEKIT_PHP_SAFE_EXTERNAL_ROOTS = runtimeRoot;
-
-		try {
-			const { builder } = createBuilder(tempRoot);
-			const outDir = path.join(runtimeRoot, 'sites', 'ryanspice.com', 'build');
-			const instance = adapter({
-				mode: 'js-ssr',
-				out: outDir,
-				assets: outDir,
-				precompress: false,
-				strict: false
-			});
-
-			await instance.adapt(builder as unknown as AdapterBuilder);
-			expect(fs.existsSync(path.join(outDir, '_app', 'immutable', 'entry', 'app.js'))).toBe(true);
-		} finally {
-			if (previousSafeRoots === undefined) {
-				delete process.env.SVELTEKIT_PHP_SAFE_EXTERNAL_ROOTS;
-			} else {
-				process.env.SVELTEKIT_PHP_SAFE_EXTERNAL_ROOTS = previousSafeRoots;
-			}
-			fs.rmSync(externalRoot, { recursive: true, force: true });
-		}
-	});
-
-	it('treats URL assets as non-filesystem targets', async () => {
-		const { builder, outDir } = createBuilder(tempRoot);
-		const instance = adapter({
-			mode: 'js-ssr',
-			out: outDir,
-			assets: 'https://cdn.example.test/assets',
-			precompress: false,
-			strict: false
-		});
-
-		await instance.adapt(builder as unknown as AdapterBuilder);
-		expect(fs.existsSync(path.join(outDir, '_app', 'immutable', 'entry', 'app.js'))).toBe(true);
-	});
-
-	it('fails fast when generated output violates a build identity contract', async () => {
-		const { builder, outDir } = createBuilder(tempRoot);
-		const instance = adapter({
+		await expect(identity(['skin--b'], [])).rejects.toThrow(
+			'Build identity contract "skin" failed'
+		);
+		await expect(identity([], ['skin--a'])).rejects.toThrow(
+			'Build identity contract "skin" failed'
+		);
+		const { read } = await identity(['skin--a'], ['skin--b']);
+		expect(JSON.parse(read('_runtime/build-stamp.json'))).toMatchObject({
 			mode: 'php-static',
-			out: outDir,
-			assets: outDir,
-			strict: false,
-			buildIdentity: {
-				name: 'canopy-static-skin',
-				required: ['site-shell--canopy'],
-				forbidden: ['site-shell--ryan']
-			}
+			buildIdentity: { name: 'skin', requiredMarkers: ['skin--a'], forbiddenMarkers: ['skin--b'] }
 		});
-
-		await expect(instance.adapt(builder as unknown as AdapterBuilder)).rejects.toThrow(
-			/Build identity contract "canopy-static-skin" failed/
-		);
 	});
 });
 
-describe('assets output in php-static', () => {
-	it('does not precompress either output when disabled', async () => {
-		const { builder, outDir, assetsDir, compressCalls } = createBuilder(tempRoot);
-		await adapter({ mode: 'php-static', out: outDir, assets: assetsDir, precompress: false }).adapt(
-			builder as unknown as AdapterBuilder
+describe('what the adapter tells SvelteKit', () => {
+	it('has its name, what it supports, and a platform for development', async () => {
+		const php = adapter();
+		const node = adapter({ mode: 'js-ssr' });
+		expect(php.name).toBe('sveltekit-php');
+		const route = { route: { id: '/' }, config: {} } as never;
+		expect(() => php.supports!.read!(route)).toThrow(
+			'$app/server read is not supported in php-static'
 		);
-		expect(compressCalls).toEqual([]);
-	});
-
-	it('precompresses separate route and asset outputs when enabled', async () => {
-		const { builder, outDir, assetsDir, compressCalls } = createBuilder(tempRoot);
-		await adapter({ mode: 'php-static', out: outDir, assets: assetsDir, precompress: true }).adapt(
-			builder as unknown as AdapterBuilder
+		expect(node.supports!.read!(route)).toBe(true);
+		expect(() => php.supports!.instrumentation!()).toThrow(
+			'instrumentation.server.js is not supported'
 		);
-		expect(compressCalls).toEqual([outDir, assetsDir]);
-	});
-
-	it('creates parent directories for a nested fallback path', async () => {
-		const { builder, outDir, assetsDir } = createBuilder(tempRoot);
-		await adapter({
-			mode: 'php-static',
-			out: outDir,
-			assets: assetsDir,
-			fallback: 'errors/200.html'
-		}).adapt(builder as unknown as AdapterBuilder);
-		expect(fs.existsSync(path.join(outDir, 'errors', '200.html'))).toBe(true);
-	});
-});
-
-describe('htaccess precompress rules', () => {
-	it('excludes __data.json and __action and sets cache control', () => {
-		const htaccess = getHtaccess('js-ssr', '/base', true);
-		expect(htaccess).toContain('RewriteCond %{REQUEST_URI} !/__data\\.json$ [NC]');
-		expect(htaccess).toContain('RewriteCond %{REQUEST_URI} !/__action$ [NC]');
-		expect(htaccess).toContain(
-			'Header set Cache-Control "public, max-age=31536000, immutable" env=SK_ASSET'
-		);
-		expect(htaccess).toContain('Header set Cache-Control "no-store" env=SK_DATA');
-		expect(htaccess).toContain('Header set Cache-Control "no-store" env=SK_ACTION');
-	});
-
-	it('emits trailing slash redirects when requested', () => {
-		const htaccess = getHtaccess('php-static', '', false, 'router.php', 'always');
-		expect(htaccess).toContain('# trailingSlash: always');
-		expect(htaccess).toContain('RewriteCond %{REQUEST_URI} !/$');
-		expect(htaccess).toContain('RewriteRule ^(.*[^/])$ /$1/ [L,R=308]');
-	});
-});
-
-describe('runtime hardening templates', () => {
-	it('gates router logging and avoids filesystem router logs', () => {
-		const router = getRouterSharedPhp('');
-		expect(router).toContain('function router_debug_enabled');
-		expect(router).toContain("file_put_contents('php://stderr'");
-		expect(router).not.toContain('../router.log');
-	});
-
-	it('generates safe router path helpers and traversal rejection', () => {
-		const shared = getRouterSharedPhp('');
-		const phpStatic = getRouterPhpStaticPhp(true, '200.html');
-		expect(shared).toContain('function router_has_bad_path');
-		expect(shared).toContain('function router_safe_path');
-		expect(shared).toContain('Bad Request');
-		expect(phpStatic).toContain('router_safe_path($root');
-		expect(phpStatic).toContain('router_send_file');
-	});
-
-	it('documents sk_fetch timeout support in generated compat code', () => {
-		const compat = fs.readFileSync(path.resolve('adapter/src/runtime/php-compat.php'), 'utf8');
-		expect(compat).toContain('SK_FETCH_TIMEOUT_MS');
-		expect(compat).toContain('$timeoutMs =');
-		expect(compat).toContain("'timeout' => $timeoutMs / 1000");
-		expect(compat).toContain('sk_fetch_with_curl');
-		expect(compat).toContain('allow_url_fopen is disabled and the curl extension is unavailable');
-		expect(compat).toContain('x-sveltekit-php-fetch-error');
-	});
-
-	it('documents action raw-body fallback and serializer cycle guards in generated templates', () => {
-		const templates = fs.readFileSync(path.resolve('adapter/src/runtime/php-templates.ts'), 'utf8');
-		expect(templates).toContain('sk_action_parse_body');
-		expect(templates).toContain(
-			"file_get_contents('php://input', false, null, 0, (int)$limit + 1)"
-		);
-		expect(templates).toContain("'rawBody' => sk_action_raw_body()");
-		expect(templates).toContain('Possible cyclic or too-deep JSON value');
-		expect(templates).toContain('Cannot serialize cyclic object graph');
-	});
-
-	it('keeps generated PHP exception details out of client responses', () => {
-		const phpTemplates = fs.readFileSync(
-			path.resolve('adapter/src/runtime/php-templates.ts'),
-			'utf8'
-		);
-		const jsSsrTemplates = fs.readFileSync(
-			path.resolve('adapter/src/runtime/js-ssr-templates.ts'),
-			'utf8'
-		);
-
-		expect(phpTemplates).toContain(
-			"error_log('[sveltekit-php] action error: ' . $e->getMessage());"
-		);
-		expect(phpTemplates).toContain(
-			"error_log('[sveltekit-php] endpoint error: ' . $e->getMessage());"
-		);
-		expect(phpTemplates).toContain("['message' => 'Internal Server Error']");
-		expect(phpTemplates).toContain("echo 'Internal Server Error';");
-		expect(phpTemplates).not.toContain('Internal Server Error:');
-		expect(phpTemplates).not.toContain('$e -> getMessage()');
-
-		expect(jsSsrTemplates).toContain(
-			"error_log('[sveltekit-php] endpoint error: ' . $e->getMessage());"
-		);
-		expect(jsSsrTemplates).toContain("echo 'Internal Server Error';");
-		expect(jsSsrTemplates).not.toContain('Internal Server Error:');
-	});
-
-	it('does not treat Svelte rest params as literal traversal in reserved route checks', () => {
-		const adapterSource = fs.readFileSync(path.resolve('adapter/src/index.ts'), 'utf8');
-		const guardsSource = fs.readFileSync(path.resolve('adapter/src/utils/guards.ts'), 'utf8');
-		const combined = `${adapterSource}\n${guardsSource}`;
-
-		expect(combined).toContain('function isRouteParamSegment');
-		expect(combined).toContain(
-			"segments.some((segment) => !isRouteParamSegment(segment) && segment.includes('..'))"
-		);
+		expect(node.supports!.instrumentation!()).toBe(true);
+		const { platform } = await node.emulate!();
+		expect(await platform!({ config: {}, prerender: true })).toMatchObject({
+			php: { adapter: 'sveltekit-php', mode: 'js-ssr', prerendering: true }
+		});
 	});
 });

@@ -1,156 +1,43 @@
 import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
-import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { unflatten } from 'devalue';
-import type { Builder } from '@sveltejs/kit';
-import adapter from '../../adapter/src/index.ts';
-import { compareRouteIds, compilePhpRouteMatcher } from '../../adapter/src/utils/routing.ts';
-import { fixture, port, start } from '../helpers/runtime-security';
-
-const kitSort = path.resolve(
-	'node_modules/@sveltejs/kit/src/core/sync/create_manifest_data/sort.js'
-);
-const { sort_routes } = await import(pathToFileURL(kitSort).href);
-
-type Page = {
-	/** Addresses to prerender. A route without any is rendered on request. */
-	prerendered?: string[];
-	/** The node IDs Kit writes into the HTML, and the page data it writes next to it. */
-	ids?: number[];
-	nodes?: unknown[];
-};
+import { compareRouteIds } from '../../adapter/src/utils/routing.ts';
+import { build, serve, sort_routes } from '../helpers/php-site.ts';
 
 const load = (result: string) =>
 	`<?php\nfunction load(array $event): array { return ${result}; }\n`;
 const endpoint = (name: string) =>
 	`<?php\nfunction GET(array $event): array { return ['body' => ['${name}' => $event['params']]]; }\nfunction POST(array $event): array { return ['status' => 201, 'body' => ['posted' => $event['params']]]; }\n`;
 
-function put(root: string, name: string, text: string) {
-	const file = path.join(root, name);
-	fs.mkdirSync(path.dirname(file), { recursive: true });
-	fs.writeFileSync(file, text);
-}
-
-/** Build route files, with `pages` as the routes Kit knows about, and serve the result with PHP. */
-async function serve(
-	files: Record<string, string>,
-	pages: Record<string, Page>,
-	{
-		base = '',
-		strict = true,
-		fallback = '200.html' as string | false,
-		mode = 'php-static' as 'php-static' | 'js-ssr'
-	} = {}
-) {
-	const owned = fixture();
-	const out = path.join(owned.root, 'out');
-	const routes = path.join(owned.root, 'routes');
-	const warnings: string[] = [];
-	for (const [name, text] of Object.entries(files)) put(routes, name, text);
-	const prerendered = Object.entries(pages).flatMap(([id, page]) =>
-		(page.prerendered ?? []).map((address) => ({ id, address, ...page }))
-	);
-	const fileOf = (address: string) => (address === '/' ? 'index' : address.slice(1)) + '.html';
-	const builder = {
-		log: { minor() {}, warn: (message: string) => warnings.push(message), error() {} },
-		rimraf: (dir: string) => fs.rmSync(dir, { recursive: true, force: true }),
-		mkdirp: (dir: string) => fs.mkdirSync(dir, { recursive: true }),
-		getBuildDirectory: (name: string) => path.join(owned.root, '.svelte-kit', name),
-		writeClient: () => [],
-		writePrerendered(dest: string) {
-			for (const { id, address, ids = [0, 1], nodes } of prerendered) {
-				const options = `{ node_ids: [${ids}], data: [${ids.map(() => 'null')}], form: null, error: null }`;
-				const html = `<!doctype html><body><h1>${id}</h1><script>kit.start(app, element, ${options});</script></body>`;
-				put(dest, fileOf(address), html);
-				if (nodes) put(dest, `${address}/__data.json`, JSON.stringify({ type: 'data', nodes }));
-			}
-		},
-		generateFallback: (dest: string) => fs.writeFileSync(dest, '<h1>app shell</h1>'),
-		copy(src: string, dest: string) {
-			fs.mkdirSync(path.dirname(dest), { recursive: true });
-			fs.cpSync(src, dest, { recursive: true });
-		},
-		compress() {},
-		generateManifest: () => '{}',
-		writeServer: (dest: string) => put(dest, 'index.js', ''),
-		config: { paths: { base, assets: '' }, files: { routes } },
-		routes: sort_routes(Object.keys(pages).map((id) => ({ id }))).map(({ id }: { id: string }) => ({
-			id,
-			pattern: new RegExp(compilePhpRouteMatcher(id).phpRegex.slice(1, -1)),
-			prerender: Boolean(pages[id].prerendered) && (id.includes('[') ? 'auto' : true)
-		})),
-		prerendered: {
-			pages: new Map(prerendered.map(({ address }) => [base + address, { file: fileOf(address) }]))
-		}
-	};
-	await adapter({ mode, out, assets: out, basePath: base, strict, fallback }).adapt(
-		builder as unknown as Builder
-	);
-
-	const origin = 'http://127.0.0.1:' + (await port());
-	await start(
-		owned,
-		'php',
-		['-n', '-S', origin.slice(7), '-t', out, path.join(out, 'router.php')],
-		origin,
-		{ SK_BASE_PATH: base, SK_ORIGIN: origin }
-	);
-	const ask = async (address: string, init: RequestInit = {}) => {
-		const response = await fetch(origin + base + address, { redirect: 'manual', ...init });
-		return {
-			status: response.status,
-			location: response.headers.get('location'),
-			text: await response.text()
-		};
-	};
-	return {
-		origin,
-		warnings,
-		ask,
-		json: async (address: string, init?: RequestInit) =>
-			JSON.parse((await ask(address, init)).text),
-		heading: async (address: string) => /<h1>(.*?)<\/h1>/.exec((await ask(address)).text)?.[1],
-		/** What Kit's client receives when it navigates to a page. */
-		data: async (address: string) => {
-			const [file, query = ''] = address.split('?');
-			const { status, text } = await ask(`${file}/__data.json?${query}`);
-			if (status !== 200) return status;
-			return JSON.parse(text).nodes.map((node: { data: unknown[] } | null) =>
-				node ? unflatten(node.data as number[]) : null
-			);
-		},
-		/** The data inside a page's HTML, one entry for each of its node IDs. */
-		inline: async (address: string) =>
-			JSON.parse(/const d = (.*?); return d;/.exec((await ask(address)).text)![1]).map(
-				(node: { data: unknown } | null) => node?.data ?? null
-			)
-	};
-}
-
 describe.each(['', '/sites/demo'])('PHP routes with parameters, base path "%s"', (base) => {
 	it('keeps redirects on this site', async () => {
-		const { ask } = await serve(
-			{ '[...path]/+page.svelte': '', '[...path]/+page.server.php': load("['any' => true]") },
+		const { ask, origin } = await serve(
+			{
+				'[...path]/+page.svelte': '',
+				'[...path]/+page.js': "export const trailingSlash = 'always';",
+				'[...path]/+page.server.php': load("['any' => true]")
+			},
 			{ '/[...path]': {} },
 			{ base }
 		);
+		// The slash at the end is the only thing the adapter itself adds to an address.
 		for (const address of [
-			'/%5Cevil.example/',
-			'/%2Fevil.example/',
-			'/%2F%2Fevil.example/',
-			'/%5C%5Cevil.example/%5C/'
+			'/%5Cevil.example',
+			'/%2Fevil.example',
+			'/%2F%2Fevil.example',
+			'//evil.example',
+			'/\\evil.example'
 		]) {
-			expect(await ask(address), address).toMatchObject({
-				status: 308,
-				location: `${base}/evil.example`
-			});
+			const { status, location } = await ask(address);
+			expect(status, address).toBe(308);
+			expect(location, address).toMatch(/evil\.example\/$/);
+			expect(new URL(location!, origin).origin, address).toBe(origin);
 		}
 		expect((await ask('/_app/immutable/gone.js')).status).toBe(404);
 	});
 
 	it('runs PHP endpoints with parameters, groups and escapes, most specific first', async () => {
-		const { ask, json, heading } = await serve(
+		const { ask, json, heading, submit } = await serve(
 			{
 				'api/items/[id]/+server.php': endpoint('item'),
 				'api/items/new/+server.php': endpoint('new'),
@@ -164,12 +51,13 @@ describe.each(['', '/sites/demo'])('PHP routes with parameters, base path "%s"',
 				'api/[...rest]/+page.server.php': load('[]')
 			},
 			{ '/api/items/help': {}, '/api/[...rest]': {} },
-			{ base }
+			{ base, fallback: true }
 		);
 		expect(await json('/api/items/42')).toEqual({ item: { id: '42' } });
 		expect(await json('/api/items/a%20b/')).toEqual({ item: { id: 'a b' } });
+		expect(await json('/api/items/a%2Fb')).toEqual({ item: { id: 'a/b' } });
 		expect(await json('/api/items/new/')).toEqual({ new: [] });
-		expect((await ask('/api/items/new')).location).toBe(`${base}/api/items/new/`);
+		expect(await json('/api/items/new')).toEqual({ new: [] });
 		expect(await json('/api/who')).toEqual({ who: [] });
 		expect(await json('/api/files/a/b.json')).toEqual({ file: { file: 'a/b.json' } });
 		expect(await json('/api/report-7.pdf')).toEqual({ report: { id: '7' } });
@@ -177,9 +65,10 @@ describe.each(['', '/sites/demo'])('PHP routes with parameters, base path "%s"',
 		expect(await json('/api/:status/db')).toEqual({ status: { name: 'db' } });
 		expect(await heading('/api/items/help')).toBe('app shell');
 
-		const { origin } = await serve({ 'a/[b]/+server.php': endpoint('b') }, {}, { base });
-		const posted = await fetch(`${origin}${base}/a/1`, { method: 'POST', body: '{}' });
-		expect([posted.status, await posted.json()]).toEqual([201, { posted: { b: '1' } }]);
+		const posted = await submit('/api/items/1');
+		expect([posted.status, JSON.parse(posted.text)]).toEqual([201, { posted: { id: '1' } }]);
+		// A folder without a slash at the end of its address must not lose the body of a request.
+		expect((await submit('/api/items/new')).status).toBe(201);
 		expect((await ask('/api/items/42', { method: 'DELETE' })).status).toBe(405);
 	});
 
@@ -188,7 +77,7 @@ describe.each(['', '/sites/demo'])('PHP routes with parameters, base path "%s"',
 function load(array $event): array { return ['slug' => $event['params']['slug']]; }
 function action_default(array $event): array { return ['type' => 'success', 'data' => $event['params']]; }
 `;
-		const { ask, data, heading, origin } = await serve(
+		const { ask, data, heading, submit } = await serve(
 			{
 				'blog/+layout.svelte': '',
 				'blog/[slug]/+page.svelte': '',
@@ -206,7 +95,7 @@ function action_default(array $event): array { return ['type' => 'success', 'dat
 				'/tags/[tag]': { prerendered: ['/tags/one'] },
 				'/[section]/[item]': {}
 			},
-			{ base }
+			{ base, fallback: true }
 		);
 		expect(await data('/blog/hello')).toEqual([null, null, { slug: 'hello' }]);
 		expect(await data('/tags/one')).toEqual([null, { tag: 'one' }]);
@@ -215,28 +104,53 @@ function action_default(array $event): array { return ['type' => 'success', 'dat
 		expect(await data('/blog/drafts')).toBe(404);
 		expect(await data('/nothing')).toBe(404);
 
-		for (const address of ['/blog/hello', '/blog/hello/__action']) {
-			const headers = { origin, 'x-sveltekit-action': 'true' };
-			const { status, text } = await ask(address, { method: 'POST', headers, body: '' });
-			const result = JSON.parse(text);
-			expect([status, unflatten(JSON.parse(result.data))], address).toEqual([
-				200,
-				{ slug: 'hello' }
-			]);
-		}
+		const { status, text } = await submit('/blog/hello', {}, { enhance: true });
+		expect([status, unflatten(JSON.parse(JSON.parse(text).data))]).toEqual([
+			200,
+			{ slug: 'hello' }
+		]);
 
 		// Each address shows its own page. The home page cannot stand in for another route.
 		expect(await heading('/')).toBe('/');
 		expect(await heading('/tags/one')).toBe('/tags/[tag]');
 		expect(await heading('/tags/two')).toBe('app shell');
 		expect(await heading('/blog/drafts')).toBe('app shell');
-		expect((await ask('/blog/hello/')).location).toBe(`${base}/blog/hello`);
+		// The extra slash shows the same page, and names the address that counts.
+		const { headers, ...slashed } = await ask('/blog/hello/');
+		expect(slashed).toMatchObject({ status: 200, location: null });
+		expect(headers.get('link')).toMatch(new RegExp(`${base}/blog/hello>; rel="canonical"$`));
+	});
+
+	it('gives every address of an optional parameter its own data', async () => {
+		const { data, inline } = await serve(
+			{
+				'+layout.svelte': '',
+				'[[lang]]/news/[[page]]/+page.svelte': '',
+				'[[lang]]/news/[[page]]/+page.server.php': load("$event['params']")
+			},
+			{
+				'/[[lang]]/news/[[page]]': {
+					prerendered: ['/news', '/news/2', '/de/news'],
+					nodes: [{ root: 'node' }, null]
+				}
+			},
+			{ base }
+		);
+		for (const [address, params] of [
+			['/news', []],
+			['/news/2', { page: '2' }],
+			['/de/news', { lang: 'de' }]
+		] as const) {
+			expect(await inline(address), address).toEqual([{ root: 'node' }, params]);
+			expect(await data(address), address).toEqual([{ root: 'node' }, params]);
+		}
+		// SvelteKit did not render this one, and its JavaScript does not run on the host.
+		expect(await data('/de/news/3')).toEqual([null, { lang: 'de', page: '3' }]);
 	});
 
 	it('gives layout data the positions Kit uses', async () => {
 		const layout = (name: string) => load(`['layout' => '${name}']`);
 		const page = load("['parent' => $event['parentdata']]");
-		const table = (key: string, value: string) => ({ type: 'data', data: [{ [key]: 1 }, value] });
 		const { data, inline } = await serve(
 			{
 				'gap/deep/+layout.svelte': '',
@@ -262,14 +176,13 @@ function action_default(array $event): array { return ['type' => 'success', 'dat
 				'(app)/team/[id]/+page.server.php': page
 			},
 			{
-				'/gap/deep': { prerendered: ['/gap/deep'], ids: [0, 2, 3] },
-				'/error/deep': { prerendered: ['/error/deep'], ids: [0, 5, 6] },
+				'/gap/deep': { prerendered: ['/gap/deep'], nodes: [null, null, null] },
+				'/error/deep': { prerendered: ['/error/deep'], nodes: [null, 'empty', null, null] },
 				'/kit/deep': {
 					prerendered: ['/kit/deep'],
-					ids: [0, 8, 9],
-					nodes: [null, null, table('layout', 'kit'), table('page', 'kit')]
+					nodes: [null, 'empty', { layout: 'kit' }, { page: 'kit' }]
 				},
-				'/(app)/login': { prerendered: ['/login'], ids: [0, 10] },
+				'/(app)/login': { prerendered: ['/login'], nodes: [null, null] },
 				'/(app)/login/[token]': {},
 				'/(app)/team/[id]': {}
 			},
@@ -284,7 +197,7 @@ function action_default(array $event): array { return ['type' => 'success', 'dat
 		expect(await data('/kit/deep')).toEqual([null, null, { layout: 'kit' }, { page: 'kit' }]);
 		expect(await inline('/kit/deep')).toEqual([null, { layout: 'kit' }, { page: 'kit' }]);
 		// `+page@.svelte` leaves the layout out of the page, but its PHP load still runs first.
-		expect(await inline('/login/')).toEqual([null, { parent: { layout: 'app' } }]);
+		expect(await inline('/login')).toEqual([null, { parent: { layout: 'app' } }]);
 		expect(await data('/login/abc')).toEqual([null, { parent: { layout: 'app' } }]);
 		expect(await data('/team/1')).toEqual([null, ...below('app')]);
 	});
@@ -312,10 +225,15 @@ function load(array $event): array {
 		);
 		for (const address of ['/staff/area', '/staff/7']) {
 			expect((await ask(address)).status, address).toBe(403);
-			expect(await data(address), address).toBe(403);
+			// SvelteKit sends the error in place of the data of the part that it belongs to.
+			expect(await data(address), address).toEqual([
+				null,
+				{ type: 'error', status: 403, error: { status: 403, message: 'closed' } }
+			]);
 			expect(await data(address + '?key=open')).toEqual([null, { parent: { guard: 'passed' } }]);
 		}
 		expect(await ask('/moved/7')).toMatchObject({ status: 303, location: '/staff/7' });
+		expect(await data('/moved/7')).toEqual({ type: 'redirect', status: 303, location: '/staff/7' });
 		expect(warnings.filter((text) => text.includes('/staff/+layout.server.php'))).toHaveLength(1);
 	});
 });
@@ -340,6 +258,22 @@ function POST($event) { return ['body' => 'function']; }
 		expect(await json('/api/client/')).toEqual(['method', 'function']);
 	});
 
+	it('answers with PHP endpoints that have parameters, and leaves the rest to Node', async () => {
+		const { json } = await serve(
+			{
+				'api/items/[id]/+server.php': endpoint('item'),
+				'api/items/new/+server.ts': '',
+				'[slug]/+page.svelte': ''
+			},
+			{ '/api/items/new': {}, '/[slug]': {} },
+			{ mode: 'js-ssr' }
+		);
+		expect(await json('/api/items/42')).toEqual({ item: { id: '42' } });
+		expect(await json('/api/items/new?a=1')).toMatchObject({ node: '/api/items/new?a=1' });
+		expect(await json('/about')).toMatchObject({ node: '/about' });
+		expect(await json('/')).toMatchObject({ node: '/' });
+	});
+
 	it('does not warn about PHP layout data, which only php-static sends', async () => {
 		const files = {
 			'staff/+layout.server.php': load("['guard' => 'passed']"),
@@ -349,8 +283,8 @@ function POST($event) { return ['body' => 'function']; }
 		const routes = { '/staff/area': { prerendered: ['/staff/area'] } };
 		const about = (warnings: string[]) =>
 			warnings.filter((text) => text.includes('does not receive'));
-		expect(about((await serve(files, routes)).warnings)).toHaveLength(1);
-		expect(about((await serve(files, routes, { mode: 'js-ssr' })).warnings)).toEqual([]);
+		expect(about((await build(files, routes)).warnings)).toHaveLength(1);
+		expect(about((await build(files, routes, { mode: 'js-ssr' })).warnings)).toEqual([]);
 	});
 });
 
@@ -369,10 +303,14 @@ describe('documentation', () => {
 			'api/hello/+server.php',
 			'contact/+page.server.php'
 		]);
-		const { json, inline } = await serve(files, {
-			'/about': { prerendered: ['/about'] },
-			'/contact': { prerendered: ['/contact'] }
-		});
+		const svelte = { 'about/+page.svelte': '', 'contact/+page.svelte': '' };
+		const { json, inline } = await serve(
+			{ ...files, ...svelte },
+			{
+				'/about': { prerendered: ['/about'] },
+				'/contact': { prerendered: ['/contact'] }
+			}
+		);
 		expect(await json('/api/health/')).toEqual({ ok: true });
 		expect(await json('/api/hello/')).toEqual({ msg: 'Hello from PHP' });
 		expect(await inline('/about')).toEqual([
@@ -389,23 +327,29 @@ describe('route list', () => {
 			'api/[id=integer]/+server.php': endpoint('id'),
 			'api/[name]/+server.php': endpoint('name')
 		};
-		await expect(serve(files, {})).rejects.toThrow('/api/[id=integer]');
+		await expect(build(files)).rejects.toThrow('/api/[id=integer]');
 		const { json, warnings } = await serve(files, {}, { strict: false });
 		expect(warnings.join()).toContain('/api/[id=integer]');
 		expect(await json('/api/7')).toEqual({ name: { name: '7' } });
 	});
 
-	it('still offers the home page for other routes when no fallback is configured', async () => {
-		const { heading } = await serve(
+	it('starts the client for a page with parameters when no fallback is configured', async () => {
+		const { heading, ask, has } = await serve(
 			{ '[slug]/+page.svelte': '', '[slug]/+page.server.php': load('[]') },
 			{ '/': { prerendered: ['/'] }, '/[slug]': {} },
 			{ fallback: false }
 		);
-		expect(await heading('/anything')).toBe('/');
+		expect(await heading('/anything')).toBe('app shell');
+		// Without the option, addresses that no route matches are not found.
+		expect((await ask('/any/thing')).status).toBe(404);
+		expect(has('200.html')).toBe(false);
 	});
 
 	it('does not let a route end the search when PHP cannot check its matcher', async () => {
-		const files = { '[slug]/+page.server.php': load("$event['params']") };
+		const files = {
+			'[slug]/+page.svelte': '',
+			'[slug]/+page.server.php': load("$event['params']")
+		};
 		const { data } = await serve(files, { '/[lang=lang]': {}, '/[slug]': {} });
 		expect(await data('/anything')).toEqual([null, { slug: 'anything' }]);
 	});

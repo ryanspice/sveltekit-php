@@ -1,57 +1,80 @@
-type Token = { text: string; start: number; end: number };
-type InlineData = { start: number; end: number; mode: 'nodes' | 'payload'; nodeIds?: number[] };
+export interface Range {
+	start: number;
+	end: number;
+}
 
-/** Only executable inline scripts; comments, raw text and templates are inert. */
-function* inlineScripts(html: string) {
-	const tags = /<!--[\s\S]*?(?:-->|$)|<\/?([a-z][\w:-]*)\b(?:[^"'<>]|"[^"]*"|'[^']*')*>/gi;
-	let templateDepth = 0;
+export interface Element extends Range {
+	/** In lower case. `end` is the end of the start tag. */
+	name: string;
+	/** What is inside a script, a style or another element that holds text only. */
+	content?: Range;
+	/** The end of such an element. */
+	close?: number;
+	/** Inside a template or a noscript, whose scripts never run. */
+	inert: boolean;
+}
+
+const TEXT_ELEMENTS = [
+	'script',
+	'style',
+	'textarea',
+	'title',
+	'xmp',
+	'iframe',
+	'noembed',
+	'noframes'
+];
+
+/** The elements of a page, but not what looks like one in a comment, a script or other text. */
+export function* findElements(html: string): Generator<Element> {
+	const tags = /<!--[\s\S]*?(?:-->|$)|<\/?([a-z][\w:-]*)(?=[\s/>])(?:[^"'<>]|"[^"]*"|'[^']*')*>/gi;
+	let inert = 0;
 	for (let tag; (tag = tags.exec(html)); ) {
 		if (!tag[1]) continue;
 		const name = tag[1].toLowerCase();
 		const closing = tag[0].startsWith('</');
-		if (name === 'template') {
-			templateDepth = Math.max(0, templateDepth + (closing ? -1 : 1));
-			continue;
-		}
+		if (name === 'template' || name === 'noscript') inert = Math.max(0, inert + (closing ? -1 : 1));
 		if (closing) continue;
-		if (name === 'plaintext') return;
-		if (
-			![
-				'script',
-				'style',
-				'textarea',
-				'title',
-				'xmp',
-				'iframe',
-				'noembed',
-				'noframes',
-				'noscript'
-			].includes(name)
-		)
-			continue;
-		const endTag = new RegExp(`</${name}\\s*>`, 'gi');
-		endTag.lastIndex = tags.lastIndex;
-		const end = endTag.exec(html);
-		if (!end) return;
-		if (name === 'script' && templateDepth === 0) {
-			const attributes = new Map<string, string>();
-			const attrs = /([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
-			const source = tag[0].slice('<script'.length, -1);
-			for (let attr; (attr = attrs.exec(source)); ) {
-				const key = attr[1].toLowerCase();
-				if (!attributes.has(key)) attributes.set(key, attr[2] ?? attr[3] ?? attr[4] ?? '');
-			}
-			const type = (attributes.get('type') ?? '').trim().toLowerCase();
-			if (
-				!attributes.has('src') &&
-				['', 'module', 'text/javascript', 'application/javascript'].includes(type)
-			) {
-				yield { source: html.slice(tags.lastIndex, end.index), offset: tags.lastIndex };
-			}
+		const element: Element = { name, start: tag.index, end: tags.lastIndex, inert: inert > 0 };
+		if (TEXT_ELEMENTS.includes(name)) {
+			const endTag = new RegExp(`</${name}\\s*>`, 'gi');
+			endTag.lastIndex = tags.lastIndex;
+			const end = endTag.exec(html);
+			if (!end) return;
+			element.content = { start: tags.lastIndex, end: end.index };
+			element.close = tags.lastIndex = endTag.lastIndex;
 		}
-		tags.lastIndex = endTag.lastIndex;
+		yield element;
+		if (name === 'plaintext') return;
 	}
 }
+
+/** The attributes of a start tag, with the position of their values. */
+export function* findAttributes(html: string, { start, end, name }: Element) {
+	const attributes = /([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/dg;
+	attributes.lastIndex = start + 1 + name.length;
+	for (let match; (match = attributes.exec(html)) && match.index < end - 1; ) {
+		const [from, to] = match.indices?.slice(2).find(Boolean) ?? [match.index, match.index];
+		yield { name: match[1].toLowerCase(), value: html.slice(from, to), start: from, end: to };
+	}
+}
+
+/** Scripts in the page itself that a browser runs. */
+export function* findScripts(html: string) {
+	for (const element of findElements(html)) {
+		if (element.name !== 'script' || element.inert) continue;
+		const attributes = new Map<string, string>();
+		for (const { name, value } of findAttributes(html, element)) {
+			if (!attributes.has(name)) attributes.set(name, value);
+		}
+		const type = (attributes.get('type') ?? '').trim().toLowerCase();
+		if (attributes.has('src')) continue;
+		if (!['', 'module', 'text/javascript', 'application/javascript'].includes(type)) continue;
+		yield { start: element.start, end: element.close!, content: element.content! };
+	}
+}
+
+type Token = { text: string; start: number; end: number };
 
 /** A bounded lexical scan, not evaluation: quoted text/comments cannot supply signatures. */
 function quotedEnd(source: string, start: number): number {
@@ -153,121 +176,148 @@ function closeGroup(ts: Token[], start: number): number {
 	return -1;
 }
 
-// Only integer literals in the exact options object that supplied the data.
-function literalNodeIds(tokens: Token[], [start, end]: [number, number]) {
-	if (end - start < 3 || tokens[end - 1].text !== ']' || (end - start) % 2 === 0) return;
-	const ids: number[] = [];
-	for (let i = start + 1; i < end - 1; i += 2) {
-		if (i > start + 1 && tokens[i - 1].text !== ',') return;
-		const raw = tokens[i].text;
-		if (!/^(0|[1-9]\d*)$/.test(raw) || !Number.isSafeInteger(Number(raw))) return;
-		ids.push(Number(raw));
-	}
-	return ids;
-}
-
-function findInlineData(html: string): InlineData | null {
-	const matches: InlineData[] = [];
-	for (const script of inlineScripts(html)) {
-		const ts = scanTokens(script.source).tokens;
-		for (let i = 2; i < ts.length; i++) {
-			// Kit's split, single and inline bundle strategies all call .start(..., options).
-			if (
-				ts[i].text !== 'start' ||
-				ts[i - 1].text !== '.' ||
-				!['kit', 'app'].includes(ts[i - 2].text) ||
-				ts[i + 1]?.text !== '('
-			)
-				continue;
-			const callEnd = closeGroup(ts, i + 1);
-			if (callEnd < 0) continue;
-			for (let arg = i + 2; arg < callEnd; arg++) {
-				if (['[', '(', '{'].includes(ts[arg].text)) {
-					const end = closeGroup(ts, arg);
-					if (end < 0) break;
-					if (ts[arg].text === '{' && end === callEnd - 1) {
-						const fields = new Map<string, [number, number]>();
-						let valid = true;
-						for (let field = arg + 1; field < end; ) {
-							if (ts[field + 1]?.text !== ':') {
-								valid = false;
-								break;
-							}
-							const value = field + 2;
-							let valueEnd = value;
-							while (valueEnd < end && ts[valueEnd].text !== ',') {
-								if (['[', '(', '{'].includes(ts[valueEnd].text)) {
-									const groupEnd = closeGroup(ts, valueEnd);
-									if (groupEnd < 0) break;
-									valueEnd = groupEnd;
-								}
-								valueEnd++;
-							}
-							if (fields.has(ts[field].text)) return null;
-							fields.set(ts[field].text, [value, valueEnd]);
-							field = valueEnd + 1;
-						}
-						if (!valid) break;
-						const ids = fields.get('node_ids');
-						const data = fields.get('data');
-						if (!ids || ts[ids[0]].text !== '[' || !data) break;
-						let [start, finish] = data;
-						if (finish === start + 1 && ts[start].text === 'data') {
-							// Legacy separate declaration, but only when referenced by the options.
-							const declarations: [number, number][] = [];
-							for (let d = 0; d < i; d++) {
-								if (
-									['const', 'let', 'var'].includes(ts[d].text) &&
-									ts[d + 1]?.text === 'data' &&
-									ts[d + 2]?.text === '='
-								) {
-									const end = closeGroup(ts, d + 3);
-									if (end >= 0 && end < i && ts[end + 1]?.text === ';')
-										declarations.push([d + 3, end + 1]);
-								}
-							}
-							if (declarations.length !== 1) break;
-							[start, finish] = declarations[0];
-						}
-						if (!['[', '{'].includes(ts[start].text) || closeGroup(ts, start) !== finish - 1) break;
-						const error = fields.get('error');
-						const success = error && error[1] === error[0] + 1 && ts[error[0]].text === 'null';
-						matches.push({
-							nodeIds: success ? literalNodeIds(ts, ids) : undefined,
-							start: script.offset + ts[start].start,
-							end: script.offset + ts[finish - 1].end,
-							mode: ts[start].text === '[' ? 'nodes' : 'payload'
-						});
-					}
-					arg = end;
-				}
-			}
+/** The parts of a list, an object or a call: positions of their first token and the one after the last. */
+function partsOf(tokens: Token[], open: number, close: number): Array<[number, number]> {
+	const parts: Array<[number, number]> = [];
+	let start = open + 1;
+	for (let i = start; i <= close; i++) {
+		if (i === close || tokens[i].text === ',') {
+			if (i > start) parts.push([start, i]);
+			start = i + 1;
+		} else if (['[', '(', '{'].includes(tokens[i].text)) {
+			i = closeGroup(tokens, i);
 		}
 	}
-	return matches.length === 1 ? matches[0] : null;
+	return parts;
 }
 
-export function detectInlineDataModeFromHtml(html: string): 'nodes' | 'payload' | 'unknown' {
-	return findInlineData(html)?.mode ?? 'unknown';
-}
-
-/** Replace only the literal supplied to Kit's hydration options, never visible page text. */
-export function replaceInlineConstData(html: string): string | null {
-	return rewriteInlineData(html)?.html ?? null;
-}
-
-/** Share one selected range and mode when generating the PHP bridge and document. */
-export function rewriteInlineData(
-	html: string
-): { html: string; mode: 'nodes' | 'payload'; nodeIds?: number[] } | null {
-	const data = findInlineData(html);
-	if (!data) return null;
-	return {
-		html:
-			html.slice(0, data.start) +
-			'(function(){ const d = <?php echo $dataPayload; ?>; return d; })()' +
-			html.slice(data.end),
-		mode: data.mode,
-		nodeIds: data.nodeIds
+/** The script with which SvelteKit starts a page in the browser. All positions are in the HTML. */
+export interface Boot {
+	script: Range;
+	/** Strings in the script, without those in the page's data, and the code right before each. */
+	strings: Array<Range & { value: string; after: string }>;
+	/** `location` in expressions such as `new URL("..", location)`. */
+	locations: Range[];
+	/** What the client gets for the page. Null when it has to ask for all of it (`ssr = false`). */
+	page: null | {
+		nodeIds: number[];
+		/** The data of every node, as JavaScript source. */
+		data: Range[];
+		form: Range | null;
+		error: Range | null;
 	};
+}
+
+/**
+ * Find that script. SvelteKit writes `kit.start(app, element, { node_ids, data, form, error })` or a
+ * variant of it, depending on its version and the app's configuration.
+ */
+export function findBoot(html: string): Boot | null {
+	const found: Boot[] = [];
+	for (const script of findScripts(html)) {
+		const offset = script.content.start;
+		const { tokens } = scanTokens(html.slice(offset, script.content.end));
+		const rangeOf = ([from, to]: [number, number]): Range => ({
+			start: offset + tokens[from].start,
+			end: offset + tokens[to - 1].end
+		});
+
+		for (let i = 2; i < tokens.length; i++) {
+			if (tokens[i].text !== 'start' || tokens[i - 1].text !== '.') continue;
+			const callEnd = closeGroup(tokens, i + 1);
+			if (tokens[i + 1]?.text !== '(' || callEnd < 0) continue;
+			const argument = partsOf(tokens, i + 1, callEnd).at(-1);
+			if (!argument) continue;
+
+			let page: Boot['page'] = null;
+			let skip: Range[] = [];
+			if (tokens[argument[0]].text === '{') {
+				const fields = new Map<string, [number, number]>();
+				for (const [from, to] of partsOf(tokens, argument[0], argument[1] - 1)) {
+					// `{ data }` is short for `{ data: data }`.
+					fields.set(
+						tokens[from].text,
+						tokens[from + 1]?.text === ':' ? [from + 2, to] : [from, to]
+					);
+				}
+				const ids = fields.get('node_ids');
+				let data = fields.get('data');
+				if (!ids || !data) continue;
+				if (tokens[data[0]].text === 'data') {
+					// Older versions declare `const data = [...]` first.
+					const declared = tokens.findIndex(
+						({ text }, at) =>
+							text === 'data' &&
+							/^(?:const|let|var)$/.test(tokens[at - 1]?.text) &&
+							tokens[at + 1]?.text === '='
+					);
+					const end = declared < 0 ? -1 : closeGroup(tokens, declared + 2);
+					if (end < 0) continue;
+					data = [declared + 2, end + 1];
+				}
+				if (tokens[data[0]].text !== '[' || closeGroup(tokens, data[0]) !== data[1] - 1) continue;
+				const [form, error] = ['form', 'error'].map((name) => fields.get(name));
+				page = {
+					nodeIds: partsOf(tokens, ids[0], ids[1] - 1).map(([from, to]) =>
+						to - from === 1 ? Number(tokens[from].text) : NaN
+					),
+					data: partsOf(tokens, data[0], data[1] - 1).map(rangeOf),
+					form: form ? rangeOf(form) : null,
+					error: error ? rangeOf(error) : null
+				};
+				skip = [rangeOf(data), ...(page.form ? [page.form] : [])];
+			} else if (!['kit', 'app'].includes(tokens[i - 2].text)) {
+				continue;
+			}
+
+			const boot: Boot = { script: script.content, strings: [], locations: [], page };
+			for (const [at, { text }] of tokens.entries()) {
+				if (text !== '<quoted>' && text !== 'location') continue;
+				const { start, end } = rangeOf([at, at + 1]);
+				if (skip.some((range) => start >= range.start && end <= range.end)) continue;
+				if (text === '<quoted>') {
+					const after = (tokens[at - 2]?.text ?? '') + (tokens[at - 1]?.text ?? '');
+					// Without the quotes.
+					const value = html.slice(start + 1, end - 1);
+					boot.strings.push({ start: start + 1, end: end - 1, value, after });
+				} else if (tokens[at - 4]?.text === 'URL' && tokens[at - 2].text === '<quoted>') {
+					boot.locations.push({ start, end });
+				}
+			}
+			found.push(boot);
+		}
+	}
+	// The app's own code can be in the same script, and may start other things.
+	const pages = found.filter(({ page }) => page);
+	const candidates = pages.length ? pages : found;
+	return candidates.length === 1 ? candidates[0] : null;
+}
+
+export interface Edit extends Range {
+	/** PHP code with its tags, or plain text. */
+	code: string;
+}
+
+const NEWLINE = /^(?:\r\n|\n|\r)/;
+
+/** PHP code followed by what `toPhp` returned. */
+export const joinPhp = (code: string, page: string) =>
+	`<?php\n${code}\n?>${NEWLINE.exec(page)?.[0] ?? ''}${page}`;
+
+/** Turn HTML into a PHP file that prints it, with some of its parts replaced. */
+export function toPhp(html: string, edits: Edit[] = []): string {
+	let php = '';
+	let at = 0;
+	const print = (text: string) => {
+		// PHP reads `<?` as the start of code, and drops a line break right after the end of code.
+		const printed = text.replace(/<\?(\r\n|\n|\r|)/g, (_, line) => "<?= '<?' ?>" + line + line);
+		php += (php.endsWith('?>') ? (NEWLINE.exec(text)?.[0] ?? '') : '') + printed;
+	};
+	for (const edit of [...edits].sort((a, b) => a.start - b.start || a.end - b.end)) {
+		print(html.slice(at, edit.start));
+		php += edit.code;
+		at = edit.end;
+	}
+	print(html.slice(at));
+	return php;
 }

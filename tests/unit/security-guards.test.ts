@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import os from 'node:os';
 import path from 'node:path';
-import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
 	assertRemoteFunctionsUnsupported,
@@ -67,10 +66,24 @@ describe('normalizeSafeExternalRoots', () => {
 });
 
 describe('validateReservedRouteIds', () => {
-	it('throws on reserved route segments in strict mode', () => {
-		expect(() =>
-			validateReservedRouteIds([makeRoute('/_app/hacked')], true, fakeBuilder())
-		).toThrow(/reserved route collision/);
+	it.each([
+		'/_app/hacked',
+		'/_runtime',
+		'/server/x',
+		'/adapter',
+		'/router.php',
+		'/(group)/_app/x',
+		'/api/_protected/x',
+		'/_PROTECTED',
+		'/x/_page.php',
+		'/x/index.php',
+		'/x/data.server.js',
+		'/.git/x',
+		'/x/.well-known/y'
+	])('stops at %s, which would hide or show files of the server', (id) => {
+		expect(() => validateReservedRouteIds([makeRoute(id)], true, fakeBuilder())).toThrow(
+			/reserved route collision/
+		);
 	});
 
 	it('throws on reserved route files and parent traversal in strict mode', () => {
@@ -85,7 +98,15 @@ describe('validateReservedRouteIds', () => {
 	it('does not throw for clean routes', () => {
 		expect(() =>
 			validateReservedRouteIds(
-				[makeRoute('/blog/[slug]'), makeRoute('/api/hello')],
+				[
+					'/blog/[slug]',
+					'/api/hello',
+					'/api/server/status',
+					'/docs/adapter',
+					'/.well-known/thing',
+					'/[...rest]',
+					'/_protected-area'
+				].map(makeRoute),
 				true,
 				fakeBuilder()
 			)
@@ -169,36 +190,5 @@ describe('resolveBuildIdentityContract', () => {
 		expect(contract?.name).toBe('tenant-a');
 		expect(contract?.required).toEqual(['alpha-marker']);
 		expect(contract?.extensions).toEqual(['.html', '.json']);
-	});
-});
-
-describe('adapter hygiene (audit fixes)', () => {
-	it('uses nowdoc for prerendered page emission', () => {
-		const source = readFileSync(path.join(repoRoot, 'adapter', 'src', 'index.ts'), 'utf8');
-		expect(source).toContain("echo <<<'HTML'");
-		expect(source).not.toContain('echo <<<HTML');
-	});
-
-	it('removed the obsolete PHP 7.4 guard', () => {
-		const source = readFileSync(path.join(repoRoot, 'adapter', 'src', 'index.ts'), 'utf8');
-		expect(source).not.toContain('assertPhp74Safe');
-		expect(source).not.toContain('PHP 7.4-safe');
-	});
-
-	it('aligns the adapter identity banner with the package name', () => {
-		const source = readFileSync(path.join(repoRoot, 'adapter', 'src', 'index.ts'), 'utf8');
-		expect(source).toContain("name: 'sveltekit-php'");
-		expect(source).not.toContain("@ryanspice/sveltekit-adapter-php'");
-	});
-
-	it('removed dead PHP 7.4 polyfills from the runtime', () => {
-		const compat = readFileSync(
-			path.join(repoRoot, 'adapter', 'src', 'runtime', 'php-compat.php'),
-			'utf8'
-		);
-		expect(compat).not.toContain('function str_starts_with');
-		expect(compat).not.toContain('function str_ends_with');
-		expect(compat).not.toContain('function array_is_list');
-		expect(compat).toContain("define('SK_PHP_MIN_VERSION', 80100)");
 	});
 });

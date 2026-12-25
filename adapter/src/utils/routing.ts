@@ -1,103 +1,94 @@
-import { stripLeadingSlash } from './paths.js';
+import { readdir, readFile } from 'node:fs/promises';
+import path from 'node:path';
 import type { Builder, Route } from '../types.js';
-import { readFile, readdir, access } from 'fs/promises';
-import path from 'path';
 
-export function matchingRoutes(builder: Builder, navPath: string): Route[] {
-	// navPath is usually "/foo/" from builder.prerendered.pages.
-	// Some patterns match with/without trailing slash, so try both.
-	const withSlash = navPath.endsWith('/') ? navPath : `${navPath}/`;
-	const withoutSlash = navPath.endsWith('/') ? navPath.slice(0, -1) : navPath;
+/** File names in every folder of the routes. A folder is `''` for the root, otherwise like `(app)/blog`. */
+export type RouteFiles = Map<string, string[]>;
 
-	// Preserve Kit priority. A dynamic ID can be longer than a literal route.
-	return builder.routes.filter((r) => r.pattern?.test(withSlash) || r.pattern?.test(withoutSlash));
+export async function readRouteFiles(root: string, folder = ''): Promise<RouteFiles> {
+	const files: RouteFiles = new Map([[folder, []]]);
+	const entries = await readdir(path.join(root, folder), { withFileTypes: true }).catch(() => []);
+	for (const entry of entries) {
+		const name = path.posix.join(folder, entry.name);
+		if (!entry.isDirectory()) files.get(folder)!.push(entry.name);
+		else for (const [below, names] of await readRouteFiles(root, name)) files.set(below, names);
+	}
+	return files;
 }
 
-export function findRouteForNavPath(builder: Builder, navPath: string): Route | null {
-	const matches = matchingRoutes(builder, navPath);
-	const literal = navPath.replace(/\/$/, '') || '/';
-	return matches.find((route) => route.id === literal) ?? matches[0] ?? null;
+/** The folder of a route, as it is in `RouteFiles`. */
+export const folderOf = (routeId: string) => routeId.replace(/^\/|\/$/g, '');
+
+/** The parts of a route that are in its address. `(groups)` are not. */
+export const addressParts = (routeId: string) =>
+	routeId.split('/').filter((part) => part && !/^\([^)]+\)$/.test(part));
+
+/** Whether a parameter has a matcher, which is JavaScript and cannot run in PHP. */
+export const hasMatcher = (routeId: string) => /\[[^\]]*=/.test(routeId);
+
+/** From a route's own folder up to the root, `''`. */
+export function foldersUp(routeId: string): string[] {
+	const parts = folderOf(routeId).split('/').filter(Boolean);
+	return [...parts.keys(), parts.length].reverse().map((end) => parts.slice(0, end).join('/'));
 }
 
-// The result sits between `~` delimiters in a single-quoted PHP string.
-function escapeRegexSegment(s: string) {
-	return s.replace(/[.*+?^${}()|[\]\\~]/g, '\\$&').replaceAll("'", '\\x27');
+/** Routes that match an address, by Kit's precedence. The address has no base path. */
+export function matchingRoutes(builder: Builder, address: string): Route[] {
+	const bare = address.replace(/\/$/, '');
+	return builder.routes.filter(
+		({ pattern }) => pattern.test(bare || '/') || pattern.test(bare + '/')
+	);
 }
 
-function normalizeParamName(raw: string): string {
-	return raw.split('=')[0] ?? raw;
+export function routeHasPage(route: Route, files: RouteFiles): boolean {
+	if (route.page && route.api) return route.page.methods.length > 0;
+	return (files.get(folderOf(route.id)) ?? []).some((file) => /^\+page(?:@[^.]*)?\./.test(file));
 }
 
+const ENCODED: Record<string, string> = { '%': '%25', '/': '%2[Ff]', '?': '%3[Ff]', '#': '%23' };
+
+/** Route text as in Kit's own patterns, which leave the characters above encoded in an address. */
+const escapeText = (text: string) =>
+	text
+		.normalize()
+		.split(/([%/?#])/)
+		.map((part, i) => (i % 2 ? ENCODED[part] : part.replace(/[.*+^${}()|[\]\\~]/g, '\\$&')))
+		.join('');
+
+/**
+ * The pattern of a route, for PHP. `names` has the parameters in the order of the pattern's groups,
+ * with three dots in front of `[...rest]`.
+ */
 export function compilePhpRouteMatcher(routeId: string) {
-	const id = routeId.startsWith('/') ? routeId : `/${routeId}`;
-	const parts = stripLeadingSlash(id).split('/').filter(Boolean);
-
-	let re = '^';
-	const map: Array<{ idx: number; name: string }> = [];
-	let groupIdx = 0;
-
-	for (let i = 0; i < parts.length; i++) {
-		const seg = parts[i];
-		if (seg.startsWith('(') && seg.endsWith(')')) continue;
-
-		const restMatch = seg.match(/^\[\.\.\.(.+)\]$/);
-		if (restMatch) {
-			groupIdx += 1;
-			map.push({ idx: groupIdx, name: normalizeParamName(restMatch[1]) });
-			re += `(?:/(.*))?`;
-			continue;
+	const names: string[] = [];
+	const nameOf = (text: string) => text.split('=')[0];
+	const segments = addressParts(routeId).map((segment) => {
+		const rest = /^\[\.\.\.([^\]]+)\]$/.exec(segment);
+		if (rest) {
+			names.push('...' + nameOf(rest[1]));
+			return '(?:/([\\s\\S]*))?';
 		}
-
-		const optMatch = seg.match(/^\[\[(.+)\]\]$/);
-		if (optMatch) {
-			groupIdx += 1;
-			map.push({ idx: groupIdx, name: normalizeParamName(optMatch[1]) });
-			re += `(?:/([^/]+))?`;
-			continue;
+		const optional = /^\[\[([^\]]+)\]\]$/.exec(segment);
+		if (optional) {
+			names.push(nameOf(optional[1]));
+			return '(?:/([^/]+))?';
 		}
-
 		// `[slug]`, but also `[from]-[to]`, `report-[id].pdf` and escapes such as `[x+3a]status`.
-		const pieces = seg.split(/\[(.+?)\](?!\])/);
-		const whole = pieces.length === 3 && !pieces[0] && !pieces[2];
-		re += '/';
-		pieces.forEach((piece, j) => {
-			if (j % 2 === 0) {
-				re += escapeRegexSegment(piece);
-				return;
-			}
-			const code = piece.match(/^[xu]\+(.+)$/);
+		const pieces = segment.split(/\[(.+?)\](?!\])/).map((piece, i) => {
+			if (i % 2 === 0) return escapeText(piece);
+			const code = /^[xu]\+(.+)$/.exec(piece);
 			if (code) {
 				const points = code[1].split('-').map((point) => parseInt(point, 16));
-				re += escapeRegexSegment(String.fromCodePoint(...points));
-				return;
+				return escapeText(String.fromCodePoint(...points));
 			}
-			groupIdx += 1;
-			map.push({ idx: groupIdx, name: normalizeParamName(piece.replace(/^\[|^\.\.\.|\]$/g, '')) });
-			if (piece.startsWith('...')) re += '(.*?)';
-			else if (piece.startsWith('[')) re += '([^/]*)?';
-			else re += whole ? '([^/]+)' : '([^/]+?)';
+			const [, optional, dots = '', name] = /^(\[)?(\.\.\.)?([\w-]+)/.exec(piece)!;
+			names.push(dots + name);
+			return dots ? '([\\s\\S]*?)' : optional ? '([^/]*)?' : '([^/]+?)';
 		});
-	}
-
-	if (re === '^') re += '/';
-	re += '/?$';
-
-	const phpRegex = `~${re}~`;
-	const phpMap = `[${map.map((m) => `'${m.idx}' => '${m.name}'`).join(', ')}]`;
-
-	return { phpRegex, phpMap };
-}
-
-export function buildLayoutChainCandidates(routeIdPosix: string) {
-	// routeIdPosix includes groups like "/(app)/dashboard"
-	// We walk up parents: "/(app)/dashboard" -> "/(app)" -> "/"
-	const parts = stripLeadingSlash(routeIdPosix).split('/').filter(Boolean);
-	const chain: string[] = [];
-	for (let i = parts.length; i >= 0; i--) {
-		const seg = parts.slice(0, i).join('/');
-		chain.push(seg); // "" means routes root
-	}
-	return chain;
+		return '/' + pieces.join('');
+	});
+	const source = segments.length ? `^${segments.join('')}/?$` : '^/$';
+	return { source, phpRegex: `~${source}~D`, names };
 }
 
 type RoutePart = {
@@ -108,19 +99,15 @@ type RoutePart = {
 const NO_PART: RoutePart = { type: 'static', content: '', matched: false };
 
 function routeParts(id: string): RoutePart[][] {
-	return (
-		id
-			// Kit drops [[optional]] segments unless they end the route, possibly inside groups.
-			.replace(/\[\[[^\]]+\]\](?!(?:\/\([^/]+\))*$)/g, '')
-			.split('/')
-			.filter((segment) => segment && !/^\([^)]+\)$/.test(segment))
-			.map((segment) =>
-				segment.split(/(\[\[.+?\]\]|\[.+?\])/).map((content, i): RoutePart => {
-					if (i % 2 === 0) return { ...NO_PART, content };
-					const type = content[1] === '[' ? 'optional' : content[1] === '.' ? 'rest' : 'required';
-					return { type, content, matched: content.includes('=') };
-				})
-			)
+	return addressParts(
+		// Kit drops [[optional]] segments unless they end the route, possibly inside groups.
+		id.replace(/\[\[[^\]]+\]\](?!(?:\/\([^/]+\))*$)/g, '')
+	).map((segment) =>
+		segment.split(/(\[\[.+?\]\]|\[.+?\])/).map((content, i): RoutePart => {
+			if (i % 2 === 0) return { ...NO_PART, content };
+			const type = content[1] === '[' ? 'optional' : content[1] === '.' ? 'rest' : 'required';
+			return { type, content, matched: content.includes('=') };
+		})
 	);
 }
 
@@ -173,226 +160,51 @@ export function compareRouteIds(idA: string, idB: string): number {
  * Kit also counts a folder that only has an error page. That position stays empty in `__data.json`
  * and is missing from the data inside the HTML.
  */
-export async function pageDataFolders(routeId: string, routesBasePath: string) {
-	const folders: Array<{ folder: string; empty: boolean }> = [];
-	const chain = buildLayoutChainCandidates(routeId);
+export function layoutPositions(files: RouteFiles, routeId: string) {
+	const positions: Array<{ folder: string; empty: boolean }> = [];
 	// `+page@group.svelte` continues at that folder; a plain file continues at the next one up.
-	const resetOf = (files: string[], kind: 'page' | 'layout') =>
-		files.map((file) => file.match(`^\\+${kind}@(.*)\\.\\w+$`)?.[1]).find((name) => name != null);
+	const resetOf = (names: string[], kind: 'page' | 'layout') =>
+		names.map((name) => name.match(`^\\+${kind}@(.*)\\.\\w+$`)?.[1]).find((name) => name != null);
+	const folders = foldersUp(routeId);
 	let reset: string | undefined;
 
-	for (const folder of chain) {
-		const files = (
-			await readdir(path.join(routesBasePath, folder)).catch(() => [] as string[])
-		).filter((file) => !/\.php$|\.d\.ts$|\.(?:test|spec|stories)\./.test(file));
-		if (folder === chain[0]) reset = resetOf(files, 'page');
+	for (const folder of folders) {
+		const names = (files.get(folder) ?? []).filter(
+			(name) => !/\.php$|\.d\.ts$|\.(?:test|spec|stories)\./.test(name)
+		);
+		if (folder === folders[0]) reset = resetOf(names, 'page');
 		if (reset !== undefined && folder.split('/').at(-1) !== reset) continue;
 
 		// Kit adds a default layout to the root.
-		const layout = !folder || files.some((file) => /^\+layout[@.]/.test(file));
-		if (layout || files.some((file) => /^\+error\./.test(file))) {
-			folders.unshift({ folder, empty: !layout });
+		const layout = !folder || names.some((name) => /^\+layout[@.]/.test(name));
+		if (layout || names.some((name) => /^\+error\./.test(name))) {
+			positions.unshift({ folder, empty: !layout });
 		}
-		reset = layout ? resetOf(files, 'layout') : undefined;
+		reset = layout ? resetOf(names, 'layout') : undefined;
 	}
-	return folders;
+	return positions;
 }
 
-export interface RouteManifestEntry {
-	re: string;
-	/** `static` only ends the search: the address has no PHP entry of its own. */
-	type: 'page' | 'negotiate' | 'endpoint' | 'static';
-	shim?: string;
-	page?: string;
-	endpoint?: string;
-	trailingSlash?: 'never' | 'always' | 'ignore';
-}
-
-/**
- * Check if a file exists using access
- */
-async function fileExists(filePath: string): Promise<boolean> {
-	try {
-		await access(filePath);
-		return true;
-	} catch {
-		return false;
-	}
-}
-
-/**
- * Check if a route has a server endpoint file (+server.js or +server.ts)
- */
-async function hasServerFile(routeId: string, routesBasePath: string): Promise<boolean> {
-	try {
-		const strippedRouteId = stripLeadingSlash(routeId);
-		const serverJsPath = path.join(routesBasePath, strippedRouteId, '+server.js');
-		const serverTsPath = path.join(routesBasePath, strippedRouteId, '+server.ts');
-		const serverPhpPath = path.join(routesBasePath, strippedRouteId, '+server.php');
-
-		if (await fileExists(serverJsPath)) return true;
-		if (await fileExists(serverTsPath)) return true;
-		if (await fileExists(serverPhpPath)) return true;
-
-		return false;
-	} catch {
-		return false;
-	}
-}
-
-/**
- * The route list for router.php, in Kit's order: the first match wins, as it does in Kit.
- * `phpEndpoints` are `+server.php` routes; Kit never sees those. With `written`, routes without
- * a generated file are left out.
- */
-export async function generateRouteManifest(
-	builder: Builder,
-	{
-		phpEndpoints = [],
-		written
-	}: { phpEndpoints?: string[]; written?: (file: string) => Promise<boolean> } = {}
-): Promise<RouteManifestEntry[]> {
-	const entries: Array<{ id: string; entry: RouteManifestEntry }> = [];
-
-	// Builder routes are already sorted. The length of an ID says nothing about precedence.
-	const ids = builder.routes.map((route) => route.id);
-	const phpOnly = new Set(phpEndpoints.filter((id) => !ids.includes(id)));
-	for (const id of phpOnly) {
-		const at = ids.findIndex((other) => compareRouteIds(id, other) < 0);
-		ids.splice(at < 0 ? ids.length : at, 0, id);
-	}
-
-	for (const id of ids) {
-		const routeId = id.startsWith('/') ? id : `/${id}`;
-		const { phpRegex } = compilePhpRouteMatcher(id);
-		const add = (entry: Omit<RouteManifestEntry, 're'>) =>
-			entries.push({ id, entry: { re: phpRegex, ...entry } });
-
-		// Read trailingSlash configuration from route files
-		const routesBasePath = path.resolve(builder.config.kit.files.routes);
-		let trailingSlash = await readTrailingSlashFromRoute(routeId, routesBasePath);
-
-		// Default to config.kit.trailingSlash or 'never' if not specified
-		if (!trailingSlash) {
-			trailingSlash = builder.config.kit.trailingSlash || 'never';
-		}
-
-		// Check if this route has both page and server endpoints (negotiate type)
-		const base = builder.config.kit.paths.base;
-		let checkPath = routeId;
-		if (base) {
-			checkPath = path.posix.join(base, routeId);
-		}
-
-		const hasPage =
-			builder.prerendered.pages.has(routeId) ||
-			builder.prerendered.pages.has(`${routeId}/`) ||
-			builder.prerendered.pages.has(checkPath) ||
-			builder.prerendered.pages.has(`${checkPath}/`);
-
-		let hasServerEndpoint = false;
-		try {
-			hasServerEndpoint = await hasServerFile(routeId, routesBasePath);
-		} catch {
-			hasServerEndpoint = false;
-		}
-
-		if (hasPage && hasServerEndpoint) {
-			// Negotiate type - both page and endpoint exist
-			add({
-				type: 'negotiate',
-				page: path.posix.join(base || '', `${routeId}/index.html`),
-				endpoint: path.posix.join(base || '', `${routeId}/index.php`),
-				trailingSlash
-			});
-		} else if (hasServerEndpoint) {
-			// Endpoint only
-			add({
-				type: 'endpoint',
-				shim: path.posix.join(base || '', `${routeId}/index.php`),
-				trailingSlash: phpOnly.has(id) ? 'ignore' : trailingSlash
-			});
-		} else {
-			// Page route (may be prerendered or SSR)
-			add({
-				type: 'page',
-				shim: path.posix.join(base || '', `${routeId}/index.php`),
-				trailingSlash
-			});
-		}
-	}
-	if (!written) return entries.map(({ entry }) => entry);
-
-	// Work back from the least specific route. One without a file is only listed, to end the search,
-	// when a later route with parameters would answer in its place. JavaScript matchers cannot run
-	// here, so a route that has one may not end the search.
-	const manifest: RouteManifestEntry[] = [];
-	let shadowed = false;
-	for (const { id, entry } of entries.reverse()) {
-		const files = [entry.shim, entry.page, entry.endpoint].filter((file) => file !== undefined);
-		// router.php finds a PHP endpoint at a fixed address by its folder.
-		const byFolder = phpOnly.has(id) && !/[[(]/.test(id);
-		if (!byFolder && (await Promise.all(files.map(written))).includes(true)) {
-			manifest.push(entry);
-			shadowed ||= id.includes('[');
-		} else if (shadowed && !id.includes('=')) {
-			manifest.push({ re: entry.re, type: 'static' });
-		}
-	}
-	return manifest.reverse();
-}
-
-/**
- * Read trailingSlash configuration from route files
- */
-export async function readTrailingSlashFromRoute(
-	routeId: string,
-	routesBasePath: string
-): Promise<'never' | 'always' | 'ignore' | undefined> {
-	const chain = buildLayoutChainCandidates(routeId); // e.g. ["a/b", "a", ""]
-
-	for (const currentId of chain) {
-		// currentId is relative posix path, e.g. "a/b" or ""
-		const dir = path.join(routesBasePath, currentId);
-
-		// If this is the leaf route (the one we are querying), check +page
-		// Note: routeId passed in might have leading slash, currentId from chain does not (it's from buildLayoutChainCandidates which strips it? No, check impl)
-		// buildLayoutChainCandidates uses stripLeadingSlash(routeIdPosix).split('/').
-		// So chain elements do NOT have leading slash.
-		// But routeId passed here MIGHT have leading slash (see generateRouteManifest).
-
-		const normalizedRouteId = stripLeadingSlash(routeId);
-		const normalizedCurrentId = currentId; // chain elements are already stripped
-
-		if (normalizedCurrentId === normalizedRouteId) {
-			const pageConfig = await checkFileForTrailingSlash(dir, '+page');
-			if (pageConfig) return pageConfig;
-		}
-
-		// Check +layout
-		const layoutConfig = await checkFileForTrailingSlash(dir, '+layout');
-		if (layoutConfig) return layoutConfig;
-	}
-
-	return undefined;
-}
-
-async function checkFileForTrailingSlash(
-	dir: string,
-	prefix: string
-): Promise<'never' | 'always' | 'ignore' | undefined> {
-	for (const ext of ['.js', '.ts']) {
-		try {
-			const content = await readFile(path.join(dir, prefix + ext), 'utf-8');
-			const match = content.match(
-				/export\s+const\s+trailingSlash\s*=\s*['"](never|always|ignore)['"]/
-			);
-			if (match) {
-				return match[1] as 'never' | 'always' | 'ignore';
+/** The `trailingSlash` option that applies to a page, by the files Kit takes it from. */
+export async function readTrailingSlash(root: string, files: RouteFiles, routeId: string) {
+	const layouts = layoutPositions(files, routeId).filter(({ empty }) => !empty);
+	const candidates = [
+		{ folder: folderOf(routeId), kind: 'page' },
+		...layouts.reverse().map(({ folder }) => ({ folder, kind: 'layout' }))
+	];
+	for (const { folder, kind } of candidates) {
+		// An option in the universal file wins over one in the server file.
+		for (const suffix of ['', '.server']) {
+			for (const extension of ['.js', '.ts']) {
+				const name = `+${kind}${suffix}${extension}`;
+				if (!files.get(folder)?.includes(name)) continue;
+				const source = await readFile(path.join(root, folder, name), 'utf8');
+				const option =
+					/export\s+const\s+trailingSlash\b[^='"`]*=\s*['"`](never|always|ignore)['"`]/;
+				const value = option.exec(source)?.[1];
+				if (value) return value as 'never' | 'always' | 'ignore';
 			}
-		} catch {
-			// ignore missing files
 		}
 	}
-	return undefined;
+	return 'never';
 }

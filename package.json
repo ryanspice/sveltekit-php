@@ -94,7 +94,8 @@
 	"files": [
 		"adapter/index.js",
 		"adapter/declarations",
-		"adapter/src/runtime/php-compat.php",
+		"adapter/src/runtime/node",
+		"adapter/src/runtime/php",
 		"LICENSE",
 		"README.md",
 		"docs/ADAPTER-FEATURE-CATALOG.md",

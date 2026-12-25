@@ -34,6 +34,12 @@ describe('adapter option validation', () => {
 		(value) => expect(() => normalizeBasePathOption(value)).toThrow(/basePath/)
 	);
 
+	it('names the options of version 1 that do nothing now', () => {
+		const old = { ssr: true, omitUnusedBridges: false, strict: true } as never;
+		expect(normalizeAdapterOptions(old).removed).toEqual(['ssr', 'omitUnusedBridges']);
+		expect(normalizeAdapterOptions().removed).toEqual([]);
+	});
+
 	it('rejects invalid modes and option types before adaptation', () => {
 		expect(() => normalizeAdapterOptions({ mode: 'php_static' as never })).toThrow(/mode/);
 		expect(() => normalizeAdapterOptions({ strict: 'yes' as never })).toThrow(/strict/);

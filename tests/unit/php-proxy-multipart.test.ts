@@ -1,17 +1,27 @@
 import { describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { request as httpRequest } from 'node:http';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fixture, port, start } from '../helpers/runtime-security';
-import { getPhpProxy } from '../../adapter/src/runtime/js-ssr-templates';
 
-const php = execFileSync('php', ['-n', '-r', 'echo PHP_BINARY;'], { encoding: 'utf8' }).trim();
-const extensionDir = path.join(path.dirname(php), 'ext');
-const transports = [
-	'stream',
-	...(existsSync(path.join(extensionDir, 'php_curl.dll')) ? ['curl'] : [])
-];
+const [php, extensionDir, hasCurl] = JSON.parse(
+	execFileSync(
+		'php',
+		[
+			'-n',
+			'-r',
+			"echo json_encode([PHP_BINARY, ini_get('extension_dir'), function_exists('curl_init')]);"
+		],
+		{ encoding: 'utf8' }
+	)
+) as [string, string, boolean];
+/** The extension on Windows and on Linux, unless it is a part of PHP itself. */
+const curlFile = [
+	path.join(path.dirname(php), 'ext', 'php_curl.dll'),
+	path.join(extensionDir, 'curl.so')
+].find((file) => existsSync(file));
+const transports = ['stream', ...(hasCurl || curlFile ? ['curl'] : [])];
 
 async function proxyFixture(
 	base = '',
@@ -42,12 +52,15 @@ createServer(async (req,res) => {
 	);
 	const upstream = `http://127.0.0.1:${await port()}`;
 	await start(f, process.execPath, ['capture.mjs'], upstream, { PORT: upstream.split(':').at(-1) });
-	mkdirSync(path.join(f.root, '_runtime'));
-	writeFileSync(path.join(f.root, '_runtime/compat.php'), '<?php');
+	cpSync('adapter/src/runtime/php', path.join(f.root, '_runtime'), { recursive: true });
 	writeFileSync(
 		path.join(f.root, 'index.php'),
-		`<?php header('X-Test-Transport: ' . (function_exists('curl_init') ? 'curl' : 'stream')); ${before} ?>` +
-			getPhpProxy(upstream, base)
+		`<?php
+header('X-Test-Transport: ' . (function_exists('curl_init') ? 'curl' : 'stream'));
+require __DIR__ . '/_runtime/proxy.php';
+${before}
+sk_proxy('${base}');
+`
 	);
 	const origin = `http://127.0.0.1:${await port()}`;
 	const args = [
@@ -55,8 +68,10 @@ createServer(async (req,res) => {
 		'-d',
 		'display_errors=0',
 		...(transport === 'curl'
-			? ['-d', `extension_dir=${extensionDir}`, '-d', 'extension=curl']
-			: []),
+			? hasCurl
+				? []
+				: ['-d', `extension=${curlFile}`]
+			: ['-d', 'disable_functions=ctype_digit,curl_init']),
 		...ini.flatMap((value) => ['-d', value]),
 		'-S',
 		origin.slice(7),

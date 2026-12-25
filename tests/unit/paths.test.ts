@@ -1,22 +1,17 @@
 import { describe, it, expect } from 'vitest';
+import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import {
-	posixify,
-	stripLeadingSlash,
-	toPhpIdentifier,
 	fnPrefixForServerFile,
-	phpRelToRootFromNav
+	phpValue,
+	posixify,
+	toPhpIdentifier
 } from '../../adapter/src/utils/paths.ts';
 
 describe('paths utils', () => {
 	it('posixify normalizes separators', () => {
 		const input = ['a', 'b', 'c'].join(path.sep);
 		expect(posixify(input)).toBe('a/b/c');
-	});
-
-	it('stripLeadingSlash removes only the first slash', () => {
-		expect(stripLeadingSlash('/foo/bar')).toBe('foo/bar');
-		expect(stripLeadingSlash('foo/bar')).toBe('foo/bar');
 	});
 
 	it('toPhpIdentifier normalizes names safely', () => {
@@ -29,9 +24,14 @@ describe('paths utils', () => {
 		expect(fnPrefixForServerFile('api/ping/+server.php')).toBe('sk_api_ping_server');
 	});
 
-	it('phpRelToRootFromNav builds relative paths', () => {
-		expect(phpRelToRootFromNav('/')).toBe('./');
-		expect(phpRelToRootFromNav('/a/')).toBe('./../');
-		expect(phpRelToRootFromNav('/a/b/')).toBe('./../../');
+	it('writes values that PHP reads back as they are', () => {
+		const value = {
+			text: "it's \\ $a {$b} \n é </script> ?>",
+			"key's": [1, 2.5, -1, true, false, null],
+			nested: { empty: [], list: [['a']] }
+		};
+		const source = `echo json_encode(${phpValue(value)}, JSON_UNESCAPED_UNICODE);`;
+		const read = execFileSync('php', ['-n'], { input: `<?php ${source}`, encoding: 'utf8' });
+		expect(JSON.parse(read)).toEqual(value);
 	});
 });

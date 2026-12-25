@@ -2,7 +2,13 @@ import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fnPrefixForServerFile, posixify } from '../../adapter/src/utils/paths.ts';
-import { normalizePhpHandlerSource } from '../../adapter/src/utils/php-handlers.ts';
+import { readPhpHandlers, type PhpFileKind } from '../../adapter/src/utils/php-handlers.ts';
+
+/** The source with its handlers renamed. */
+function rename(source: string, rel: string, prefix: string) {
+	const kind = (/\+(page|layout)\./.exec(rel)?.[1] ?? 'endpoint') as PhpFileKind;
+	return readPhpHandlers(source, rel, kind, prefix).source;
+}
 
 function findPhpRouteHandlers(dir: string): string[] {
 	const entries = fs.readdirSync(dir, { withFileTypes: true });
@@ -30,11 +36,7 @@ function load($event) { return []; }
 function action_default($event) { return ['type' => 'success']; }
 `;
 
-		const normalized = normalizePhpHandlerSource(
-			src,
-			'/form-basic/+page.server.php',
-			'sk_form_basic_page_server'
-		);
+		const normalized = rename(src, '/form-basic/+page.server.php', 'sk_form_basic_page_server');
 
 		expect(normalized).toContain('function sk_form_basic_page_server_load(');
 		expect(normalized).toContain('function sk_form_basic_page_server_action_default(');
@@ -49,11 +51,7 @@ function sk_old_form_page_server_action_echo($event) {
 }
 `;
 
-		const normalized = normalizePhpHandlerSource(
-			src,
-			'/form-basic/+page.server.php',
-			'sk_form_basic_page_server'
-		);
+		const normalized = rename(src, '/form-basic/+page.server.php', 'sk_form_basic_page_server');
 
 		expect(normalized).toContain('function sk_form_basic_page_server_load(');
 		expect(normalized).toContain('function sk_form_basic_page_server_action_default(');
@@ -70,7 +68,7 @@ function action_process($event) {
 }
 `;
 
-		const normalized = normalizePhpHandlerSource(
+		const normalized = rename(
 			src,
 			'/actions/basic/+page.server.php',
 			'sk_actions_basic_page_server'
@@ -86,11 +84,7 @@ function action_process($event) {
 function sk_old_layout_layout_server_load($event) { return ['section' => 'old']; }
 `;
 
-		const normalized = normalizePhpHandlerSource(
-			src,
-			'/layout/+layout.server.php',
-			'sk_layout_layout_server'
-		);
+		const normalized = rename(src, '/layout/+layout.server.php', 'sk_layout_layout_server');
 
 		expect(normalized).toContain('function sk_layout_layout_server_load(');
 	});
@@ -100,11 +94,7 @@ function sk_old_layout_layout_server_load($event) { return ['section' => 'old'];
 function GET($event) { return ['body' => 'ok']; }
 `;
 
-		const normalized = normalizePhpHandlerSource(
-			src,
-			'/api/ping/+server.php',
-			'sk_api_ping_server'
-		);
+		const normalized = rename(src, '/api/ping/+server.php', 'sk_api_ping_server');
 
 		expect(normalized).toContain('function sk_api_ping_server_GET(');
 	});
@@ -114,11 +104,7 @@ function GET($event) { return ['body' => 'ok']; }
 function sk_old_api_server_GET($event) { return ['body' => 'ok']; }
 `;
 
-		const normalized = normalizePhpHandlerSource(
-			src,
-			'/api/ping/+server.php',
-			'sk_api_ping_server'
-		);
+		const normalized = rename(src, '/api/ping/+server.php', 'sk_api_ping_server');
 
 		expect(normalized).toContain('function sk_api_ping_server_GET(');
 	});
@@ -128,9 +114,9 @@ function sk_old_api_server_GET($event) { return ['body' => 'ok']; }
 function actionDefault($event) { return []; }
 `;
 
-		expect(() =>
-			normalizePhpHandlerSource(src, '/bad/+page.server.php', 'sk_bad_page_server')
-		).toThrow(/Unsupported PHP handler export/);
+		expect(() => rename(src, '/bad/+page.server.php', 'sk_bad_page_server')).toThrow(
+			/Unsupported PHP handler export/
+		);
 	});
 
 	it('leaves methods, other names and text alone', () => {
@@ -170,11 +156,7 @@ if (Repo::class === Repo::class) { function preload() { return reload(); } }
 <?= §load([]) ?>
 `;
 		const source = marked.replaceAll('§', '');
-		const normalized = normalizePhpHandlerSource(
-			source,
-			'/form/+page.server.php',
-			'sk_form_page_server'
-		);
+		const normalized = rename(source, '/form/+page.server.php', 'sk_form_page_server');
 		expect(normalized).toBe(marked.replaceAll('§', 'sk_form_page_server_'));
 	});
 
@@ -187,11 +169,11 @@ final class Client {
 }
 function GET($event) { return ['body' => (new Client)->GET(1)]; }
 `;
-		expect(normalizePhpHandlerSource(source, '/api/+server.php', 'sk_api_server')).toBe(
+		expect(rename(source, '/api/+server.php', 'sk_api_server')).toBe(
 			source.replace('function GET($event)', 'function sk_api_server_GET($event)')
 		);
 		expect(() =>
-			normalizePhpHandlerSource(
+			rename(
 				'<?php class A { function GET() {} } // function GET() {}',
 				'/api/+server.php',
 				'sk_api_server'
@@ -208,11 +190,7 @@ function GET($event) { return ['body' => (new Client)->GET(1)]; }
 		for (const file of handlers) {
 			const rel = posixify(path.relative(routesRoot, file));
 			const prefix = fnPrefixForServerFile(rel);
-			const normalized = normalizePhpHandlerSource(
-				fs.readFileSync(file, 'utf8'),
-				`/${rel}`,
-				prefix
-			);
+			const normalized = rename(fs.readFileSync(file, 'utf8'), `/${rel}`, prefix);
 
 			expect(normalized, rel).toMatch(new RegExp(`function\\s+${prefix}_`));
 		}

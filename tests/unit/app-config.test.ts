@@ -23,7 +23,7 @@ describe('Kit 3 application configuration', () => {
 				expect(config.outDir).toBe('.svelte-kit-owned');
 				expect(config.paths).toEqual({
 					base,
-					relative: false,
+					relative: true,
 					assets: 'https://cdn.example.test/assets'
 				});
 				expect(config.adapter).toMatchObject({

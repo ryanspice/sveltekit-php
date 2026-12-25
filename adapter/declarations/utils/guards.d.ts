@@ -1,9 +1,7 @@
 import type { AdapterOptions, Builder, BuildIdentityContract } from '../types.js';
 export declare const DEFAULT_BUILD_IDENTITY_EXTENSIONS: string[];
-export declare const RESERVED_ROUTE_SEGMENTS: Set<string>;
-export declare const RESERVED_ROUTE_FILES: Set<string>;
 export declare const REMOTE_FUNCTIONS_ALPHA_POLICY_MARKER = "remote-functions-alpha-policy";
-export declare const REMOTE_FUNCTIONS_UNSUPPORTED_MESSAGE = "sveltekit-php: SvelteKit remote functions are not supported by the PHP runtime in 1.0.2-alpha. Remote functions generate server HTTP endpoints that are not yet mapped through the PHP router. Disable kit.experimental.remoteFunctions and remove .remote.* files, or use a Node/edge adapter until remote-functions-alpha-policy has fixture proof.";
+export declare const REMOTE_FUNCTIONS_UNSUPPORTED_MESSAGE = "sveltekit-php: SvelteKit remote functions are not supported by the PHP runtime. Remote functions generate server HTTP endpoints that are not mapped through the PHP router. Disable kit.experimental.remoteFunctions and remove .remote.* files, or use a Node/edge adapter until remote-functions-alpha-policy has fixture proof.";
 export declare const REMOTE_FUNCTION_FILE_RE: RegExp;
 export type ResolvedBuildIdentityContract = Required<Pick<BuildIdentityContract, 'required' | 'forbidden' | 'extensions'>> & Pick<BuildIdentityContract, 'name'>;
 export declare function isInside(parent: string, child: string): boolean;
@@ -16,7 +14,9 @@ export declare function resolveBuildIdentityContract(buildIdentity: AdapterOptio
 export declare function verifyBuildIdentityContract(outDir: string, contract: ResolvedBuildIdentityContract, builder: Builder): Promise<void>;
 export declare function normalizeRouteIdSegments(routeId: string): string[];
 export declare function isRouteParamSegment(segment: string): boolean;
-export declare function validateReservedRouteIds(routes: Builder['routes'], strict: boolean, builder: Builder): void;
+export declare function validateReservedRouteIds(routes: Array<{
+    id: string;
+}>, strict: boolean, builder: Builder): void;
 /**
  * Guard against build cleanup targeting unsafe paths.
  *
