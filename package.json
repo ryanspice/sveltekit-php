@@ -1,7 +1,7 @@
 {
 	"name": "sveltekit-php",
 	"private": false,
-	"version": "1.1.0-alpha.7",
+	"version": "2.0.0-alpha.0",
 	"license": "MIT",
 	"description": "SvelteKit adapter for PHP/shared hosting with prerendered output, PHP data/actions, and optional JavaScript SSR sidecar.",
 	"keywords": [
@@ -30,7 +30,7 @@
 	"sveltekitPhpReleasePolicy": {
 		"marker": "alpha-over-rc-release-policy",
 		"channel": "alpha",
-		"track": "1.1.0-alpha",
+		"track": "2.0.0-alpha",
 		"rank": "above-rc",
 		"requiredEvidence": [
 			"alpha-over-rc-release-policy",

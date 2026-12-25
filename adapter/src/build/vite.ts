@@ -1,6 +1,11 @@
 import path from 'node:path';
-import { compareRouteIds, folderOf, layoutPositions, readRouteFiles } from '../utils/routing.js';
-import { readServerFiles } from './server-files.js';
+import {
+	compareRouteIds,
+	layoutPositions,
+	readRouteFiles,
+	type RouteFiles
+} from '../utils/routing.js';
+import { phpFilesOf, readServerFiles, type PhpFile } from './server-files.js';
 
 // The configuration and the build may each load their own copy of this module.
 const DONE = Symbol.for('sveltekit-php.client');
@@ -14,47 +19,38 @@ export interface PhpLoadsPlugin {
 	name: string;
 	apply: 'build';
 	enforce: 'pre';
-	transform(code: string, id: string): Promise<string | undefined>;
+	buildStart(this: { addWatchFile(file: string): void }): Promise<void>;
+	transform(code: string, id: string): string | undefined;
 }
 
 const ROUTES = /\/generated\/(?:build\/)?client-optimized\/app\.js$/;
 const CLIENT = /\/kit\/src\/runtime\/client\/client\.js$/;
 
-/**
- * Tell SvelteKit's client which pages and layouts have a PHP `load`. It asks the server for data only
- * where it knows of a `load`, and it does not look at PHP files.
- *
- * With SvelteKit 3 the adapter adds this plugin by itself. With SvelteKit 2, add it to the plugins in
- * `vite.config.js`, before `sveltekit()`. `routes` is the routes folder if it is not `src/routes`.
- */
-export function phpLoads({ routes = 'src/routes' }: { routes?: string } = {}): PhpLoadsPlugin {
-	let table: Promise<string> | undefined;
+/** What to add to the client's list of routes. */
+function describeLoads(files: RouteFiles, php: Map<string, PhpFile>) {
+	const pages = [...files]
+		.filter(([, names]) => names.some((name) => /^\+page(?:@[^.]*)?\.(?!.*php$)/.test(name)))
+		.map(([folder]) => '/' + folder)
+		.sort(compareRouteIds);
 
-	async function describeLoads() {
-		const root = path.resolve(routes);
-		const files = await readRouteFiles(root);
-		const { php } = await readServerFiles(root, files, 'php-static');
-		const loads = [...php.values()].filter(({ handlers }) => handlers.load);
-		const pages = [...files]
-			.filter(([, names]) => names.some((name) => /^\+page(?:@[^.]*)?\.(?!.*php$)/.test(name)))
-			.map(([folder]) => '/' + folder)
-			.sort(compareRouteIds);
+	const positionOf = (layout: string, id: string) =>
+		layoutPositions(files, id).findIndex(({ folder, empty }) => folder === layout && !empty);
 
-		/** Routes whose own node loads data, and positions of layouts in a route that has them. */
-		const leaves = loads.filter(({ kind }) => kind === 'page').map(({ folder }) => '/' + folder);
-		const layouts = loads.flatMap(({ kind, folder }) => {
-			if (kind !== 'layout') return [];
-			for (const id of pages) {
-				if (folder && !(folderOf(id) + '/').startsWith(folder + '/')) continue;
-				const position = layoutPositions(files, id).findIndex(
-					(other) => other.folder === folder && !other.empty
-				);
-				if (position >= 0) return [[id, position] as const];
-			}
-			return [];
-		});
-		if (leaves.length + layouts.length === 0) return '';
-		return `
+	/** Pages for which PHP runs on its own account, and not only for the data of a layout. */
+	const leaves = pages.filter((id) =>
+		phpFilesOf(php, id).some(
+			({ kind, folder, handlers, runs }) =>
+				runs || (handlers.load && (kind === 'page' || positionOf(folder, id) < 0))
+		)
+	);
+	/** Positions of layouts that load data, each in one of the pages below. */
+	const layouts = [...php.values()].flatMap(({ kind, folder, handlers }) => {
+		if (kind !== 'layout' || !handlers.load) return [];
+		const id = pages.find((id) => positionOf(folder, id) >= 0);
+		return id === undefined ? [] : [[id, positionOf(folder, id)] as const];
+	});
+	if (leaves.length + layouts.length === 0) return '';
+	return `
 // Added by sveltekit-php: what loads its data with PHP.
 for (const id of ${JSON.stringify(leaves)}) {
 	const route = dictionary[id];
@@ -66,24 +62,41 @@ for (const [id, position] of ${JSON.stringify(layouts)}) {
 }
 server_loads.sort((a, b) => a - b);
 `;
-	}
+}
+
+/**
+ * Tell SvelteKit's client which pages and layouts have a PHP `load`, or a guard. It asks the server for
+ * data only where it knows of a `load`, and it does not look at PHP files.
+ *
+ * With SvelteKit 3 the adapter adds this plugin by itself. With SvelteKit 2, add it to the plugins in
+ * `vite.config.js`, before `sveltekit()`. `routes` is the routes folder if it is not `src/routes`.
+ */
+export function phpLoads({ routes = 'src/routes' }: { routes?: string } = {}): PhpLoadsPlugin {
+	let loads: string;
 
 	shared[DONE] = false;
 	return {
 		name: 'sveltekit-php:loads',
 		apply: 'build',
 		enforce: 'pre',
-		async transform(code, id) {
+		async buildStart() {
+			const root = path.resolve(routes);
+			const files = await readRouteFiles(root);
+			const { php } = await readServerFiles(root, files, 'php-static');
+			loads = describeLoads(files, php);
+			// With `vite build --watch`, a change to PHP is a reason for a new build too.
+			for (const { rel } of php.values()) this.addWatchFile(path.join(root, rel));
+		},
+		transform(code, id) {
 			const file = id.split('?')[0].replaceAll('\\', '/');
-			if (!ROUTES.test(file) && !CLIENT.test(file)) return;
-			table ??= describeLoads();
-			const loads = await table;
 			if (ROUTES.test(file)) {
 				shared[DONE] = true;
 				return loads ? code + loads : undefined;
 			}
 			// SvelteKit leaves this part of the client out when it finds no `load` on the server.
-			return loads ? code.replaceAll('__SVELTEKIT_HAS_SERVER_LOAD__', 'true') : undefined;
+			if (loads && CLIENT.test(file)) {
+				return code.replaceAll('__SVELTEKIT_HAS_SERVER_LOAD__', 'true');
+			}
 		}
 	};
 }

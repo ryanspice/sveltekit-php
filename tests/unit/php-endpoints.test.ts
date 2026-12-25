@@ -1,6 +1,10 @@
 import { execFileSync } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { readServerFiles } from '../../adapter/src/build/server-files.ts';
 import { build, serve } from '../helpers/php-site.ts';
+import { fixture } from '../helpers/runtime-security.ts';
 
 const handlers = (source: string) => `<?php\n${source}\n`;
 const echo = handlers(`
@@ -32,7 +36,8 @@ function GET(array $event) {
 			'error/+server.php': handlers(
 				"function GET() { sk_error(422, ['message' => 'no', 'field' => 'a']); }"
 			),
-			'broken/+server.php': handlers("function GET() { throw new Exception('secret'); }")
+			'broken/+server.php': handlers("function GET() { throw new Exception('secret'); }"),
+			'careless/+server.php': handlers("function GET() { return ['body' => ['a' => $none]]; }")
 		});
 		const text = await ask('/text');
 		expect(text).toMatchObject({ status: 201, text: 'a;b\n' });
@@ -63,6 +68,19 @@ function GET(array $event) {
 		expect(await json('/error')).toEqual({ ...error, type: 'error', error });
 		const broken = await ask('/broken');
 		expect([broken.status, JSON.parse(broken.text).message]).toEqual([500, 'Internal Error']);
+		// PHP has a warning about this, which is only for the log.
+		expect(await ask('/careless')).toMatchObject({ status: 200, text: '{"a":null}' });
+	});
+
+	it('only lets a site with HTTPS send its cookies over HTTPS', async () => {
+		const { ask } = await serve(
+			{ 'x/+server.php': handlers("function GET($event) { $event['cookies']->set('a', '1'); }") },
+			{},
+			{ env: { SK_ORIGIN: 'https://app.example' } }
+		);
+		expect((await ask('/x')).headers.get('set-cookie')).toBe(
+			'a=1; path=/; secure; HttpOnly; SameSite=Lax'
+		);
 	});
 
 	it('is for the methods that it has functions for', async () => {
@@ -110,6 +128,29 @@ require 'echo/index.php';`;
 			'a/+server.php': "\n\n<?php echo 'loaded'; function GET() { return ['body' => 'x']; }\n?>\n\n"
 		});
 		expect((await ask('/a')).text).toBe('x');
+	});
+});
+
+describe('a guard at the top of an endpoint', () => {
+	it('redirects, or ends the request with an error', async () => {
+		const { ask } = await serve({
+			'api/+server.php': handlers(`
+$key = $_GET['key'] ?? null;
+if ($key === null) sk_error(401, 'Sign in');
+if ($key === 'old') sk_redirect(308, '/new');
+if ($key === 'broken') throw new RuntimeException('secret');
+function GET() { return ['body' => 'inside']; }`)
+		});
+		const stopped = await ask('/api');
+		const error = { status: 401, message: 'Sign in' };
+		expect([stopped.status, JSON.parse(stopped.text)]).toEqual([
+			401,
+			{ ...error, type: 'error', error }
+		]);
+		expect(await ask('/api?key=old')).toMatchObject({ status: 308, location: '/new' });
+		const broken = await ask('/api?key=broken');
+		expect([broken.status, broken.text.includes('secret')]).toEqual([500, false]);
+		expect((await ask('/api?key=1')).text).toBe('inside');
 	});
 });
 
@@ -190,6 +231,11 @@ describe('requests to a PHP endpoint from other sites', () => {
 			expect(await send({ origin: 'null', 'content-type': type }), type).toBe(403);
 			expect(await send({ origin, 'content-type': type }), type).toBe(200);
 		}
+		// Without a type a browser does not ask first either. `fetch` adds one to a text.
+		const bytes = { method: 'POST', body: new Uint8Array([97]) };
+		const other = { origin: 'https://other.example' };
+		expect((await request('/hook', { ...bytes, headers: other })).status).toBe(403);
+		expect((await request('/hook', { ...bytes, headers: { origin } })).status).toBe(200);
 		// Webhooks and scripts send no Origin header. A browser always does.
 		expect(await send({ 'content-type': form })).toBe(200);
 		// Browsers ask before they send these, and an endpoint may want to say yes.
@@ -199,6 +245,16 @@ describe('requests to a PHP endpoint from other sites', () => {
 		expect(await send({ origin: 'https://other.example', 'content-type': form }, 'DELETE')).toBe(
 			204
 		);
+	});
+
+	it('are welcome from sites that the config of SvelteKit trusts', async () => {
+		const send = async (site: Awaited<ReturnType<typeof serve>>, origin: string) =>
+			(await site.submit('/hook', { a: '1' }, { headers: { origin } })).status;
+		const some = await serve(files, {}, { csrf: { trustedOrigins: ['https://pay.example'] } });
+		expect(await send(some, 'https://pay.example')).toBe(200);
+		expect(await send(some, 'https://other.example')).toBe(403);
+		const every = await serve(files, {}, { csrf: { trustedOrigins: ['*'] } });
+		expect(await send(every, 'https://other.example')).toBe(200);
 	});
 
 	it('are recognized by the Host header when SK_ORIGIN is not set', async () => {
@@ -218,7 +274,7 @@ describe('requests to a PHP endpoint from other sites', () => {
 	});
 
 	it('are cut off at SK_BODY_SIZE_LIMIT before the endpoint is loaded', async () => {
-		const { request, has } = await serve(
+		const { request, raw, has } = await serve(
 			{
 				'hook/+server.php': handlers(
 					"touch(__DIR__ . '/ran'); function POST() { return ['body' => 'ok']; }"
@@ -228,8 +284,22 @@ describe('requests to a PHP endpoint from other sites', () => {
 			{ env: { SK_BODY_SIZE_LIMIT: '4' } }
 		);
 		const large = await request('/hook', { method: 'POST', body: '12345' });
-		expect([large.status, has('_protected/ran')]).toEqual([413, false]);
+		// This one does not say how long it is.
+		const chunked = { method: 'POST', headers: { 'transfer-encoding': 'chunked' } };
+		const stream = await raw('/hook', { ...chunked, body: '12345' });
+		expect([large.status, stream.status, has('_protected/ran')]).toEqual([413, 413, false]);
+		expect((await raw('/hook', { ...chunked, body: '1234' })).status).toBe(200);
 		expect((await request('/hook', { method: 'POST', body: '1234' })).status).toBe(200);
+	});
+
+	it('are cut off at the limit of PHP, which would drop the fields of a form', async () => {
+		const { submit } = await serve(
+			files,
+			{},
+			{ php: ['-d', 'post_max_size=1K', '-d', 'display_errors=0'] }
+		);
+		expect((await submit('/hook', { a: 'x'.repeat(2000) })).status).toBe(413);
+		expect((await submit('/hook', { a: 'x' })).status).toBe(200);
 	});
 });
 
@@ -392,5 +462,18 @@ describe('names of PHP files in the output', () => {
 			expect((await ask(address)).text, address).toBe(address.slice(1));
 		}
 		expect((await ask('/.well-known/thing')).text).toBe('well-known');
+	});
+
+	it('are different for file systems that ignore letter case', async () => {
+		const { root } = fixture();
+		mkdirSync(path.join(root, 'blog'));
+		for (const folder of ['blog', 'Blog']) {
+			mkdirSync(path.join(root, folder), { recursive: true });
+			writeFileSync(path.join(root, folder, '+server.php'), echo);
+		}
+		const files = new Map(['blog', 'Blog'].map((folder) => [folder, ['+server.php']]));
+		const { php } = await readServerFiles(root, files, 'php-static');
+		const names = [...php.values()].map(({ copy }) => copy);
+		expect(names).toEqual(['blog___server.php', 'Blog___server_2.php']);
 	});
 });

@@ -1,116 +1,88 @@
 # Latest Svelte and SvelteKit compatibility audit
 
-Date: 2026-08-24
+Date: 2026-12-24, for 2.0.0-alpha.0. Evidence marker: `latest-sveltekit-compatibility-audit`.
 
-> Historical compatibility snapshot, reconciled November 6, 2026. Package versions, registry observations and live-consumer claims below describe August 24, 2026. Use [INTENT](../INTENT.md), the [modernization plan](MODERNIZATION.md) and its dated implementation/migration receipts for the current candidate and open acceptance gates. No registry, host or compatibility check was rerun for this documentation synthesis.
-
-This audit records the 1.0.2-alpha goal against the official Svelte and SvelteKit guidance and npm package snapshot reviewed on August 24, 2026. It is an alpha evidence artifact, not a dependency-upgrade commit.
+This audit compares the adapter with the official SvelteKit guidance and with the packages that npm
+had on this date. The audit for 1.0.2-alpha, from 2026-08-24, is in the Git history of this file.
 
 ## Sources checked
 
-- Official SvelteKit adapter guidance: <https://svelte.dev/docs/kit/writing-adapters>
-- Official SvelteKit adapter overview: <https://svelte.dev/docs/kit/adapters>
-- Official SvelteKit build guidance: <https://svelte.dev/docs/kit/building-your-app>
-- Official SvelteKit page options guidance: <https://svelte.dev/docs/kit/page-options>
-- Official SvelteKit project-type guidance: <https://svelte.dev/docs/kit/project-types>
-- Official SvelteKit remote-functions guidance: <https://svelte.dev/docs/kit/remote-functions>
-- Official Svelte 5 migration guidance: <https://svelte.dev/docs/svelte/v5-migration-guide>
-- Official Svelte browser support guidance: <https://svelte.dev/docs/svelte/browser-support>
-- Local unsupported-feature policy: `docs/REMOTE-FUNCTIONS-ALPHA-POLICY.md`
-- npm registry latest snapshot captured with `npm view` on 2026-08-24.
-- Official adapter npm latest snapshot captured with `npm view` on 2026-08-24.
-- Live consumer proof surface: <https://blog.ryanspice.com/>.
-- Live crawl evidence from `seo_audit_python`.
-- Latest package snapshot freshness verifier: `bun run verify:latest-sveltekit-audit`.
-- Latest same-major fixture smoke: `bun run alpha:latest-same-major:smoke`.
-- Latest Vite-major fixture smoke: `bun run alpha:latest-vite-major:smoke`.
+- SvelteKit: [writing adapters](https://svelte.dev/docs/kit/writing-adapters),
+  [adapters](https://svelte.dev/docs/kit/adapters),
+  [building your app](https://svelte.dev/docs/kit/building-your-app),
+  [page options](https://svelte.dev/docs/kit/page-options),
+  [project types](https://svelte.dev/docs/kit/project-types) and
+  [remote functions](https://svelte.dev/docs/kit/remote-functions)
+- Svelte: [migration guide](https://svelte.dev/docs/svelte/v5-migration-guide) and
+  [browser support](https://svelte.dev/docs/svelte/browser-support)
+- The source of SvelteKit 3.7.0, 3.1.0 and 2.70.3, for data requests, actions, endpoints and the
+  build API
+- `npm view` for the versions below
+- [The policy on remote functions](REMOTE-FUNCTIONS-ALPHA-POLICY.md)
 
 ## Latest package snapshot
 
 | Package | npm latest | Current repo range | Alpha support stance |
 | --- | ---: | --- | --- |
-| `svelte` | `5.56.10` | `^5.45.6` | Green. Same major range, but alpha gates must run against the resolved latest 5.x before claiming compatibility. |
-| `@sveltejs/kit` | `2.70.3` | `^2.49.1` | Green. Same major range and current adapter shape are covered by the latest-same-major fixture lane. |
-| `@sveltejs/vite-plugin-svelte` | `7.3.0` | `^6.2.1` | Yellow. Latest is validated by the isolated Vite-major fixture lane, but it is not the repo dependency floor. |
-| `vite` | `8.2.2` | `^7.2.6` | Yellow. Latest is validated by the isolated Vite-major fixture lane, but it is not the repo dependency floor. |
+| `svelte` | `5.63.0` | `^5.63.0` | Green. The demo, the browser tests and the packed fixtures use it. |
+| `@sveltejs/kit` | `3.7.0` | `^3.7.0` | Green. The demo, the browser tests and the packed fixtures use it. |
+| `@sveltejs/vite-plugin-svelte` | `7.4.0` | `^7.4.0` | Green. Part of the same builds. |
+| `vite` | `8.4.6` | `^8.4.6` | Green. Part of the same builds. |
 
-Latest package snapshot freshness is enforced by `scripts/verify-latest-sveltekit-audit.mjs`, which compares this table with current `npm view <package> version` output for `svelte`, `@sveltejs/kit`, `@sveltejs/vite-plugin-svelte`, and `vite`.
+Packages that use the adapter may have SvelteKit 2 or 3. `bun run test:kit-compatibility` installs
+the packed adapter into apps with SvelteKit 3.7.0, 3.1.0 and 2.70.4, builds them in both modes, at
+the root and in a folder, and reads their pages over HTTP.
 
-Latest same-major build compatibility is enforced by `scripts/smoke-latest-same-major.mjs`. The smoke packs `sveltekit-php`, installs it into a temporary SvelteKit fixture with npm-latest `svelte@5.x` and `@sveltejs/kit@2.x`, keeps `vite` and `@sveltejs/vite-plugin-svelte` on the current validated major lane, runs `vite build`, and checks the generated PHP/static output for `index.php`, `.htaccess`, `router.php`, `_runtime/compat.php`, `adapter/route-manifest.php`, and a `csr=false` no-hydration fixture marker.
+Latest package snapshot freshness is enforced by `bun run verify:latest-sveltekit-audit`
+(`scripts/verify-latest-sveltekit-audit.mjs`). It compares this table with `npm view`, and fails
+once npm has a newer version.
 
-Latest Vite-major build compatibility is enforced by `scripts/smoke-latest-vite-major.mjs` and the `latest-vite-major-validation` evidence marker. The smoke packs `sveltekit-php`, installs npm-latest `svelte@5.x`, `@sveltejs/kit@2.x`, `vite@8.x`, and `@sveltejs/vite-plugin-svelte@7.x` into a temporary fixture, runs `vite build`, and checks the same PHP/static no-hydration output contract without changing the repo dependency floors.
+Latest same-major build compatibility is enforced by `bun run alpha:latest-same-major:smoke`
+(`scripts/smoke-latest-same-major.mjs`, the "Latest same-major fixture smoke"). It packs the
+adapter, installs it next to the latest Svelte 5 and SvelteKit 3, and checks the built page.
+`bun run alpha:latest-vite-major:smoke` (`scripts/smoke-latest-vite-major.mjs`, evidence marker
+`latest-vite-major-validation`) does the same with the latest Vite 8 and Svelte plugin 7.
 
 ## Official adapter snapshot
 
 | Package | npm latest | Alpha parity stance |
 | --- | ---: | --- |
-| `@sveltejs/adapter-node` | `5.5.7` | Yellow. Node remains the model for origin, trusted proxy headers, client address policy, body-size limits, and lifecycle guards. PHP runtime guards are still a backlog item. |
-| `@sveltejs/adapter-static` | `3.0.10` | Green. `php-static`, prerendered output, strict static expectations, trailing slash guidance, and the no-hydration fixture align most closely with this adapter. |
-| `@sveltejs/adapter-cloudflare` | `7.2.9` | Yellow. Platform context and static-vs-dynamic header boundaries inform `event.platform.php` and host contract docs, but bindings are not PHP runtime claims. |
-| `@sveltejs/adapter-netlify` | `6.0.4` | Yellow. Forms, platform context, and serverless/edge split remain comparison inputs; this repo should not claim Netlify-style platform behavior. |
-| `@sveltejs/adapter-vercel` | `6.3.4` | Yellow. Per-route deployment config, skew protection, ISR, and image optimization stay deferred or documentation-only until hosted proof and publishability are current. |
-| `@sveltejs/adapter-auto` | `7.0.1` | Yellow. Zero-config platform detection is not a shared PHP hosting goal; package metadata and docs should make explicit adapter selection easy. |
-
-Official adapter snapshot support is reflected in generated alpha report data under `latestPackageSnapshot` and `officialAdapterSnapshot`.
+| `@sveltejs/adapter-node` | `6.0.8` | Yellow. The model for origin, forwarded headers, client address and body limits, which the PHP runtime now has as well. |
+| `@sveltejs/adapter-static` | `4.0.2` | Green. The model for prerendered output, the fallback page and `strict`. |
+| `@sveltejs/adapter-cloudflare` | `10.1.0` | Yellow. The model for `event.platform`. Bindings have no counterpart in PHP. |
+| `@sveltejs/adapter-netlify` | `7.1.2` | Yellow. Compared for forms and platform context only. |
+| `@sveltejs/adapter-vercel` | `7.0.5` | Yellow. Per-route configuration, ISR and image optimization are not offered. |
+| `@sveltejs/adapter-auto` | `10.0.0` | Yellow. PHP hosts cannot be detected, so the adapter is always chosen explicitly. |
 
 ## Compatibility matrix
 
-| Area | Current status | Alpha requirement |
+| Area | Current status | Still open |
 | --- | --- | --- |
-| Adapter API shape | Green. The adapter exposes `name`, `adapt`, `supports`, and `emulate` surfaces expected by current custom-adapter guidance. | Keep `supports` and `emulate` covered by alpha evidence and verify against the latest same-major SvelteKit builder. |
-| Builder output contract | Green/yellow. The adapter generates PHP runtime output, static assets, prerender artifacts, and server manifests, and now has fixture smokes against npm-latest Svelte 5/SvelteKit 2 plus isolated Vite 8/plugin 7. | Keep `alpha:latest-same-major:smoke` and `alpha:latest-vite-major:smoke` in the alpha evidence lane; do not raise dependency floors without a separate scope. |
-| `supports` and `$app/server.read` support | Green. The adapter has mode-aware `supports.read` handling with clear unsupported `php-static` behavior and sidecar positioning. | Keep read-support behavior covered by fixture and runtime-router gates before stable. |
-| `emulate().platform` | Green. The adapter exposes non-secret `event.platform.php` capability data for dev/build/preview. | Keep the platform surface capability-only and avoid leaking env values or marker payloads. |
-| Instrumentation support | Green. The adapter declares instrumentation support through `supports`. | Keep this as alpha evidence, and do not claim stable until runtime smoke confirms no PHP entrypoint regression. |
-| `csr = false` and prerender behavior | Green. The existing no-hydration/prerender contract aligns with current page-option guidance, and `blog.ryanspice.com` currently corroborates the static/no-hydration consumer behavior on the live homepage. | Preserve the rule that non-interactive public pages may set `csr = false`, while action routes and dynamic endpoints cannot be treated as prerender-only. |
-| Form actions | Yellow. SvelteKit actions cannot be prerendered, and PHP action dispatch remains a high-risk compatibility point. | Keep action/form fixtures in alpha gates, including legacy PHP handler normalization and generated-router parity. |
-| Endpoint dispatch | Yellow. Generated PHP routing is the compatibility boundary, and root `router.php` parity remains required. | Continue treating router parity and path safety as required alpha evidence. |
-| Svelte 5 migration posture | Green/yellow. The repo is Svelte 5-aligned and should prefer `$app/state`, callback props, runes in new code, and server-first data boundaries. | Do not introduce new `$app/stores`, `createEventDispatcher`, broad legacy component APIs, or client-only load leakage in alpha work. |
-| Browser support | Green. Svelte's current baseline is modern-browser oriented, not legacy IE support. | Keep generated PHP/browser output aligned with Svelte's browser support baseline and avoid promising unsupported legacy browsers. |
-| Remote functions and newer Kit features | Yellow. `remote-functions-alpha-policy` now blocks `kit.experimental.remoteFunctions`, `.remote.*` files, and generated HTTP endpoint support until PHP runtime proof exists. | Before stable, add a fixture proving PHP routing for remote-function generated endpoints, or keep the unsupported-feature policy explicit. |
-| Vite 8 and vite-plugin-svelte 7 | Yellow. These latest-major dependencies are validated by the isolated fixture lane, but remain outside the current repo ranges. | Keep the isolated smoke current and do not upgrade in-place without a separate dependency-floor change. |
-
-Remote functions generated HTTP endpoint support is blocked by `remote-functions-alpha-policy` until the PHP router has fixture and hosted proof.
+| Adapter API | Green. `name`, `adapt`, `supports` and `emulate` are used as documented. SvelteKit 3.7 marks `emulate` as deprecated and removes it in its next major version. | Move `event.platform.php` to its successor once there is one. |
+| Data requests | Green. `x-sveltekit-invalidated`, redirects, expected errors and streamed values answer as SvelteKit's own server does. | – |
+| Form actions | Green. Named actions, `fail`, `redirect` and `error` work with and without JavaScript. | Without JavaScript, a page that only the browser renders cannot show the result of its form. |
+| Endpoints | Green. HEAD, OPTIONS, 405 with `Allow`, and content negotiation with a page at the same address follow SvelteKit. | – |
+| Origin check | Green. Forms from other sites are refused, `text/ping` included, as in SvelteKit 3.7. | – |
+| `csr = false` and prerendering | Green. Such pages have no script at all. | – |
+| Page data types | Green for JSON values, dates and deferred values. | Other classes stop with a clear error, as they do in SvelteKit without a `transport` hook. |
+| `$app/server.read` | Green in `js-ssr`. `php-static` refuses it at build time with an explanation. | – |
+| Instrumentation | Green in `js-ssr`, through `supports`. | – |
+| Remote functions and newer Kit features | Yellow. `remote-functions-alpha-policy` refuses `kit.experimental.remoteFunctions` and `.remote.*` files. | Their HTTP endpoints have no PHP counterpart. |
+| Vite 8 and vite-plugin-svelte 7 | Green. The repository itself builds with them. | – |
 
 ## Live blog consumer evidence
 
-`blog.ryanspice.com` is now recorded as live consumer proof for static/no-hydration behavior, but not as a replacement for the dedicated hosted PHP adapter fixture.
+These are observations from July 1, 2026, with version 1 of the adapter. They have not been repeated
+for 2.0.0-alpha.0, and do not replace a hosted test of this version.
 
-| Evidence | Result | Alpha interpretation |
-| --- | --- | --- |
-| Homepage | `200`; `data-site="ryan"` and Ryan metadata present. | Consumer proof that a real static public shell can preserve the intended site identity. |
-| Hydration markers | No `sveltekit:start`, no `<script type="module"`, and no `__sveltekit` marker observed in homepage HTML. | Supports the `csr=false` and php-static theme-stability contract for static skins. |
-| `robots.txt` | `200`; sitemap directive present. | Public crawler surface is reachable. |
-| `sitemap.xml` | `200`; URL set and hreflang alternates present. | Static route output and SEO route expectations are working on the live consumer. |
-| `seo_audit_python` | Report `blog.ryanspice.com-root-20260701T060746Z-v0_4_9`; 28 pages; score `91`; grade `A-`; 2 high, 5 medium, 13 low, 1 info findings. | Good consumer proof; the high findings are confined to the intentionally private `/login` route, with content/template cleanup remaining outside this adapter docs pass. |
+| Evidence | Result |
+| --- | --- |
+| Homepage of `blog.ryanspice.com` | `200`, with its own metadata, and without `sveltekit:start`, `<script type="module"` or `__sveltekit` |
+| `robots.txt` and `sitemap.xml` | `200`, with sitemap and hreflang entries |
+| `seo_audit_python` | Report `blog.ryanspice.com-root-20260701T060746Z-v0_4_9`: 28 pages, score `91`, grade `A-` |
 
-Findings to feed into future blog work:
+## Before a stable release
 
-- Treat `/login` SEO findings as private-route noise while login remains intentionally non-indexed: `noindex`, `nofollow`, thin content, and invalid JSON-LD should stay excluded/annotated in audit workflow, or be fixed if the route becomes public.
-- Fix content-template quick wins: duplicate PixelBoats titles, long titles, weak meta descriptions, repeated `open copy link share` phrase noise, missing dimensions on SVG article images, and unnecessary `d3` references.
-- Keep homepage static/no-hydration behavior as consumer proof for the adapter's `csr=false` and PHP-static theme-stability contract.
-- Run future `seo_audit_python` crawls from `B:\Temp\@Browser` or add a shortcut-output option so root shortcut HTML does not land in `B:\Dev\seo_audit_python`.
-
-## 1.0.2-alpha goal update
-
-Add `latest-sveltekit-compatibility-audit` to the required alpha evidence set.
-
-The alpha goal now requires:
-
-- Official-doc alignment against current SvelteKit adapter, build, page-option, and project-type guidance.
-- Current npm latest snapshot recorded in source control.
-- Current official adapter latest snapshot recorded in source control.
-- Live blog consumer evidence recorded in alpha report source data without treating it as hosted fixture proof.
-- Current npm latest snapshot verified by `bun run verify:latest-sveltekit-audit`.
-- Current same-major npm-latest `svelte@5.x` and `@sveltejs/kit@2.x` fixture build proof through `bun run alpha:latest-same-major:smoke`.
-- Current latest-major `vite@8.x` and `@sveltejs/vite-plugin-svelte@7.x` fixture build proof through `bun run alpha:latest-vite-major:smoke`.
-- A clear support stance separating same-major Svelte/SvelteKit compatibility and isolated latest-major Vite/plugin validation from dependency-floor upgrades.
-- Stable-release blockers for remote functions, form actions, router parity, path safety, and hosted PHP smoke proof.
-- `remote-functions-alpha-policy` enforcement so generated HTTP endpoint support is blocked until the PHP router has fixture and hosted proof.
-
-## Stable-release blockers carried forward
-
-- Keep the isolated Vite 8 plus `@sveltejs/vite-plugin-svelte` 7 validation lane current before raising dependency floors.
-- Add explicit remote-functions compatibility proof before changing `event.platform.php.remoteFunctions.supported` from `false`.
-- Keep action/form fixtures and root/generated router parity in the required gate.
-- Keep hosted PHP smoke proof required before any stable 1.0.2 claim.
+- Repeat the hosted test with 2.0.0-alpha.0, on Apache and on the host that will serve it.
+- Keep remote functions refused until PHP can answer them.
+- Keep the checks above green on the versions of the day.

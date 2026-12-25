@@ -362,6 +362,39 @@ describe('the origin of a form', () => {
 		expect(has('_protected/include.marker')).toBe(true);
 	});
 
+	it('can come from the config of SvelteKit, unless SK_ORIGIN is set', async () => {
+		const origin = 'https://built.example';
+		const from = async (env: NodeJS.ProcessEnv, sender: string) => {
+			const { submit } = await start({ origin, env });
+			return (await submit('/', {}, { headers: { origin: sender } })).status;
+		};
+		expect(await from({ SK_ORIGIN: '' }, origin)).toBe(200);
+		expect(await from({ SK_ORIGIN: '' }, 'https://other.example')).toBe(403);
+		expect(await from({ SK_ORIGIN: 'https://host.example' }, 'https://host.example')).toBe(200);
+		expect(await from({ SK_ORIGIN: 'https://host.example' }, origin)).toBe(403);
+	});
+
+	it('can be that of another site, which the config of SvelteKit trusts', async () => {
+		const pay = 'https://pay.example';
+		const some = await start({ csrf: { trustedOrigins: [pay] } });
+		const from = async ({ submit }: typeof some, origin: string) =>
+			(await submit('/', {}, { headers: { origin } })).status;
+		expect([await from(some, pay), await from(some, some.origin)]).toEqual([200, 200]);
+		expect(await from(some, 'https://other.example')).toBe(403);
+		const unset = await start({ csrf: { trustedOrigins: [pay] }, env: { SK_ORIGIN: '' } });
+		expect([await from(unset, pay), await from(unset, unset.origin)]).toEqual([200, 400]);
+	});
+
+	it.each([{ trustedOrigins: ['*'] }, { checkOrigin: false }])(
+		'does not matter with csrf: %j',
+		async (csrf) => {
+			const { submit, request } = await start({ csrf, env: { SK_ORIGIN: '' } });
+			const headers = { origin: 'https://other.example' };
+			expect((await submit('/', {}, { headers })).status).toBe(200);
+			expect((await request('/', { method: 'POST', body: 'a=1' })).status).toBe(200);
+		}
+	);
+
 	it('may be missing when SK_ALLOW_MISSING_ORIGIN says so, but not be null', async () => {
 		const { request } = await start({ env: { SK_ALLOW_MISSING_ORIGIN: '1' } });
 		const send = async (headers: Record<string, string>) =>

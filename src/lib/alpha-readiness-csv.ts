@@ -1,6 +1,7 @@
 import type { AlphaReadinessReport } from './alpha-readiness';
 import { describeCommunitySource } from './alpha-community-sources';
 import { requiredAlphaEvidence } from './alpha-required-evidence';
+import { alphaTrack } from './alpha-version';
 
 type CommunityAnalyticsArtifact = {
 	queries?: {
@@ -50,7 +51,7 @@ export function renderReadinessCsv(report: AlphaReadinessReport) {
 			marker,
 			'required',
 			'',
-			'Required alpha evidence marker for the 1.0.2-alpha review boundary.',
+			`Required alpha evidence marker for the ${alphaTrack} review boundary.`,
 			'Must remain synchronized across canonical report JSON, live page, generated reports, graphics, manifest, evidence index, gate matrix, package contract, hosted smoke checklist, and remote smoke.',
 			marker,
 			'requiredEvidence | required-alpha-evidence'

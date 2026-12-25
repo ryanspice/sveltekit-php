@@ -181,6 +181,45 @@ function GET($event) { return ['body' => (new Client)->GET(1)]; }
 		).toThrow(/No callable PHP handler/);
 	});
 
+	it('knows whether a file has something to do besides its functions', () => {
+		const runs = (code: string) =>
+			readPhpHandlers(`<?php ${code}`, '/+page.server.php', 'page', 'sk_page_server').runs;
+		const load = 'function load($event) { if (!$event) { return []; } return [1]; }';
+		for (const code of [
+			load,
+			`declare(strict_types=1); namespace App; use A\\{B, C}; use function A\\d; ${load}`,
+			`// session_start();\n# exit;\n/* exit; */ ${load} ?>\n<p>not code</p>\n`,
+			`const LIMIT = 'exit;'; ${load} function &other(array $a = ['x' => 1]): ?array { return $a; }`,
+			`#[Attribute(1)] final class A extends B implements C { public $x = 1; function y() {} } ${load}`,
+			`interface A { function b(); } trait D { } enum E: string { case F = 'f'; } ${load}`
+		]) {
+			expect(runs(code), code).toBe(false);
+		}
+		for (const code of [
+			'exit;',
+			'session_start();',
+			"require __DIR__ . '/login.php';",
+			"if (!isset($_SESSION['user'])) { header('Location: /login'); exit; }",
+			"if (!function_exists('a')) { function a() {} }",
+			'$guard = function () use ($x) { exit; }; $guard();',
+			'$x = new class { };',
+			'(function () { exit; })();'
+		]) {
+			expect(runs(`${load} ${code}`), code).toBe(true);
+			expect(runs(`${code} ${load}`), code).toBe(true);
+		}
+		expect(runs(`namespace App { ${load} }`)).toBe(true);
+	});
+
+	it('accepts a page file without handlers when it has something to do', () => {
+		const guard = '<?php require "guard.php";';
+		expect(rename(guard, '/+layout.server.php', 'sk_layout_server')).toBe(guard);
+		expect(() =>
+			rename('<?php function laod() {}', '/+layout.server.php', 'sk_layout_server')
+		).toThrow('No callable PHP handler exports found in /+layout.server.php');
+		expect(() => rename(guard, '/+server.php', 'sk_server')).toThrow('No callable PHP handler');
+	});
+
 	it('normalizes every checked-in PHP route handler', () => {
 		const routesRoot = path.resolve('src/routes');
 		const handlers = findPhpRouteHandlers(routesRoot);

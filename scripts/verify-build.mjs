@@ -22,6 +22,7 @@ const HTML = { accept: 'text/html' };
 const FORM = '/form-basic';
 const ENHANCED = { 'x-sveltekit-action': 'true' };
 const COMPRESSED = { 'accept-encoding': 'br, gzip' };
+const LOGIN = { authorization: 'Bearer demo' };
 
 /**
  * What to ask for, and what the answer has to be. Every text only has to be a part of it.
@@ -49,7 +50,36 @@ const everywhere = [
 	{ at: FORM, post: { val: 'x' }, send: { origin: 'https://other.example' }, status: [403] },
 	{ at: '/_app/version.json', type: JSON_TYPE },
 	{ at: '/_app/immutable/missing.js', status: [404] },
-	{ at: '/robots.txt', type: 'text/plain' }
+	{ at: '/robots.txt', type: 'text/plain' },
+	// These are not part of the app: `static/legacy` has files of its own, also in PHP.
+	{ at: '/legacy/', type: 'text/html', has: 'Another app' },
+	{ at: '/legacy', status: [301], headers: { location: '/legacy/' } },
+	{
+		at: '/legacy/hello.php',
+		send: LOGIN,
+		type: JSON_TYPE,
+		has: '{"folder":"legacy","authorized":true}'
+	},
+	{
+		at: '/legacy/hello',
+		send: LOGIN,
+		type: JSON_TYPE,
+		has: '{"folder":"legacy","authorized":true}'
+	},
+	// The app answers for this one. On the Node server, its hook sends visitors to the home page.
+	{ at: '/legacy/hello/more', send: HTML, status: [200, 307, 404], type: 'text/html' }
+];
+
+/** What the rules in `static/.htaccess` do. */
+const POLICY = { 'referrer-policy': 'strict-origin-when-cross-origin' };
+/** @type {Check[]} */
+const onApache = [
+	{ at: '/status', headers: POLICY },
+	{ at: '/_app/version.json', headers: POLICY },
+	{ at: '/old-address', status: [301], headers: { location: '/status' } },
+	{ at: '/older-address', status: [301], headers: { location: '/status' } },
+	{ at: '/legacy/internal.php', status: [403] },
+	{ at: '/legacy/internal', status: [403] }
 ];
 
 /** @type {Record<string, Check[]>} */
@@ -197,7 +227,8 @@ async function verify(folder, server) {
 	}
 
 	try {
-		for (const check of [...everywhere, ...inMode[site.mode], ...PRIVATE, ...pages]) {
+		const more = server === 'apache' ? onApache : [];
+		for (const check of [...everywhere, ...more, ...inMode[site.mode], ...PRIVATE, ...pages]) {
 			await ask(check);
 		}
 		// The address of the site itself has a slash at the end.

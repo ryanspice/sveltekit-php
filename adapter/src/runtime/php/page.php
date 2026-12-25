@@ -115,7 +115,7 @@ final class SK_Values {
 			throw new LogicException('Cannot send a value of type ' . get_debug_type($value) . ' to the browser');
 		}
 		// In JavaScript this key would replace the object's prototype.
-		if (is_array($value) ? isset($value['__proto__']) : isset($value->__proto__)) {
+		if (is_array($value) ? array_key_exists('__proto__', $value) : is_object($value) && property_exists($value, '__proto__')) {
 			throw new LogicException('Cannot send a value with the key __proto__ to the browser');
 		}
 		return $value;
@@ -141,13 +141,29 @@ function sk_flush(): void {
 // Loads
 
 /** Every generated file of a page starts here, before it loads any of the page's own PHP files. */
-function sk_page(array $page): array {
+function sk_page(array $page, bool $isData = false): array {
 	sk_mount($page['base'], $page['depth']);
 	if ($page['slash']) sk_add_slash();
 	sk_check_action_origin();
-	if (!in_array($_SERVER['REQUEST_METHOD'] ?? 'GET', ['GET', 'HEAD', 'OPTIONS'], true)) sk_read_limited_body();
+	$method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+	if (!in_array($method, ['GET', 'HEAD', 'OPTIONS'], true)) sk_read_limited_body();
+	$page['enhanced'] = $method === 'POST' && ($_SERVER['HTTP_X_SVELTEKIT_ACTION'] ?? '') === 'true';
+	$page['scripted'] = $isData || $page['enhanced'] || ($method === 'POST' && sk_expects_json());
+	if ($page['scripted']) sk_redirect_as_json();
 	ob_start();
 	return $page;
+}
+
+/** Answer for a page that is not shown because one of its files threw this. */
+function sk_stop_page(array $page, Throwable $error): never {
+	if ($error instanceof SK_Redirect) {
+		header('Location: ' . $error->location, true, $error->status);
+		exit;
+	}
+	$error = sk_public_error($error);
+	if (!$page['scripted']) sk_error_page($page, $error);
+	header('Cache-Control: private, no-store');
+	sk_send_json(['type' => 'error', 'error' => $error] + $error, $error['status']);
 }
 
 /** The full address of a `depends()` name, which may be a URL, a path or `app:name`. */
@@ -199,23 +215,22 @@ function sk_run_loads(array $page, callable $encode, string $wanted = ''): array
 }
 
 /**
- * Scripts cannot follow a redirect to a page: they need to be told. This also covers route files
- * that send a Location header and exit.
+ * Scripts cannot follow a redirect to a page: they need to be told. At the end of the request, this
+ * turns a Location header into JSON, also one that a route file sent before it called `exit`.
  */
-function sk_send_redirect_as_json(int $status, string $location): never {
-	header('Cache-Control: private, no-store');
-	sk_send_json(['type' => 'redirect', 'status' => $status, 'location' => $location]);
-}
-
-function sk_catch_location_header(): void {
+function sk_redirect_as_json(): void {
 	register_shutdown_function(static function (): void {
 		if (headers_sent()) return;
 		foreach (headers_list() as $header) {
 			if (stripos($header, 'Location:') !== 0) continue;
-			$status = (int)http_response_code();
-			header_remove('Location');
+			$redirect = ['type' => 'redirect', 'status' => http_response_code(), 'location' => trim(substr($header, 9))];
 			if (ob_get_level() > 0) ob_clean();
-			sk_send_redirect_as_json($status >= 300 && $status <= 308 ? $status : 302, trim(substr($header, 9)));
+			header_remove('Location');
+			http_response_code(200);
+			header('Content-Type: application/json');
+			header('Cache-Control: private, no-store');
+			// Other functions may still have something to do now, so this must not exit.
+			echo sk_json_encode($redirect);
 		}
 	});
 }
@@ -226,7 +241,6 @@ function sk_catch_location_header(): void {
  */
 function sk_data_response(array $page, array $nodes, string $chunks = ''): never {
 	if (!in_array($_SERVER['REQUEST_METHOD'] ?? 'GET', ['GET', 'HEAD'], true)) sk_method_not_allowed(['GET', 'HEAD']);
-	sk_catch_location_header();
 	$wanted = $_GET['x-sveltekit-invalidated'] ?? '';
 	if (!is_string($wanted)) $wanted = '';
 	// SvelteKit numbers its own deferred values from 1.
@@ -234,7 +248,7 @@ function sk_data_response(array $page, array $nodes, string $chunks = ''): never
 	try {
 		[$loaded, $error, $position] = sk_run_loads($page, [$values, 'wire'], $wanted);
 	} catch (SK_Redirect $redirect) {
-		sk_send_redirect_as_json($redirect->status, $redirect->location);
+		sk_stop_page($page, $redirect);
 	}
 	$nodes = $loaded + $nodes;
 	ksort($nodes);
@@ -325,8 +339,7 @@ function sk_document(array $page): SK_Document {
 	try {
 		[$document->nodes, $error] = sk_run_loads($page, [$values, 'source']);
 	} catch (SK_Redirect $redirect) {
-		header('Location: ' . $redirect->location, true, $redirect->status);
-		exit;
+		sk_stop_page($page, $redirect);
 	}
 	if ($error !== null) sk_error_page($page, $error);
 	// The page starts with its doctype, whatever its route files printed.
@@ -408,10 +421,7 @@ function sk_run_action(array $page) {
 
 /** Answer a form. Scripts get JSON. For a plain form this returns its result and status, for the page. */
 function sk_answer_action(array $page): array {
-	$enhanced = ($_SERVER['HTTP_X_SVELTEKIT_ACTION'] ?? '') === 'true';
-	$json = $enhanced || sk_expects_json();
-	if ($json) sk_catch_location_header();
-
+	['enhanced' => $enhanced, 'scripted' => $json] = $page;
 	$returned = sk_run_action($page);
 	$result = $returned;
 	if (!is_array($result) || !in_array($result['type'] ?? null, ['success', 'failure', 'redirect', 'error'], true)) {
@@ -422,9 +432,7 @@ function sk_answer_action(array $page): array {
 	$status = (int)($result['status'] ?? ['success' => 200, 'failure' => 400, 'redirect' => 303, 'error' => 500][$type]);
 
 	if ($type === 'redirect') {
-		$location = (string)($result['location'] ?? '/');
-		if ($json) sk_send_redirect_as_json($status, $location);
-		header('Location: ' . $location, true, $status);
+		header('Location: ' . ($result['location'] ?? '/'), true, $status);
 		exit;
 	}
 	if ($type === 'error') {

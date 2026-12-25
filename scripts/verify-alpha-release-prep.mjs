@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { requiredAlphaEvidence } from '../src/lib/alpha-required-evidence.ts';
-import { PACKAGE_VERSION } from './utils/release-snapshot.mjs';
+import { PACKAGE_VERSION, RELEASE_TRACK } from './utils/release-snapshot.mjs';
 import npmLatest from './snapshots/npm-latest.json' with { type: 'json' };
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -180,8 +180,8 @@ function validateSafeCommittedValue(key, value) {
 		}
 	}
 
-	if (key === 'ALPHA_SMOKE_EXPECTED_VERSION' && !/^1\.0\.2-alpha\.\d+$/.test(value)) {
-		throw new Error(`${key} must stay on the 1.0.2-alpha track, empty, or a placeholder.`);
+	if (key === 'ALPHA_SMOKE_EXPECTED_VERSION' && !value.startsWith(`${RELEASE_TRACK}.`)) {
+		throw new Error(`${key} must stay on the ${RELEASE_TRACK} track, empty, or a placeholder.`);
 	}
 
 	if (key === 'ALPHA_SMOKE_TIMEOUT_MS') {
@@ -420,7 +420,7 @@ async function verifyAlphaReleaseChecklistDoc() {
 		'utf8'
 	);
 	const requiredMarkers = [
-		'1.0.2-alpha release checklist',
+		`${RELEASE_TRACK} release checklist`,
 		'alpha-over-rc-release-policy',
 		'desktop-shell-ui-command-mapping',
 		'data-window-chrome-state',
@@ -555,7 +555,7 @@ async function verifyAlphaReleaseChecklistRuntimeContract() {
 	].join('\n');
 	const requiredMarkers = [
 		'renderAlphaReleaseChecklistMarkdown',
-		'1.0.2-alpha release checklist',
+		'${alphaTrack} release checklist',
 		'alpha-over-rc-release-policy',
 		'desktop-shell-ui-command-mapping',
 		'data-window-chrome-state',
@@ -814,7 +814,7 @@ async function verifyRemoteSmokeCoverage() {
 		'source-to-keyword-edge',
 		"path: 'alpha-readiness/release-notes.md'",
 		'alpha-over-rc-release-policy',
-		'track 1.0.2-alpha',
+		'track ${RELEASE_TRACK}',
 		'rank above-rc',
 		'Alpha proof ledger',
 		'alpha-runtime-gate-ledger',
@@ -889,14 +889,14 @@ async function verifyRemoteSmokeCoverage() {
 		'releasePolicy',
 		'proofLedger',
 		'alpha-over-rc-release-policy',
-		'1.0.2-alpha',
+		'RELEASE_TRACK',
 		'above-rc',
 		'mustNotUseCandidateLabels',
 		'disallowedCandidateLabels',
 		'projectRankPolicy',
 		'alphaOverRcPolicyProof',
 		'SemVer note',
-		'1.0.2-alpha is the required pre-stable release label',
+		'${RELEASE_TRACK} is the required pre-stable release label',
 		'Project-rank policy',
 		'alpha-runtime-gate-ledger',
 		'hosted-php-smoke-proof-required',
@@ -959,7 +959,7 @@ async function verifyRemoteSmokeCoverage() {
 		"path: 'alpha-readiness/review-index.md'",
 		'alpha reviewer index',
 		'releasePolicy.channel=alpha',
-		'releasePolicy.track=1.0.2-alpha',
+		'releasePolicy.track=${RELEASE_TRACK}',
 		'releasePolicy.rank=above-rc',
 		'Alpha proof ledger',
 		'alpha-runtime-gate-ledger',
@@ -1394,8 +1394,8 @@ async function verifyPublicContractDocs() {
 		'docs/REMOTE-FUNCTIONS-ALPHA-POLICY.md'
 	];
 	const requiredAlphaReadinessMarkers = [
-		'Stable 1.0.2 gate',
-		'## Support lanes for 1.0.2-alpha',
+		`Stable ${PACKAGE_VERSION.replace(/-.*/, '')} gate`,
+		`## Support lanes for ${RELEASE_TRACK}`,
 		'`php-static`',
 		'`js-ssr`',
 		'Vite 8',
@@ -1496,14 +1496,10 @@ async function verifyLatestSvelteKitCompatibilityAudit() {
 		'https://svelte.dev/docs/kit/page-options',
 		'https://svelte.dev/docs/kit/remote-functions',
 		'Remote functions and newer Kit features',
-		...Object.entries(npmLatest.packages).map(([name, info]) => `${name}\` | \`${info.latest}`),
+		...Object.entries({ ...npmLatest.packages, ...npmLatest.adapters }).map(
+			([name, info]) => `${name}\` | \`${info.latest}`
+		),
 		'Official adapter snapshot',
-		'@sveltejs/adapter-node` | `5.5.7',
-		'@sveltejs/adapter-static` | `3.0.10',
-		'@sveltejs/adapter-cloudflare` | `7.2.9',
-		'@sveltejs/adapter-netlify` | `6.0.4',
-		'@sveltejs/adapter-vercel` | `6.3.4',
-		'@sveltejs/adapter-auto` | `7.0.1',
 		'Live blog consumer evidence',
 		'blog.ryanspice.com',
 		'seo_audit_python',
@@ -1513,11 +1509,11 @@ async function verifyLatestSvelteKitCompatibilityAudit() {
 		'alpha:latest-same-major:smoke',
 		'smoke-latest-same-major.mjs',
 		'Latest same-major fixture smoke',
-		'latest-same-major-smoke',
+		"lane: 'latest-same-major'",
 		'latest-vite-major-validation',
 		'alpha:latest-vite-major:smoke',
 		'smoke-latest-vite-major.mjs',
-		'latest-vite-major-smoke',
+		"lane: 'latest-vite-major'",
 		'Vite 8 and vite-plugin-svelte 7',
 		'emulate: async ()',
 		'supports:',
@@ -1639,10 +1635,6 @@ async function verifyNpmSnapshotConsistency() {
 	);
 	const drift = [];
 
-	if (!alphaReadinessText.includes(`alphaTarget = '${PACKAGE_VERSION}'`)) {
-		drift.push(`alphaTarget != ${PACKAGE_VERSION}`);
-	}
-
 	for (const [name, info] of Object.entries(npmLatest.packages)) {
 		const marker = `${name}\` | \`${info.latest}`;
 		if (!auditText.includes(marker)) drift.push(`${name}@${info.latest} missing from audit doc`);
@@ -1671,7 +1663,7 @@ async function verifyVersionDrift() {
 
 	for (const file of files) {
 		const text = await readFile(path.join(scriptsDir, file), 'utf8');
-		if (/1\.\d+\.\d+-alpha\.\d+/.test(text) && !text.includes('release-snapshot')) {
+		if (/\d+\.\d+\.\d+-alpha\.\d+/.test(text) && !text.includes('release-snapshot')) {
 			offenders.push(file);
 		}
 	}

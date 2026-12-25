@@ -1,6 +1,7 @@
 import type { AlphaReadinessReport } from './alpha-readiness';
 import { buildAlphaHardProofBlockers } from './alpha-hard-proof-blockers';
 import { requiredAlphaEvidence } from './alpha-required-evidence';
+import { alphaTrack } from './alpha-version';
 
 export function buildHostedSmokeChecklist(report: AlphaReadinessReport) {
 	return {
@@ -220,7 +221,7 @@ export function buildHostedSmokeChecklist(report: AlphaReadinessReport) {
 					...requiredAlphaEvidence,
 					'proofLedger',
 					'alpha-over-rc-release-policy',
-					'1.0.2-alpha',
+					alphaTrack,
 					'above-rc',
 					'alpha-runtime-gate-ledger',
 					'hosted-php-smoke-proof-required'
@@ -573,7 +574,7 @@ export function buildHostedSmokeChecklist(report: AlphaReadinessReport) {
 			{
 				endpoint: '/alpha-readiness/release-checklist.md',
 				markers: [
-					'1.0.2-alpha release checklist',
+					`${alphaTrack} release checklist`,
 					'alpha-over-rc-release-policy',
 					'desktop-shell-ui-command-mapping',
 					'community-analytics-csv-linkage',
@@ -721,7 +722,7 @@ export function buildHostedSmokeChecklist(report: AlphaReadinessReport) {
 					'releasePolicy',
 					'proofLedger',
 					'alpha-over-rc-release-policy',
-					'1.0.2-alpha',
+					alphaTrack,
 					'above-rc',
 					'alpha-runtime-gate-ledger',
 					'hosted-php-smoke-proof-required',

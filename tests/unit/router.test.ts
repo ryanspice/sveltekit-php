@@ -1,5 +1,6 @@
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { request as send } from 'node:http';
+import { symlinkSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { put, serve, type SiteOptions } from '../helpers/php-site.ts';
@@ -34,25 +35,9 @@ async function start(options: SiteOptions & { env?: NodeJS.ProcessEnv }) {
 	return site;
 }
 
-/** The request as it is written here. `fetch` would tidy up the address first. */
-function raw(origin: string, target: string) {
-	const { hostname, port } = new URL(origin);
-	return new Promise<{ status: number; text: string }>((resolve, reject) => {
-		send({ hostname, port, path: target, method: 'GET' }, (response) => {
-			const chunks: Buffer[] = [];
-			response.on('data', (chunk) => chunks.push(chunk));
-			response.on('end', () =>
-				resolve({ status: response.statusCode!, text: Buffer.concat(chunks).toString() })
-			);
-		})
-			.on('error', reject)
-			.end();
-	});
-}
-
 describe.each(modes)('files that only the server may read, $mode at "$base"', ({ mode, base }) => {
 	it('stay on the server, however they are spelled', async () => {
-		const { out, origin } = await start({ mode, base });
+		const { out, raw } = await start({ mode, base });
 		for (const file of [
 			'server/private.txt',
 			'adapter/private.txt',
@@ -111,14 +96,26 @@ describe.each(modes)('files that only the server may read, $mode at "$base"', ({
 			['/robots.txt%00.png', 400],
 			['/robots.txt%0a', 400]
 		] as const) {
-			const answer = await raw(origin, base + address);
+			const answer = await raw(base + address);
 			expect(answer.text, address).not.toContain(SECRET);
 			expect(answer.status, address).toBe(status);
 		}
 	});
 
+	it('stay on the server when a link leads to them', async () => {
+		const { out, raw } = await start({ mode, base });
+		put(out, '_protected/private.txt', SECRET);
+		put(path.dirname(out), 'outside/private.txt', SECRET);
+		// Windows only lets everybody make this kind of link.
+		symlinkSync(path.resolve(out, '_protected'), path.join(out, 'open'), 'junction');
+		symlinkSync(path.resolve(out, '../outside'), path.join(out, 'away'), 'junction');
+		for (const address of ['/open/private.txt', '/away/private.txt']) {
+			expect((await raw(base + address)).text, address).not.toContain(SECRET);
+		}
+	});
+
 	it('do not hide public files with similar names', async () => {
-		const { out, ask, origin } = await start({ mode, base });
+		const { out, ask, raw } = await start({ mode, base });
 		for (const file of [
 			'api/server/status.txt',
 			'api/adapter/status.txt',
@@ -131,13 +128,13 @@ describe.each(modes)('files that only the server may read, $mode at "$base"', ({
 			expect(await ask('/' + file), file).toMatchObject({ status: 200, text: file });
 		}
 		expect(JSON.parse((await ask('/_runtime/build-stamp.json')).text)).toMatchObject({ mode });
-		expect((await raw(origin, `${base}//robots.txt`)).text).toBe('User-agent: *');
+		expect((await raw(`${base}//robots.txt`)).text).toBe('User-agent: *');
 	});
 });
 
 describe.each(modes)('PHP files, $mode at "$base"', ({ mode, base }) => {
 	it('run, and never show their source', async () => {
-		const { origin, request } = await start({ mode, base });
+		const { raw, request } = await start({ mode, base });
 		for (const [address, text] of [
 			['/api/thing', '{"title":"From PHP"}'],
 			['/api/thing/', '{"title":"From PHP"}'],
@@ -147,7 +144,7 @@ describe.each(modes)('PHP files, $mode at "$base"', ({ mode, base }) => {
 			['/own?a=1', 'own script 1'],
 			['/upper.PHP', 'upper']
 		]) {
-			expect(await raw(origin, base + address), address).toEqual({ status: 200, text });
+			expect(await raw(base + address), address).toMatchObject({ status: 200, text });
 		}
 		// Windows opens some files under these names too. On Linux they are not found.
 		for (const address of [
@@ -161,12 +158,55 @@ describe.each(modes)('PHP files, $mode at "$base"', ({ mode, base }) => {
 			'/ROUTER.PHP',
 			'/index.php/x'
 		]) {
-			const { text } = await raw(origin, base + address);
+			const { text } = await raw(base + address);
 			expect(text, address).not.toContain(SECRET);
 			expect(text, address).not.toContain('sk_route');
 		}
 		const head = await request('/api/thing', { method: 'HEAD' });
 		expect([head.status, head.headers.get('x-ran'), await head.text()]).toEqual([200, 'yes', '']);
+	});
+
+	it('run in their own folder, as they do on Apache', async () => {
+		const { out, ask } = await start({ mode, base });
+		put(out, 'tools/where.php', '<?php echo basename(getcwd());');
+		for (const address of ['/tools/where.php', '/tools/where']) {
+			expect((await ask(address)).text, address).toBe('tools');
+		}
+	});
+});
+
+describe('files that are asked for without their extension', () => {
+	it('are not those that the build wrote', async () => {
+		const { ask } = await serve(
+			{
+				'about/+page.svelte': '',
+				'about/+page.server.php': "<?php function load() { return ['a' => 1]; }"
+			},
+			{ '/about': { prerendered: ['/about'] } }
+		);
+		expect((await ask('/about')).status).toBe(200);
+		for (const address of ['/about/index', '/about/__data', '/router', '/_runtime/compat']) {
+			expect((await ask(address)).text, address).toMatch(/^(?:404 Not Found|Access Denied)$/);
+		}
+	});
+
+	it('are left to Apache, which knows what else a site says about them', async () => {
+		const { out } = await start({});
+		const code = `
+require $argv[1] . '/_runtime/router.php';
+$_SERVER = ['SERVER_SOFTWARE' => $argv[2], 'REQUEST_URI' => $argv[3], 'SCRIPT_NAME' => '/router.php'];
+$file = sk_route(['base' => '', 'assets' => '_app', 'fallback' => null, 'proxy' => false]);
+echo basename($file);`;
+		const route = (server: string, address: string) =>
+			execFileSync('php', ['-n', '-r', code, out, server, address], { encoding: 'utf8' });
+		for (const server of ['nginx/1.28.3', 'PHP/8.3.0 (Development Server)']) {
+			expect(route(server, '/own'), server).toBe('own.php');
+		}
+		for (const server of ['Apache/2.4.72 (Unix)', 'LiteSpeed']) {
+			expect(route(server, '/own'), server).toBe('404 Not Found');
+			// Its rules only cover plain names, so pages can still come here.
+			expect(route(server, '/api/thing'), server).toBe('index.php');
+		}
 	});
 });
 
@@ -206,9 +246,9 @@ describe.each(modes)('other files, $mode at "$base"', ({ mode, base }) => {
 
 describe('requests outside of the base path', () => {
 	it('only get plain files, which browsers and crawlers look for at the root', async () => {
-		const { origin } = await start({ base: '/sites/demo' });
-		const get = async (address: string) => (await raw(origin, address)).status;
-		expect(await raw(origin, '/robots.txt')).toEqual({ status: 200, text: 'User-agent: *' });
+		const { raw } = await start({ base: '/sites/demo' });
+		const get = async (address: string) => (await raw(address)).status;
+		expect(await raw('/robots.txt')).toMatchObject({ status: 200, text: 'User-agent: *' });
 		expect(await get('/_app/version.json')).toBe(200);
 		expect(await get('/_runtime/build-stamp.json')).toBe(200);
 		expect(await get('/')).toBe(308);

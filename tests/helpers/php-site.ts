@@ -5,6 +5,7 @@
  */
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import vm from 'node:vm';
@@ -50,6 +51,9 @@ export interface SiteOptions extends AdapterOptions {
 	/** `kit.paths`. */
 	base?: string;
 	relative?: boolean;
+	origin?: string;
+	/** `kit.csrf`. SvelteKit 3 no longer has `checkOrigin`. */
+	csrf?: { checkOrigin?: boolean; trustedOrigins?: string[] };
 	/** Whether pages have a content security policy that only allows scripts by their hash. */
 	csp?: boolean;
 	/**
@@ -237,6 +241,8 @@ export async function build(
 	const {
 		base = '',
 		relative = false,
+		origin,
+		csrf,
 		csp = false,
 		kitVersion = 3,
 		plugin = true,
@@ -275,7 +281,8 @@ export async function build(
 	if (errorTemplate) put(owned.root, 'error.html', errorTemplate);
 	const config = {
 		appDir: '_app',
-		paths: { base, assets: '', relative },
+		paths: { base, assets: '', relative, origin },
+		csrf,
 		files: { routes, errorTemplate: errorTemplate && path.join(owned.root, 'error.html') }
 	};
 	const nodesOf = ({ ids, nodes = [null, null] }: Page) =>
@@ -472,7 +479,7 @@ export async function serve(
 		const program = path.join(`${out}-server`, 'handler.mjs');
 		put(`${out}-server`, 'package.json', '{"type":"module"}');
 		await start(owned, process.execPath, [program], node, {
-			SK_ORIGIN: origin,
+			SK_ORIGIN: settings.SK_ORIGIN,
 			PORT: node.split(':').at(-1)
 		});
 		settings.PHP_SIDECAR_URL = node;
@@ -493,6 +500,25 @@ export async function serve(
 			text: await response.text()
 		};
 	};
+	/** A request as it is written here. `fetch` would tidy up the address first. */
+	const raw = (
+		address: string,
+		{ body, ...options }: http.RequestOptions & { body?: string } = {}
+	) =>
+		new Promise<{ status?: number; headers: http.IncomingHttpHeaders; text: string }>(
+			(resolve, reject) => {
+				const { hostname, port } = new URL(origin);
+				const target = { hostname, port, path: address, ...options };
+				const request = http.request(target, (response) => {
+					let text = '';
+					response.setEncoding('utf8').on('data', (part) => (text += part));
+					response.on('end', () =>
+						resolve({ status: response.statusCode, headers: response.headers, text })
+					);
+				});
+				request.on('error', reject).end(body);
+			}
+		);
 	const open = async (address: string, init?: RequestInit) => {
 		const { status, headers, text } = await ask(address, init);
 		return { status, headers, html: text, ...(await openPage(text, origin + base + address)) };
@@ -503,6 +529,7 @@ export async function serve(
 		origin,
 		base,
 		request,
+		raw,
 		ask,
 		open,
 		json: async (address: string, init?: RequestInit) =>

@@ -28,7 +28,7 @@ createServer(async (req,res) => {
   let body;
   if (req.url.includes('/raw')) body = { raw:Buffer.from(await request.arrayBuffer()).toString('base64') };
   else { body=[]; for(const [name,value] of await request.formData()) body.push([name,typeof value==='string'?value:{filename:value.name,type:value.type,size:value.size,base64:Buffer.from(await value.arrayBuffer()).toString('base64')}]); }
-  res.setHeader('Content-Type','application/json');res.end(JSON.stringify({body,wire,url:req.url,contentType:req.headers['content-type'],contentLength:req.headers['content-length'],origin:req.headers.origin}));
+  res.setHeader('Content-Type','application/json');res.end(JSON.stringify({body,wire,url:req.url,contentType:req.headers['content-type'],contentLength:req.headers['content-length'],origin:req.headers.origin,forwarded:req.rawHeaders.join('|').match(/x-forwarded-[^|]+[|][^|]+/gi)}));
  } catch(error) { res.statusCode=500;res.end(String(error)); }
 }).listen(Number(process.env.PORT),'127.0.0.1');`
 	);
@@ -107,6 +107,30 @@ describe('PHP proxy path forwarding', () => {
 		expect(response.status, text).toBe(200);
 		expect(JSON.parse(text).url).toBe('/probe/raw/x');
 	});
+
+	it.each(Object.keys(transports))(
+		'replaces what the visitor says about the way of the request, with %s',
+		async (transport) => {
+			const f = await proxyFixture('/shop', transport);
+			const response = await fetch(f.origin + '/shop/raw', {
+				method: 'POST',
+				headers: {
+					Origin: f.origin,
+					'X-Forwarded-For': '203.0.113.1',
+					'X-Forwarded-Host': 'attacker.example',
+					'X-Forwarded-Proto': 'https',
+					'X-Forwarded-Port': '1'
+				},
+				body: 'probe'
+			});
+			expect((await response.json()).forwarded).toEqual([
+				'X-Forwarded-For|127.0.0.1',
+				'X-Forwarded-Proto|http',
+				`X-Forwarded-Host|${f.origin.slice(7)}`,
+				'X-Forwarded-Prefix|/shop'
+			]);
+		}
+	);
 });
 
 describe('PHP multipart proxy forwarding', () => {

@@ -71,6 +71,19 @@ describe('the .htaccess file', () => {
 		expect(everything.indexOf('router.php [L]')).toBeGreaterThan(lastRefusal);
 	});
 
+	it('starts with the rules of the app', () => {
+		const own = 'RewriteRule ^old$ /new [R=301,L]\nHeader set X-Own 1';
+		const text = getHtaccess({
+			appDir: '_app',
+			hasData: true,
+			precompress: true,
+			own: `\n${own}\n\n`
+		});
+		const [before, after] = text.split(own);
+		expect(before).not.toMatch(/^\s*[^#\s]/m);
+		expect(after).toBe('\n\n# From sveltekit-php:' + everything.slice(everything.indexOf('\n')));
+	});
+
 	it('only has the rules that the build needs, and no base path', () => {
 		const plain = getHtaccess({ appDir: 'my.app', hasData: false, precompress: false });
 		expect(plain).not.toMatch(/__data\.php|AddEncoding|ForceType|Accept-Encoding/);

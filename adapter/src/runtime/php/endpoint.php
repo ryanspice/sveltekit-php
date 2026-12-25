@@ -55,6 +55,17 @@ function sk_endpoint(array $endpoint): ?array {
 	return $endpoint;
 }
 
+/** Answer for an endpoint when one of its files threw this. */
+function sk_stop_endpoint(Throwable $error): never {
+	if ($error instanceof SK_Redirect) {
+		header('Location: ' . $error->location, true, $error->status);
+		exit;
+	}
+	$error = sk_public_error($error);
+	// SvelteKit sends the error itself. Version 1 of this adapter wrapped it, so both work.
+	sk_send_json($error + ['type' => 'error', 'error' => $error], $error['status']);
+}
+
 function sk_endpoint_response(array $endpoint): void {
 	// Drop what the route files printed while they were loaded, such as blank lines at their end.
 	ob_end_clean();
@@ -70,13 +81,8 @@ function sk_endpoint_response(array $endpoint): void {
 		$body = $result['body'] ?? null;
 		$isJson = is_array($body) || is_object($body);
 		$text = $isJson ? sk_json_encode($body) : (string)$body;
-	} catch (SK_Redirect $redirect) {
-		header('Location: ' . $redirect->location, true, $redirect->status);
-		return;
 	} catch (Throwable $error) {
-		$error = sk_public_error($error);
-		// SvelteKit sends the error itself. Version 1 of this adapter wrapped it, so both work.
-		sk_send_json($error + ['type' => 'error', 'error' => $error], $error['status']);
+		sk_stop_endpoint($error);
 	}
 	if (isset($result['status'])) http_response_code((int)$result['status']);
 	if ($isJson) header('Content-Type: application/json');

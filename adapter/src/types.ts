@@ -73,7 +73,8 @@ export interface Builder {
 		kit: {
 			appDir?: string;
 			files: { routes: string; errorTemplate?: string };
-			paths: { base: string; assets?: string; relative?: boolean };
+			paths: { base: string; assets?: string; origin?: string; relative?: boolean };
+			csrf?: { checkOrigin?: boolean; trustedOrigins?: string[] };
 		};
 	};
 	routes: Route[];

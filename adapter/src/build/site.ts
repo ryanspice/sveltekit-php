@@ -19,6 +19,8 @@ export interface Site {
 	base: string | null;
 	/** Whether pages name other files relative to their own address. */
 	relative: boolean;
+	/** The site's own origin, if the config of SvelteKit has it, and others that may send forms. */
+	origins: { own: string; trusted: string[] };
 	/** The folder with the client's files, `_app` by default. */
 	appDir: string;
 	/** Whether the client was built to ask for the data of PHP loads. */
@@ -31,6 +33,8 @@ export interface Site {
 	unannounced: Set<string>;
 	/** Set when an entry shows the page that only starts the client. */
 	needsShell: boolean;
+	/** Set when PHP answers for the data of a page. */
+	hasData: boolean;
 	warn(message: string): void;
 	/** Stop the build in strict mode, otherwise warn. */
 	problem(message: string): void;

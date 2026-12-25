@@ -82,6 +82,7 @@ function sk_answer_with(string $file): ?string {
 	$extension = strtolower(pathinfo($file, PATHINFO_EXTENSION));
 	if ($extension === 'php') {
 		$_SERVER['SCRIPT_FILENAME'] = $file;
+		chdir(dirname($file));
 		return $file;
 	}
 	$type = SK_MIME_TYPES[$extension] ?? null;
@@ -148,7 +149,11 @@ function sk_route(array $app): ?string {
 			sk_route_redirect($address . '/', $query, 301);
 			return null;
 		}
-		foreach ($hasSlash ? [] : ['.php', '.html'] as $extension) {
+		// `/name` stands for `name.php` and `name.html`, unless the build wrote that file. Apache looks
+		// for them by itself: here, the rules a site has for its own files would not count.
+		$isServed = $hasSlash || preg_match('~/(?:index|__data)$~', $address)
+			|| preg_match('/apache|litespeed/i', $_SERVER['SERVER_SOFTWARE'] ?? '');
+		foreach ($isServed ? [] : ['.php', '.html'] as $extension) {
 			$file = sk_find_file($root, $address . $extension);
 			if ($file !== null) return sk_answer_with($file);
 		}

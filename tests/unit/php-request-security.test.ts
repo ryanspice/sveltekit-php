@@ -56,6 +56,63 @@ echo sk_client_address();
 		}
 	);
 
+	it('only takes an address of a web server as an origin', () => {
+		const origins = {
+			'https://App.Example': 'https://app.example',
+			'https://app.example/': 'https://app.example',
+			'http://app.example:80': 'http://app.example',
+			'https://app.example:80': 'https://app.example:80',
+			'http://[::1]:3000': 'http://[::1]:3000',
+			'': null,
+			null: null,
+			'app.example': null,
+			'//app.example': null,
+			'ftp://app.example': null,
+			'javascript://app.example': null,
+			'https://app.example/path': null,
+			'https://app.example?x': null,
+			'https://app.example#x': null,
+			'https://user@app.example': null,
+			'https://app.example:0': null,
+			'https://app.example\n': null,
+			'https://a.example, https://b.example': null,
+			'https://a.example\\@b.example': null
+		};
+		const result = runSecurityProbe(
+			"echo json_encode(array_map('sk_normalize_origin', json_decode(getenv('ORIGINS'))));",
+			{ ORIGINS: JSON.stringify(Object.keys(origins)) }
+		);
+		expect(JSON.parse(result)).toEqual(Object.values(origins));
+	});
+
+	it.each([
+		['true', '127.0.0.1', 'https://app.example', '203.0.113.1'],
+		['true', '::ffff:127.0.0.1', 'https://app.example', '203.0.113.1'],
+		['true', '198.51.100.7', 'http://direct.example', '198.51.100.7'],
+		['', '127.0.0.1', 'http://direct.example', '127.0.0.1']
+	])(
+		'with SK_TRUSTED_PROXY_HEADERS "%s" believes what %s forwards, or not',
+		(trust, address, origin, client) => {
+			const result = runSecurityProbe(
+				`
+$_SERVER['REMOTE_ADDR'] = '${address}';
+$_SERVER['HTTP_HOST'] = 'direct.example';
+$_SERVER['HTTP_X_FORWARDED_HOST'] = 'app.example';
+$_SERVER['HTTP_X_FORWARDED_PROTO'] = 'https';
+$_SERVER['HTTP_X_FORWARDED_FOR'] = '203.0.113.1';
+echo json_encode([sk_request_origin(), sk_client_address()]);
+`,
+				{
+					SK_ORIGIN: '',
+					SK_XFF_DEPTH: '',
+					SK_TRUSTED_PROXY_IPS: '',
+					SK_TRUSTED_PROXY_HEADERS: trust
+				}
+			);
+			expect(JSON.parse(result)).toEqual([origin, client]);
+		}
+	);
+
 	it('takes an empty content length, which nginx sends when there is none, as no length', () => {
 		const result = runSecurityProbe(`
 $_SERVER['CONTENT_LENGTH'] = '';

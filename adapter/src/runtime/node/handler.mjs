@@ -1,6 +1,7 @@
-/* global base, server */
+/* global base, builtOrigin, server */
 // The app's server for js-ssr mode. PHP passes requests on to it. The build adds the lines that
-// define `server`, SvelteKit's part of the app, and `base`, the path the app was built for.
+// define `server`, SvelteKit's part of the app, and `base` and `builtOrigin`, which are `paths.base`
+// and `paths.origin` in its config.
 import { createReadStream } from 'node:fs';
 import http from 'node:http';
 import { isIP } from 'node:net';
@@ -13,7 +14,7 @@ const PROXY_DEPTH = Number(process.env.SK_XFF_DEPTH || 1);
 const PROXIES = (process.env.SK_TRUSTED_PROXY_IPS || '127.0.0.1,::1')
 	.split(',')
 	.map((ip) => ip.trim());
-const ORIGIN = process.env.SK_ORIGIN ? normalizeOrigin(process.env.SK_ORIGIN) : null;
+const ORIGIN = normalizeOrigin(process.env.SK_ORIGIN || builtOrigin);
 const DEBUG = process.env.SK_DEBUG === 'true' || process.env.ADAPTER_DEBUG === 'true';
 
 if (!Number.isInteger(PORT) || PORT < 0 || PORT > 65535) throw new Error('Invalid PORT');
@@ -78,13 +79,13 @@ async function toRequest(req, signal) {
 	const proxied = isFromProxy(req);
 	const header = (/** @type {string} */ name) => (proxied && req.headers[name]) || undefined;
 	const host = header('x-forwarded-host') ?? req.headers.host;
-	const origin = ORIGIN ?? normalizeOrigin(`${header('x-forwarded-proto') ?? 'http'}://${host}`);
+	const site = ORIGIN ?? normalizeOrigin(`${header('x-forwarded-proto') ?? 'http'}://${host}`);
 	const address = req.url ?? '';
 	// eslint-disable-next-line no-control-regex -- No address has control characters in it.
-	if (!origin || !/^\/(?!\/)/.test(address) || /[\\\x00-\x20\x7f]/.test(address))
+	if (!site || !/^\/(?!\/)/.test(address) || /[\\\x00-\x20\x7f]/.test(address))
 		throw reject(400, 'Bad Request');
 
-	const url = new URL(origin + address);
+	const url = new URL(site + address);
 	// A proxy may have taken the base path off.
 	const isInside = url.pathname === base || url.pathname.startsWith(base + '/');
 	if (!isInside) url.pathname = base + url.pathname;
@@ -173,10 +174,12 @@ http
 			const isRejected = status === 400 || status === 413;
 			if (!isRejected) console.error(error);
 			if (res.headersSent) return void res.destroy();
-			// The rest of a body that is too large is not worth waiting for.
-			if (status === 413) req.resume();
-			res.writeHead(isRejected ? status : 500, status === 413 ? { Connection: 'close' } : {});
-			res.end(isRejected ? /** @type {Error} */ (error).message : 'Internal Server Error');
+			const text = isRejected ? /** @type {Error} */ (error).message : 'Internal Server Error';
+			res.writeHead(isRejected ? status : 500, { 'Content-Length': text.length });
+			if (status !== 413) return void res.end(text);
+			// Most senders only listen when they are done, and miss it if the connection closes before.
+			res.write(text);
+			req.once('close', () => res.end()).resume();
 		}
 	})
 	.listen(PORT, HOST, () => console.log(`Listening on port ${PORT}`));

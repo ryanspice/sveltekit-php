@@ -108,12 +108,12 @@ export function renderAlphaReadinessMarkdown(
 		'- Hosted smoke must reject `<script`, `sveltekit:start`, and `data-sveltekit-hydrate` in the fixture HTML.',
 		'- Release use: proves blog/static-theme pages can avoid client hydration repaint when the route is intended to be fully prerendered.',
 		'',
-		'## Current Svelte 5/SvelteKit 2 adapter parity snapshot',
+		'## Current Svelte 5/SvelteKit 3 adapter parity snapshot',
 		'',
 		`- Last reviewed: ${report.latestPackageSnapshotReviewed}.`,
 		'- Marker: `latest-sveltekit-compatibility-audit`.',
-		'- Same-major support: Svelte 5 and SvelteKit 2 stay green through the packed latest-same-major fixture smoke.',
-		'- Validation lane: Vite 8 and `@sveltejs/vite-plugin-svelte` 7 have isolated fixture proof through `alpha:latest-vite-major:smoke`; dependency floors stay unchanged.',
+		'- Same-major support: The demo and the browser tests run on Svelte 5, SvelteKit 3 and Vite 8. The packed latest-same-major fixture smoke builds with the latest release of each.',
+		'- Validation lane: `alpha:latest-vite-major:smoke` does the same with the latest Vite 8 and `@sveltejs/vite-plugin-svelte` 7. SvelteKit 2 is covered by `test:kit-compatibility`.',
 		'',
 		...report.latestPackageSnapshot.map(
 			(item) =>

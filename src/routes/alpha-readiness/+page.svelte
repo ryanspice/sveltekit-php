@@ -8,6 +8,7 @@
 		type AlphaReadinessStatus
 	} from '#lib/alpha-readiness.ts';
 	import { buildAlphaNativeHostContract } from '#lib/alpha-native-host-contract.ts';
+	import { alphaTrack } from '#lib/alpha-version.ts';
 	import { requiredAlphaEvidence } from '#lib/alpha-required-evidence.ts';
 	import NativeTitlebar from '#lib/components/native-shell/NativeTitlebar.svelte';
 	import NativeHostBridgeStatus from '#lib/components/native-shell/NativeHostBridgeStatus.svelte';
@@ -688,10 +689,10 @@
 			<p class="eyebrow">requiredEvidence / required-alpha-evidence</p>
 			<h2 id="required-alpha-evidence-heading">Required alpha evidence</h2>
 			<p>
-				These markers define the live reviewer boundary for treating this as a real 1.0.2-alpha
-				candidate instead of a generic adapter smoke test. They must stay synchronized across
-				package metadata, package contract, release manifest, evidence index, hosted smoke
-				checklist, remote smoke, reports, graphics, and this page.
+				These markers define the live reviewer boundary for treating this as a real {alphaTrack}
+				candidate instead of a generic adapter smoke test. They must stay synchronized across package
+				metadata, package contract, release manifest, evidence index, hosted smoke checklist, remote smoke,
+				reports, graphics, and this page.
 			</p>
 		</div>
 		<div class="native-contract-grid">

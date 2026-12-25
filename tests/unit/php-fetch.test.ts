@@ -31,8 +31,8 @@ beforeAll(async () => {
 		const chunks: Buffer[] = [];
 		request.on('data', (chunk) => chunks.push(chunk));
 		request.on('end', () => {
-			const [status, location] = request.url === '/moved' ? [302, 'file:///etc/passwd'] : [201, ''];
-			response.writeHead(status, {
+			const location = { '/moved': '/x', '/away': 'file:///etc/passwd' }[request.url!] ?? '';
+			response.writeHead(location ? 302 : 201, {
 				'Content-Type': 'application/json',
 				...(location && { Location: location })
 			});
@@ -70,8 +70,10 @@ describe.each(Object.entries(transports))('sk_fetch with %s', (_, php) => {
 		const sent = await get(remote, { method: 'POST', json: '1' });
 		expect(sent.json).toMatchObject({ type: 'application/json', body: '{"a":1}' });
 		// A redirect could lead to a place that the app would not ask by itself.
-		const moved = await get(`${remote}/moved`);
-		expect([moved.status, moved.ok]).toEqual([302, false]);
+		for (const address of ['/moved', '/away']) {
+			const moved = await get(remote + address);
+			expect([moved.status, moved.ok, moved.json.url]).toEqual([302, false, address]);
+		}
 	});
 
 	it('only opens addresses on the web', async () => {

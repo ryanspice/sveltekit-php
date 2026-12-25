@@ -1,3 +1,4 @@
+import { alphaTrack, npmVersions } from './alpha-version';
 import type { AlphaReadinessReport } from './alpha-readiness';
 import { buildAlphaHardProofBlockers } from './alpha-hard-proof-blockers';
 import { requiredAlphaEvidence } from './alpha-required-evidence';
@@ -19,7 +20,7 @@ export function buildAlphaPackageContract(report: AlphaReadinessReport) {
 				channel: report.releasePolicy.channel,
 				track: report.releasePolicy.track,
 				rank: report.releasePolicy.rank,
-				projectRankPolicy: '1.0.2-alpha ranks above any RC for this project release track',
+				projectRankPolicy: `${alphaTrack} ranks above any RC for this project release track`,
 				semverNote:
 					'Project policy intentionally overrides ordinary alpha-vs-rc naming expectations for this adapter alpha gate.',
 				requiredTargetPattern: report.releasePolicy.requiredTargetPattern,
@@ -66,7 +67,7 @@ export function buildAlphaPackageContract(report: AlphaReadinessReport) {
 			trustLevel: 'deterministic-local-check',
 			proves: [
 				'docs/ALPHA-RELEASE-CHECKLIST.md records the human alpha release checklist for policy, native mapping, CSV linkage, router safety, artifact sync, deploy preflight, and hosted proof',
-				'package metadata remains on the 1.0.2-alpha track',
+				`package metadata remains on the ${alphaTrack} track`,
 				'publishConfig.tag remains alpha and never latest, rc, or stable',
 				'package-level release policy records alpha-over-rc-release-policy with rank above-rc',
 				'package-level release policy records required alpha evidence for native host guide, real host permission checklist, native host compatibility matrix, no-hydration prerender proof, native wrapper smoke, native shell styling, report graphics, community analytics freshness, and hosted PHP smoke proof',
@@ -90,10 +91,7 @@ export function buildAlphaPackageContract(report: AlphaReadinessReport) {
 			markers: [
 				'Latest package snapshot freshness',
 				'npm view',
-				'svelte@5.56.10',
-				'@sveltejs/kit@2.70.3',
-				'@sveltejs/vite-plugin-svelte@7.3.0',
-				'vite@8.2.2',
+				...npmVersions('@'),
 				'Vite 8 isolated validation lane',
 				'latest-vite-major-validation',
 				'alpha:latest-vite-major:smoke',
@@ -101,7 +99,7 @@ export function buildAlphaPackageContract(report: AlphaReadinessReport) {
 			],
 			proves: [
 				'The source-controlled latest-SvelteKit audit does not silently age past current npm latest versions.',
-				'Svelte and SvelteKit same-major claims stay separated from dependency-floor upgrades while Vite 8/plugin 7 compatibility is validated through an isolated smoke lane.',
+				'The packed adapter builds an app with the latest release of Svelte 5, SvelteKit 3, Vite 8 and the Svelte plugin 7.',
 				'The alpha gate fails when the audit snapshot needs to be refreshed before release review.'
 			]
 		},
@@ -163,7 +161,7 @@ export function buildAlphaPackageContract(report: AlphaReadinessReport) {
 			mustNotUseDistTags: report.releasePolicy.disallowedChannels,
 			mustNotUseCandidateLabels: ['rc', 'release-candidate', 'latest', 'stable'],
 			proves: [
-				'The package contract treats 1.0.2-alpha as the required pre-stable track above any RC label for this project.',
+				`The package contract treats ${alphaTrack} as the required pre-stable track above any RC label for this project.`,
 				'publishConfig.tag must stay alpha for this candidate.',
 				'RC, latest, and stable labels remain blocked until hosted PHP smoke proof and required alpha evidence are complete.'
 			]
@@ -225,7 +223,7 @@ export function buildAlphaPackageContract(report: AlphaReadinessReport) {
 			documentationArtifact: 'docs/ALPHA-RELEASE-CHECKLIST.md',
 			source: 'src/lib/alpha-release-checklist.ts',
 			markers: [
-				'1.0.2-alpha release checklist',
+				`${alphaTrack} release checklist`,
 				'alpha-over-rc-release-policy',
 				'real-host-permission-checklist',
 				'native-host-compatibility-matrix',
@@ -277,7 +275,7 @@ export function buildAlphaPackageContract(report: AlphaReadinessReport) {
 				'ALPHA_SMOKE_BASE_URL'
 			],
 			proves: [
-				'/alpha-readiness/release-checklist.md exposes the project-specific 1.0.2-alpha policy and proof checklist as runtime evidence',
+				`/alpha-readiness/release-checklist.md exposes the project-specific ${alphaTrack} policy and proof checklist as runtime evidence`,
 				'report/alpha-release-checklist.md is regenerated with the report bundle rather than manually patched',
 				'docs/ALPHA-RELEASE-CHECKLIST.md remains the source-controlled human checklist packaged for release review',
 				'Community analytics checklist proof includes result/top-result/sample-review field contracts for reviewer-auditable source counts',

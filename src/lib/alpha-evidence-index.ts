@@ -1,6 +1,7 @@
 import type { AlphaReadinessReport } from './alpha-readiness';
 import { buildAlphaHardProofBlockers } from './alpha-hard-proof-blockers';
 import { requiredAlphaEvidence } from './alpha-required-evidence';
+import { alphaTrack } from './alpha-version';
 
 export function buildAlphaEvidenceIndex(report: AlphaReadinessReport) {
 	return {
@@ -28,7 +29,7 @@ export function buildAlphaEvidenceIndex(report: AlphaReadinessReport) {
 				manifestEndpoint: '/alpha-readiness/release-manifest.json',
 				packageContractEndpoint: '/alpha-readiness/package-contract.json',
 				markers: [
-					'1.0.2-alpha release checklist',
+					`${alphaTrack} release checklist`,
 					'alpha-over-rc-release-policy',
 					'desktop-shell-ui-command-mapping',
 					'community-analytics-csv-linkage',
@@ -69,7 +70,7 @@ export function buildAlphaEvidenceIndex(report: AlphaReadinessReport) {
 					'requiredEvidence',
 					'alpha-over-rc-release-policy',
 					'projectRankPolicy',
-					'1.0.2-alpha',
+					alphaTrack,
 					'above-rc',
 					'disallowedCandidateLabels',
 					'mustNotUseCandidateLabels',
@@ -93,8 +94,7 @@ export function buildAlphaEvidenceIndex(report: AlphaReadinessReport) {
 				],
 				proofStage: 'release-policy-evidence-boundary',
 				trustLevel: 'deterministic-runtime-evidence',
-				proofUse:
-					'Central index of the evidence required before the 1.0.2-alpha track can be treated as alpha-reviewable rather than a generic adapter smoke test.'
+				proofUse: `Central index of the evidence required before the ${alphaTrack} track can be treated as alpha-reviewable rather than a generic adapter smoke test.`
 			},
 			{
 				id: 'hard-proof-blocker-ledger',
@@ -784,7 +784,7 @@ export function buildAlphaEvidenceIndex(report: AlphaReadinessReport) {
 			'Required alpha evidence must stay synchronized across package metadata, package contract, release manifest, evidence index, hosted smoke checklist, and remote smoke.',
 			'Adapter platform emulation must stay capability-only and synchronized across source, generated adapter bundle, package contract, evidence index, release-prep, and report handoffs.',
 			'The alpha release checklist must stay synchronized with package files, package contract, release manifest, evidence index, release-prep, and hosted smoke expectations.',
-			'Alpha-over-RC policy must stay explicit: projectRankPolicy above-rc, 1.0.2-alpha track, alpha dist-tag, and disallowed RC/latest/stable candidate labels.',
+			`Alpha-over-RC policy must stay explicit: projectRankPolicy above-rc, ${alphaTrack} track, alpha dist-tag, and disallowed RC/latest/stable candidate labels.`,
 			'Desktop shell helper mappings must stay explicit through getDesktopShellUiCommandMapping, desktopShellUiHelper, desktopShellUiEvidence, and nativeHostBridgeMapping evidence.',
 			'The native host bridge status is proof of a host seam/fallback, not proof of real OS-native Mica or macOS chrome until a wrapper supplies handlers.',
 			'Every generated artifact must be regenerated after source changes before the report bundle is current.',

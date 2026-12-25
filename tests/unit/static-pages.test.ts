@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { build, serve } from '../helpers/php-site.ts';
+import { build, serve, type SiteOptions } from '../helpers/php-site.ts';
 
 const load = (body: string) => `<?php\nfunction load(array $event) { ${body} }\n`;
 
@@ -67,6 +67,16 @@ describe('the slash at the end of an address', () => {
 		// The page at the base path itself always has one.
 		expect(await ask('')).toMatchObject({ status: 308, location: '/docs/' });
 		expect((await ask('/')).headers.get('link')).toBe(null);
+	});
+
+	it('counts without a host when none is set, since a visitor can make one up', async () => {
+		const { raw } = await serve(
+			{ 'about/+page.svelte': '' },
+			{ '/about': { prerendered: ['/about'] } },
+			{ env: { SK_ORIGIN: '' } }
+		);
+		const { headers } = await raw('/about/', { headers: { host: 'attacker.example' } });
+		expect(headers.link).toBe('</about>; rel="canonical"');
 	});
 
 	it("is added for pages with trailingSlash = 'always'", async () => {
@@ -303,6 +313,19 @@ describe('redirects that SvelteKit found while it rendered the site', () => {
 		expect((await ask('/old')).location).toBe('/moved/new?a=1');
 		expect((await ask('/away')).location).toBe("https://other.example/it's");
 	});
+
+	it('follow a site from the root of the host too, except to another host', async () => {
+		const { ask } = await serve(files, pages, {
+			relative: true,
+			redirects: {
+				'/old': { status: 301, location: '/new' },
+				'/away': { status: 301, location: '//other.example/new' }
+			},
+			basePath: '/moved'
+		});
+		expect((await ask('/old')).location).toBe('/moved/new');
+		expect((await ask('/away')).location).toBe('//other.example/new');
+	});
 });
 
 describe('answers of endpoints that SvelteKit called at build time', () => {
@@ -318,7 +341,7 @@ describe('answers of endpoints that SvelteKit called at build time', () => {
 	)(
 		'stay files, also when they are HTML: SvelteKit $kitVersion, $mode, "$base"',
 		async (options) => {
-			const { request, heading, has } = await serve(
+			const { request, heading, has, read } = await serve(
 				{
 					'(exports)/report.html/+server.ts': '',
 					'(exports)/report.json/+server.ts': '',
@@ -340,6 +363,7 @@ describe('answers of endpoints that SvelteKit called at build time', () => {
 				expect([response.status, await response.text()], address).toEqual([200, text]);
 				expect(response.headers.get('content-type'), address).toContain(type);
 			}
+			expect(read('report.html')).toBe(html);
 			expect(await heading('/article')).toBe('/(exports)/article');
 			expect([has('article/index.php'), has('article.html')]).toEqual([true, false]);
 		}
@@ -375,9 +399,17 @@ describe('addresses that have no page', () => {
 	});
 
 	it('can use a fallback that is a PHP file', async () => {
-		const { open, read } = await serve(files, pages, { fallback: 'app.php' });
+		const template = '<?xml version="1.0"?>';
+		const { open, read } = await serve(files, pages, { fallback: 'app.php', template });
 		expect(read('app.php')).toContain('kit.start(app, element)');
-		expect(await open('/7')).toMatchObject({ status: 200, count: 1 });
+		const { status, count, html } = await open('/7');
+		expect([status, count, html.includes(template)]).toEqual([200, 1, true]);
+	});
+
+	it('start the client with the base path that the site has now', async () => {
+		const options = { fallback: true, relative: true, base: '/b', basePath: '/moved' };
+		const { open } = await serve(files, pages, options);
+		expect(await open('/7')).toMatchObject({ status: 200, count: 1, base: '/moved' });
 	});
 
 	it('are named when the fallback would hide a file of the site', async () => {
@@ -386,6 +418,24 @@ describe('addresses that have no page', () => {
 		expect(warnings.join()).toContain(
 			'The fallback replaces another file of the site, /hello.html'
 		);
+	});
+});
+
+describe("the app's own rules for Apache", () => {
+	const withRules = (options: SiteOptions) =>
+		build(
+			{ '+page.svelte': '' },
+			{ '/': { prerendered: ['/'] } },
+			{ client: { '.htaccess': 'Header set X-Own 1' }, ...options }
+		);
+
+	it('come from .htaccess in the static files, and are followed by those of the build', async () => {
+		const { read, notes } = await withRules({});
+		expect(read('.htaccess')).toMatch(/^# [^\n]+\n\n# [^\n]+\nHeader set X-Own 1\n[^]+router\.php/);
+		expect(notes.join()).toContain('.htaccess');
+		const plain = await withRules({ client: {} });
+		expect(plain.read('.htaccess')).not.toContain('X-Own');
+		expect(plain.notes.join()).not.toContain('.htaccess');
 	});
 });
 

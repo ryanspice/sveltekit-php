@@ -452,6 +452,42 @@ import { createHash as createHash2 } from "node:crypto";
 import { readFile as readFile3, rm } from "node:fs/promises";
 import path4 from "node:path";
 
+// adapter/src/utils/fs.ts
+import { access } from "node:fs/promises";
+import { existsSync, rmSync } from "node:fs";
+async function exists(p) {
+  try {
+    await access(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+async function cleanBuildDirectory(dir, {
+  strict,
+  warn,
+  remove = rmSync,
+  pathExists = existsSync,
+  wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds))
+}) {
+  if (!pathExists(dir))
+    return;
+  try {
+    remove(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+    return;
+  } catch {
+    await wait(200);
+  }
+  try {
+    remove(dir, { recursive: true, force: true });
+  } catch (error) {
+    const message = `Failed to clean ${dir}: ${String(error)}`;
+    if (!strict)
+      warn(`${message} Refusing to build into stale output.`);
+    throw new Error(message, { cause: error });
+  }
+}
+
 // adapter/src/utils/paths.ts
 function toPhpIdentifier(s) {
   const t = s.replace(/[^A-Za-z0-9_]/g, "_");
@@ -652,6 +688,17 @@ function phpFunctions(source) {
   return found;
 }
 var withoutComments = (source) => source.replace(PHP_TEXT_RE, (text) => /^(?:\/[/*]|#)/.test(text) ? " " : text);
+var DECLARATION = /(?:#\[[^;]*?\]\s*)*(?:(?:abstract|final|readonly)\s+)*(?:function\s+&?\s*\w+\s*\(|(?:class|interface|trait|enum)\s+\w|(?:namespace|use|const)\s|declare\s*\()[^;]*;/gi;
+function runsWhenLoaded(source) {
+  let code = source.replace(PHP_TEXT_RE, " ");
+  if (/\bnamespace\b[^;{]*\{/i.test(code))
+    return true;
+  for (let before = "";before !== code; ) {
+    before = code;
+    code = code.replace(/\{[^{}]*\}/g, ";");
+  }
+  return /\w/.test(code.replace(DECLARATION, " "));
+}
 function roleOf(name, kind, prefix) {
   const own = name.startsWith(prefix + "_") ? name.slice(prefix.length + 1) : null;
   if (kind === "endpoint") {
@@ -699,8 +746,10 @@ function readPhpHandlers(source, rel, kind, prefix) {
     else
       handlers.actions[role.slice("action_".length)] = callable;
   }
-  if (renames.size === 0)
+  const runs = runsWhenLoaded(source);
+  if (renames.size === 0 && (kind === "endpoint" || !runs)) {
     errors.push(`No callable PHP handler exports found in ${rel}`);
+  }
   if (errors.length > 0)
     throw new Error(errors.join(`
 `));
@@ -716,6 +765,7 @@ function readPhpHandlers(source, rel, kind, prefix) {
   return {
     source: renamed + source.slice(end),
     handlers,
+    runs,
     helpers: [...new Set(helpers)],
     declares,
     calls: names.filter((name) => !declares.includes(name))
@@ -764,11 +814,11 @@ function findUses(source, load) {
   const rest = code.replace(declaration[0], "");
   for (const { index, 0: variable } of rest.matchAll(new RegExp(`\\$${event}\\b`, "g"))) {
     const after = rest.slice(index + variable.length);
-    const access = /^\s*(?:\[\s*(['"])(\w+)\1\s*\]|->\s*(\w+))\s*(->\s*\w+)?/.exec(after);
-    const key = access?.[2] ?? access?.[3] ?? "";
+    const access2 = /^\s*(?:\[\s*(['"])(\w+)\1\s*\]|->\s*(\w+))\s*(->\s*\w+)?/.exec(after);
+    const key = access2?.[2] ?? access2?.[3] ?? "";
     if (!Object.hasOwn(EVENT_KEYS, key))
       return EVERYTHING;
-    const isAddress = key === "request" && !/^->\s*(?!url)\w/.test(access[4] ?? "");
+    const isAddress = key === "request" && !/^->\s*(?!url)\w/.test(access2[4] ?? "");
     const use = isAddress ? "url" : EVENT_KEYS[key];
     if (use)
       uses[use] = 1;
@@ -836,7 +886,7 @@ async function readServerFiles(root, files, mode) {
       continue;
     }
     const prefix = fnPrefixForServerFile(rel.replace(/\.server@\.php$/, "@.server.php"));
-    const { source, handlers, helpers, ...calls } = readPhpHandlers(await read(rel), rel, kind, prefix);
+    const { source, handlers, runs, helpers, ...calls } = readPhpHandlers(await read(rel), rel, kind, prefix);
     functions.set(key, calls);
     found.php.set(key, {
       rel,
@@ -846,6 +896,7 @@ async function readServerFiles(root, files, mode) {
       source,
       copy: copyName(folder, kind, taken),
       handlers,
+      runs,
       helpers,
       uses: {}
     });
@@ -918,7 +969,7 @@ function planPage(site, id) {
       const warned = warnedLayouts.get(site.files) ?? new Set;
       warnedLayouts.set(site.files, warned);
       if (!warned.has(rel)) {
-        site.warn(`${rel} runs, but the browser does not receive its data: SvelteKit has no layout in that folder. Add a +layout.svelte or +layout.server.js next to it, or read the data through parentdata.`);
+        site.warn(`${rel} runs, but the browser does not receive its data: SvelteKit has no layout in that folder. That is fine for a guard. For data, add a +layout.svelte or +layout.server.js next to it, or read it in PHP through parentdata.`);
       }
       warned.add(rel);
     }
@@ -932,14 +983,20 @@ function planPage(site, id) {
       }
     ];
   });
-  return { files, loads, positions };
+  const comesFirst = loads.length > 0 || files.some(({ runs }) => runs);
+  return { files, loads, comesFirst, positions };
 }
-function clientAsks(site, id) {
-  if (site.clientAsksForPhp)
-    return true;
-  return foldersUp(id).some((folder) => (site.files.get(folder) ?? []).some((name) => (folder === folderOf(id) ? /^\+(?:page|layout)\.server\.[jt]s$/ : /^\+layout\.server\.[jt]s$/).test(name)));
+var dataFile = (site, folder) => path4.join(site.out, folder, "__data.json");
+var hasServerScript = (site, id) => foldersUp(id).some((folder) => (site.files.get(folder) ?? []).some((name) => (folder === folderOf(id) ? /^\+(?:page|layout)\.server\.[jt]s$/ : /^\+layout\.server\.[jt]s$/).test(name)));
+function clientAsks(site, id, { comesFirst }, hasOwnLoad) {
+  if (!comesFirst)
+    return false;
+  const asks = hasOwnLoad || site.clientAsksForPhp;
+  if (!asks)
+    site.unannounced.add(id);
+  return asks;
 }
-function openPage(site, folder, id, { files, loads }, { slash = false, client = false, streams = true, isShell = false } = {}) {
+function openPage(site, folder, id, { files, loads }, { slash = false, client = false, streams = true, isShell = false, isData = false } = {}) {
   for (const file of files)
     site.used.add(file);
   if (client)
@@ -964,11 +1021,18 @@ function openPage(site, folder, id, { files, loads }, { slash = false, client = 
   };
   return [
     phpRequire(folder, "_runtime/page.php"),
-    `$skPage = sk_page(${phpValue(definition)});`,
-    ...files.map(({ copy }) => phpRequire(folder, `_protected/${copy}`))
+    `$skPage = sk_page(${phpValue(definition)}${isData ? ", true" : ""});`,
+    ...loadFiles(folder, files, "sk_stop_page($skPage, $skError);")
   ].join(`
 `);
 }
+var loadFiles = (folder, files, stop) => [
+  "try {",
+  ...files.map(({ copy }) => "\t" + phpRequire(folder, `_protected/${copy}`)),
+  "} catch (Throwable $skError) {",
+  "\t" + stop,
+  "}"
+];
 async function writeEntry(site, folder, route, php) {
   const { endpoint } = route;
   await writeOutput(site, path4.join(folder, endpoint ? "_page.php" : "index.php"), php);
@@ -994,7 +1058,7 @@ async function writeEndpoint(site, folder, file, hasPage = false) {
     phpRequire(folder, "_runtime/endpoint.php"),
     `$skEndpoint = sk_endpoint(${phpValue(definition)});`,
     ...hasPage ? ["if ($skEndpoint === null) {", "\trequire __DIR__ . '/_page.php';", "\treturn;", "}"] : [],
-    phpRequire(folder, `_protected/${file.copy}`),
+    ...loadFiles(folder, [file], "sk_stop_endpoint($skError);"),
     "sk_endpoint_response($skEndpoint);",
     ""
   ];
@@ -1002,24 +1066,18 @@ async function writeEndpoint(site, folder, file, hasPage = false) {
 `));
   site.entries.add(folder);
 }
-async function readPageData(site, folder, count) {
-  const file = path4.join(site.out, folder, "__data.json");
-  const text = await readFile3(file, "utf8").catch(() => null);
-  if (text === null)
-    return { file: null, nodes: Array(count).fill(null), lines: [] };
-  const [first, ...lines] = text.split(`
-`);
-  const { nodes = [] } = JSON.parse(first);
-  return { file, nodes, lines };
-}
 async function writeData(site, folder, id, page) {
-  if (!page.loads.length)
+  if (!page.comesFirst)
     return;
-  if (!clientAsks(site, id))
-    site.unannounced.add(id);
-  const data = await readPageData(site, folder, page.positions.length + 1);
-  if (data.nodes.length !== page.positions.length + 1) {
-    site.problem(`SvelteKit wrote ${data.nodes.length} parts of data for /${folder}, but its route has ${page.positions.length + 1}. The data of its PHP files cannot be matched to them.`);
+  const file = dataFile(site, folder);
+  const text = await readFile3(file, "utf8").catch(() => null);
+  const count = page.positions.length + 1;
+  const [first, ...lines] = text?.split(`
+`) ?? [];
+  const rendered = first ? JSON.parse(first).nodes : undefined;
+  const data = { nodes: rendered ?? Array(count).fill(null), lines };
+  if (data.nodes.length !== count) {
+    site.problem(`SvelteKit wrote ${data.nodes.length} parts of data for /${folder}, but its route has ${count}. The data of its PHP files cannot be matched to them.`);
   }
   const nodes = [...data.nodes];
   for (const { position, hasNode } of page.loads)
@@ -1027,13 +1085,14 @@ async function writeData(site, folder, id, page) {
       nodes[position] = null;
   const chunks = keepUsedChunks(nodes, data.lines);
   const answer = [nodes.map((node) => JSON.stringify(node)), ...chunks ? [chunks] : []];
+  const open = openPage(site, folder, id, page, { isData: true });
   const php = `<?php
-${openPage(site, folder, id, page)}
+${open}
 sk_data_response($skPage, ${answer.map(phpValue).join(", ")});
 `;
   await writeOutput(site, path4.join(folder, "__data.php"), php);
-  if (data.file)
-    await rm(data.file);
+  await rm(file, { force: true });
+  site.hasData = true;
 }
 function fillPage(site, html, boot, folder, page) {
   const { loads, positions } = page;
@@ -1084,9 +1143,10 @@ async function writeRenderedPage(site, { folder, file, slash }, route) {
   if (page.files.length) {
     edits.push(...fillPage(site, html, boot, folder, page));
     const { setup: setup2, php: php2 } = printPage(html, boot, edits);
+    const asks = clientAsks(site, route.id, page, await exists(dataFile(site, folder)));
     const open = openPage(site, folder, route.id, page, {
       slash,
-      client: boot !== null && clientAsks(site, route.id),
+      client: boot !== null && asks,
       streams: !hasScriptHash(html, boot)
     });
     const lines2 = [open, "$skDocument = sk_document($skPage);", ...setup2 ? [setup2] : []];
@@ -1113,7 +1173,8 @@ async function writeShellPage(site, folder, route, { slash = false } = {}) {
   } else {
     site.needsShell = true;
     if (page.files.length) {
-      const options = { slash, client: clientAsks(site, route.id), isShell: true };
+      const client = clientAsks(site, route.id, page, hasServerScript(site, route.id));
+      const options = { slash, client, isShell: true };
       lines.push(openPage(site, folder, route.id, page, options), "sk_document($skPage);");
       await writeData(site, folder, route.id, page);
     } else {
@@ -1312,7 +1373,7 @@ ${list(unanswered)}`);
 ${list(unused.map(({ rel }) => rel))}`);
   }
   if (site.unannounced.size) {
-    site.warn(`The browser does not know that PHP loads data for these pages, and shows them without it when a visitor comes by a link. Add phpLoads(), which sveltekit-php exports, to the plugins in vite.config.js, before sveltekit():
+    site.warn(`The browser does not know that PHP loads data for these pages or guards them, and does not ask it when a visitor comes by a link. Add phpLoads(), which sveltekit-php exports, to the plugins in vite.config.js, before sveltekit():
 ${list(site.unannounced)}`);
   }
 }
@@ -1368,10 +1429,16 @@ var data = `
 function getHtaccess({
   appDir,
   hasData,
-  precompress
+  precompress,
+  own = ""
 }) {
   return `# Written by sveltekit-php, together with the site. The next build replaces it.
-Options -MultiViews -Indexes
+${own && `
+# From .htaccess in the app's folder for static files:
+${own.trim()}
+
+# From sveltekit-php:
+`}Options -MultiViews -Indexes
 DirectoryIndex index.php index.html
 AddDefaultCharset utf-8
 
@@ -1404,9 +1471,21 @@ ${hasData ? data : ""}${precompress ? compressedCopies : ""}
 	RewriteCond %{REQUEST_FILENAME} -f
 	RewriteRule .* - [L]
 
-	# Pages and endpoints. The router takes all others: it knows about parameters and special names.
+	# Pages and endpoints.
 	RewriteCond %{REQUEST_FILENAME}/index.php -f
 	RewriteRule ^([\\w./~-]*?)/?$ %{ENV:SK_BASE}/$1/index.php [L]
+
+	# Other pages: /folder/ for its index.html, and /name for name.php or name.html.
+	RewriteCond %{REQUEST_FILENAME}/index.html -f
+	RewriteRule ^([\\w./~-]+)/$ %{ENV:SK_BASE}/$1/index.html [L]
+	RewriteCond %{PATH_INFO} ^$
+	RewriteCond %{REQUEST_FILENAME}.php -f
+	RewriteRule ^(?!(?:.*/)?(?:index|__data)$)[\\w./~-]*[\\w~-]$ %{ENV:SK_BASE}/$0.php [L]
+	RewriteCond %{PATH_INFO} ^$
+	RewriteCond %{REQUEST_FILENAME}.html -f
+	RewriteRule ^(?!(?:.*/)?index$)[\\w./~-]*[\\w~-]$ %{ENV:SK_BASE}/$0.html [L]
+
+	# The router takes all others: it knows about parameters and special names.
 	RewriteRule .* %{ENV:SK_BASE}/router.php [L]
 </IfModule>
 
@@ -1470,44 +1549,6 @@ function buildManifest(routeIds, phpEndpoints, entries) {
 import { copyFile, mkdir as mkdir2, readFile as readFile5, writeFile as writeFile2 } from "node:fs/promises";
 import path6 from "node:path";
 import { fileURLToPath } from "node:url";
-
-// adapter/src/utils/fs.ts
-import { access } from "node:fs/promises";
-import { existsSync, rmSync } from "node:fs";
-async function exists(p) {
-  try {
-    await access(p);
-    return true;
-  } catch {
-    return false;
-  }
-}
-async function cleanBuildDirectory(dir, {
-  strict,
-  warn,
-  remove = rmSync,
-  pathExists = existsSync,
-  wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds))
-}) {
-  if (!pathExists(dir))
-    return;
-  try {
-    remove(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
-    return;
-  } catch {
-    await wait(200);
-  }
-  try {
-    remove(dir, { recursive: true, force: true });
-  } catch (error) {
-    const message = `Failed to clean ${dir}: ${String(error)}`;
-    if (!strict)
-      warn(`${message} Refusing to build into stale output.`);
-    throw new Error(message, { cause: error });
-  }
-}
-
-// adapter/src/build/runtime.ts
 async function runtimeFile(name) {
   for (const folder of ["./src/runtime/", "../runtime/"]) {
     const file = fileURLToPath(new URL(folder + name, import.meta.url));
@@ -1537,7 +1578,6 @@ var ERROR_TEMPLATE = `<!doctype html>
 async function writeRuntime(site, builder, { manifest, fallback }) {
   const kinds = new Set([...site.php.values()].map(({ kind }) => kind));
   const files = [
-    "compat.php",
     "static.php",
     "router.php",
     ...kinds.has("page") || kinds.has("layout") ? ["page.php"] : [],
@@ -1548,6 +1588,9 @@ async function writeRuntime(site, builder, { manifest, fallback }) {
   for (const file of files) {
     await copyFile(await runtimeFile("php/" + file), path6.join(site.out, "_runtime", file));
   }
+  const compat = await readFile5(await runtimeFile("php/compat.php"), "utf8");
+  const origins = `const SK_ORIGINS = ${phpValue(site.origins)};`;
+  await writeOutput(site, "_runtime/compat.php", compat.replace(/^const SK_ORIGINS = .*$/m, () => origins));
   const { errorTemplate } = builder.config.kit.files;
   const hasTemplate = errorTemplate !== undefined && await exists(errorTemplate);
   const template = hasTemplate ? await readFile5(errorTemplate, "utf8") : ERROR_TEMPLATE;
@@ -1583,16 +1626,20 @@ async function writeProtectedFiles(site) {
 import { readFile as readFile6, writeFile as writeFile3 } from "node:fs/promises";
 import path7 from "node:path";
 var SIDECAR_MARKER = ".sveltekit-php-server";
-async function nodeHandler(base, hasInstance) {
+async function nodeHandler({ base, origin }, hasInstance) {
   const server = hasInstance ? "import { server } from './instance.js';" : `import { Server } from './index.js';
 import { manifest } from './manifest.js';
 const server = new Server(manifest);`;
   const source = await readFile6(await runtimeFile("node/handler.mjs"), "utf8");
-  return `${server}
-const base = ${JSON.stringify(base)};
-${source.replace(/^\/\* global .*\n/, "")}`;
+  return [
+    server,
+    `const base = ${JSON.stringify(base)};`,
+    `const builtOrigin = ${JSON.stringify(origin)};`,
+    source.replace(/^\/\* global .*\n/, "")
+  ].join(`
+`);
 }
-async function writeSidecar(builder, dir, base) {
+async function writeSidecar(builder, dir, paths) {
   builder.mkdirp(dir);
   await writeFile3(path7.join(dir, SIDECAR_MARKER), `sveltekit-php private server output
 `);
@@ -1606,7 +1653,7 @@ async function writeSidecar(builder, dir, base) {
 `);
   }
   const entrypoint = path7.join(dir, "handler.mjs");
-  await writeFile3(entrypoint, await nodeHandler(base, hasInstance));
+  await writeFile3(entrypoint, await nodeHandler(paths, hasInstance));
   if (!builder.hasServerInstrumentationFile?.())
     return;
   if (!builder.instrument) {
@@ -1632,30 +1679,19 @@ var shared = globalThis;
 var clientKnowsPhp = () => shared[DONE] === true;
 var ROUTES = /\/generated\/(?:build\/)?client-optimized\/app\.js$/;
 var CLIENT = /\/kit\/src\/runtime\/client\/client\.js$/;
-function phpLoads({ routes = "src/routes" } = {}) {
-  let table;
-  async function describeLoads() {
-    const root = path8.resolve(routes);
-    const files = await readRouteFiles(root);
-    const { php } = await readServerFiles(root, files, "php-static");
-    const loads = [...php.values()].filter(({ handlers }) => handlers.load);
-    const pages = [...files].filter(([, names]) => names.some((name) => /^\+page(?:@[^.]*)?\.(?!.*php$)/.test(name))).map(([folder]) => "/" + folder).sort(compareRouteIds);
-    const leaves = loads.filter(({ kind }) => kind === "page").map(({ folder }) => "/" + folder);
-    const layouts = loads.flatMap(({ kind, folder }) => {
-      if (kind !== "layout")
-        return [];
-      for (const id of pages) {
-        if (folder && !(folderOf(id) + "/").startsWith(folder + "/"))
-          continue;
-        const position = layoutPositions(files, id).findIndex((other) => other.folder === folder && !other.empty);
-        if (position >= 0)
-          return [[id, position]];
-      }
+function describeLoads(files, php) {
+  const pages = [...files].filter(([, names]) => names.some((name) => /^\+page(?:@[^.]*)?\.(?!.*php$)/.test(name))).map(([folder]) => "/" + folder).sort(compareRouteIds);
+  const positionOf = (layout, id) => layoutPositions(files, id).findIndex(({ folder, empty }) => folder === layout && !empty);
+  const leaves = pages.filter((id) => phpFilesOf(php, id).some(({ kind, folder, handlers, runs }) => runs || handlers.load && (kind === "page" || positionOf(folder, id) < 0)));
+  const layouts = [...php.values()].flatMap(({ kind, folder, handlers }) => {
+    if (kind !== "layout" || !handlers.load)
       return [];
-    });
-    if (leaves.length + layouts.length === 0)
-      return "";
-    return `
+    const id = pages.find((id2) => positionOf(folder, id2) >= 0);
+    return id === undefined ? [] : [[id, positionOf(folder, id)]];
+  });
+  if (leaves.length + layouts.length === 0)
+    return "";
+  return `
 // Added by sveltekit-php: what loads its data with PHP.
 for (const id of ${JSON.stringify(leaves)}) {
 	const route = dictionary[id];
@@ -1667,23 +1703,31 @@ for (const [id, position] of ${JSON.stringify(layouts)}) {
 }
 server_loads.sort((a, b) => a - b);
 `;
-  }
+}
+function phpLoads({ routes = "src/routes" } = {}) {
+  let loads;
   shared[DONE] = false;
   return {
     name: "sveltekit-php:loads",
     apply: "build",
     enforce: "pre",
-    async transform(code, id) {
+    async buildStart() {
+      const root = path8.resolve(routes);
+      const files = await readRouteFiles(root);
+      const { php } = await readServerFiles(root, files, "php-static");
+      loads = describeLoads(files, php);
+      for (const { rel } of php.values())
+        this.addWatchFile(path8.join(root, rel));
+    },
+    transform(code, id) {
       const file = id.split("?")[0].replaceAll("\\", "/");
-      if (!ROUTES.test(file) && !CLIENT.test(file))
-        return;
-      table ??= describeLoads();
-      const loads = await table;
       if (ROUTES.test(file)) {
         shared[DONE] = true;
         return loads ? code + loads : undefined;
       }
-      return loads ? code.replaceAll("__SVELTEKIT_HAS_SERVER_LOAD__", "true") : undefined;
+      if (loads && CLIENT.test(file)) {
+        return code.replaceAll("__SVELTEKIT_HAS_SERVER_LOAD__", "true");
+      }
     }
   };
 }
@@ -2053,7 +2097,7 @@ function normalizeAdapterOptions(options = {}) {
 }
 
 // adapter/src/index.ts
-var ADAPTER_VERSION = "1.1.0-alpha.7";
+var ADAPTER_VERSION = "2.0.0-alpha.0";
 function sveltekitPhpAdapter(options = {}) {
   const normalized = normalizeAdapterOptions(options);
   const { mode, baseMode, basePath, precompress = false, strict = true, removed } = normalized;
@@ -2152,12 +2196,17 @@ function sveltekitPhpAdapter(options = {}) {
         builtBase,
         base,
         relative,
+        origins: {
+          own: kit.paths.origin ?? "",
+          trusted: kit.csrf?.checkOrigin === false ? ["*"] : kit.csrf?.trustedOrigins ?? []
+        },
         appDir: kit.appDir ?? "_app",
         clientAsksForPhp: clientKnowsPhp(),
         entries: new Set,
         used: new Set,
         unannounced: new Set,
         needsShell: false,
+        hasData: false,
         warn,
         problem
       };
@@ -2181,11 +2230,14 @@ function sveltekitPhpAdapter(options = {}) {
         fallback: fallback && isMoved(site) ? "_runtime/shell.php" : fallback || null
       });
       await writeProtectedFiles(site);
-      const hasData = [...site.used].some(({ handlers }) => handlers.load);
-      const htaccess = getHtaccess({ appDir: site.appDir, hasData, precompress });
-      await writeOutput(site, ".htaccess", htaccess);
-      if (sidecarDir)
-        await writeSidecar(builder, sidecarDir, builtBase);
+      const own = await readFile8(path11.join(assetsDir, ".htaccess"), "utf8").catch(() => "");
+      if (own)
+        log.minor("Adding the rules for Apache from .htaccess in the static files");
+      const { appDir, hasData } = site;
+      await writeOutput(site, ".htaccess", getHtaccess({ appDir, hasData, precompress, own }));
+      if (sidecarDir) {
+        await writeSidecar(builder, sidecarDir, { base: builtBase, origin: site.origins.own });
+      }
       if (identity)
         await verifyBuildIdentityContract(outDir, identity, builder);
       const stamp = {

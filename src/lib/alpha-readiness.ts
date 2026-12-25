@@ -4,6 +4,10 @@ import {
 } from './alpha-hard-proof-blockers';
 import { requiredAlphaEvidence } from './alpha-required-evidence';
 import npmLatestSnapshot from '../../scripts/snapshots/npm-latest.json';
+import { devDependencies } from '../../package.json';
+import { alphaTarget, alphaTrack, npmVersions, stableTarget } from './alpha-version';
+
+export { alphaTarget };
 
 export type AlphaReadinessStatus = 'ready' | 'watch' | 'blocked';
 
@@ -109,7 +113,7 @@ export type AlphaReadinessReport = {
 export type AlphaReleasePolicy = {
 	marker: 'alpha-over-rc-release-policy';
 	channel: 'alpha';
-	track: '1.1.0-alpha';
+	track: string;
 	rank: 'above-rc';
 	requiredTargetPattern: string;
 	requiredEvidence: string[];
@@ -127,84 +131,83 @@ export type AlphaProofLedgerItem = {
 	stableBlocker: string;
 };
 
-export const alphaTarget = '1.1.0-alpha.7';
-export const reportIssued = '2026-07-06';
+export const reportIssued = npmLatestSnapshot.updated;
 export const bridgeSource = 'B:/Dev/GPTLIGHTINGSTRENGTHTEST/lg-ultragear-bridge';
-export const latestPackageSnapshotReviewed = '2026-07-06';
+export const latestPackageSnapshotReviewed = npmLatestSnapshot.updated;
 
 export const latestPackageSnapshot: AlphaLatestPackageSnapshotItem[] = [
 	{
 		packageName: 'svelte',
 		latest: npmLatestSnapshot.packages.svelte.latest,
-		currentRange: '^5.45.6',
+		currentRange: devDependencies.svelte,
 		support: 'green',
 		stance: 'Same-major alpha gate target; latest Svelte 5 is covered by the packed fixture smoke.'
 	},
 	{
 		packageName: '@sveltejs/kit',
 		latest: npmLatestSnapshot.packages['@sveltejs/kit'].latest,
-		currentRange: '^2.49.1',
+		currentRange: devDependencies['@sveltejs/kit'],
 		support: 'green',
 		stance:
-			'Same-major alpha gate target; latest SvelteKit 2 is covered by adapter shape and packed fixture smoke.'
+			'Same-major alpha gate target; latest SvelteKit 3 is covered by the demo, the browser tests and the packed fixture smoke.'
 	},
 	{
 		packageName: '@sveltejs/vite-plugin-svelte',
 		latest: npmLatestSnapshot.packages['@sveltejs/vite-plugin-svelte'].latest,
-		currentRange: '^6.2.1',
+		currentRange: devDependencies['@sveltejs/vite-plugin-svelte'],
 		support: 'yellow',
 		stance:
-			'Latest major is covered by the isolated Vite 8/plugin 7 fixture smoke; do not raise the repo floor without a separate dependency-floor upgrade.'
+			'The demo and the browser tests use it, and the packed fixture smoke builds with the latest release.'
 	},
 	{
 		packageName: 'vite',
 		latest: npmLatestSnapshot.packages.vite.latest,
-		currentRange: '^7.2.6',
+		currentRange: devDependencies.vite,
 		support: 'yellow',
 		stance:
-			'Latest major is covered by the isolated Vite 8/plugin 7 fixture smoke; keep the current Vite 7 floor until an intentional floor upgrade is scoped.'
+			'The demo and the browser tests use it, and the packed fixture smoke builds with the latest release.'
 	}
 ];
 
 export const officialAdapterSnapshot: AlphaOfficialAdapterSnapshotItem[] = [
 	{
 		packageName: '@sveltejs/adapter-node',
-		latest: '5.5.7',
+		latest: npmLatestSnapshot.adapters['@sveltejs/adapter-node'].latest,
 		support: 'yellow',
 		parityUse:
 			'Origin, proxy header, client address, body-size, and lifecycle guards remain the Node-style runtime parity backlog.'
 	},
 	{
 		packageName: '@sveltejs/adapter-static',
-		latest: '3.0.10',
+		latest: npmLatestSnapshot.adapters['@sveltejs/adapter-static'].latest,
 		support: 'green',
 		parityUse:
 			'Prerendered static output, strict/fallback posture, trailing slash, and no-hydration fixture expectations shape php-static.'
 	},
 	{
 		packageName: '@sveltejs/adapter-cloudflare',
-		latest: '7.2.9',
+		latest: npmLatestSnapshot.adapters['@sveltejs/adapter-cloudflare'].latest,
 		support: 'yellow',
 		parityUse:
 			'Platform context and static/header boundary ideas inform event.platform.php and host contract docs.'
 	},
 	{
 		packageName: '@sveltejs/adapter-netlify',
-		latest: '6.0.4',
+		latest: npmLatestSnapshot.adapters['@sveltejs/adapter-netlify'].latest,
 		support: 'yellow',
 		parityUse:
 			'Forms, serverless/edge split, and platform context stay comparison inputs, not PHP runtime claims.'
 	},
 	{
 		packageName: '@sveltejs/adapter-vercel',
-		latest: '6.3.4',
+		latest: npmLatestSnapshot.adapters['@sveltejs/adapter-vercel'].latest,
 		support: 'yellow',
 		parityUse:
 			'Deployment skew, per-route deployment policy, ISR, and image optimization remain deferred or documentation-only.'
 	},
 	{
 		packageName: '@sveltejs/adapter-auto',
-		latest: '7.0.1',
+		latest: npmLatestSnapshot.adapters['@sveltejs/adapter-auto'].latest,
 		support: 'yellow',
 		parityUse:
 			'Zero-config platform detection is not a PHP shared-hosting goal; package metadata should make the explicit adapter choice easy.'
@@ -254,15 +257,13 @@ export const liveConsumerEvidence: AlphaLiveConsumerEvidence = {
 export const alphaReleasePolicy: AlphaReleasePolicy = {
 	marker: 'alpha-over-rc-release-policy',
 	channel: 'alpha',
-	track: '1.1.0-alpha',
+	track: alphaTrack,
 	rank: 'above-rc',
-	requiredTargetPattern: '^1\\.1\\.0-alpha\\.\\d+$',
+	requiredTargetPattern: `^${alphaTrack.replaceAll('.', '\\.')}\\.\\d+$`,
 	requiredEvidence: requiredAlphaEvidence,
 	disallowedChannels: ['rc', 'stable', 'latest'],
-	releaseRule:
-		'1.1.0-alpha is the explicit release track for this corrective pass and must not be downgraded into an RC-shaped handoff.',
-	stablePromotionRule:
-		'Stable 1.1.0 remains blocked until the full alpha gate, hosted PHP smoke, artifact sync, packed consumer smoke, and clean deployment evidence pass.'
+	releaseRule: `${alphaTrack} is the explicit release track for this corrective pass and must not be downgraded into an RC-shaped handoff.`,
+	stablePromotionRule: `Stable ${stableTarget} remains blocked until the full alpha gate, hosted PHP smoke, artifact sync, packed consumer smoke, and clean deployment evidence pass.`
 };
 
 export const alphaProofLedger: AlphaProofLedgerItem[] = [
@@ -270,8 +271,7 @@ export const alphaProofLedger: AlphaProofLedgerItem[] = [
 		id: 'alpha-channel-policy',
 		marker: 'alpha-over-rc-release-policy',
 		status: 'alpha-ready',
-		proves:
-			'The requested release track is 1.1.0-alpha and is explicitly separated from RC, stable, and latest channels.',
+		proves: `The requested release track is ${alphaTrack} and is explicitly separated from RC, stable, and latest channels.`,
 		evidence: [
 			'package.json version',
 			'/alpha-readiness/report.json releasePolicy',
@@ -378,14 +378,13 @@ export const alphaProofLedger: AlphaProofLedgerItem[] = [
 			'adapter/src/index.ts supports/emulate/adapt',
 			'Official SvelteKit writing-adapters, building-your-app, page-options, and project-types docs',
 			'Official Svelte 5 migration and browser-support docs',
-			'npm latest snapshot: svelte 5.56.10, @sveltejs/kit 2.70.3, @sveltejs/vite-plugin-svelte 7.3.0, vite 8.2.2',
-			'official adapter snapshot: adapter-node 5.5.7, adapter-static 3.0.10, adapter-cloudflare 7.2.9, adapter-netlify 6.0.4, adapter-vercel 6.3.4, adapter-auto 7.0.1',
+			`npm latest snapshot: ${npmVersions(' ').join(', ')}`,
+			`official adapter snapshot: ${npmVersions(' ', 'adapters').join(', ')}`,
 			'bun run verify:latest-sveltekit-audit checks npm view latest snapshot freshness',
-			'bun run alpha:latest-same-major:smoke validates npm-latest Svelte 5 and SvelteKit 2 against a packed PHP/static fixture',
-			'bun run alpha:latest-vite-major:smoke validates npm-latest Vite 8 and @sveltejs/vite-plugin-svelte 7 in an isolated packed PHP/static fixture without changing dependency floors'
+			'bun run alpha:latest-same-major:smoke validates npm-latest Svelte 5 and SvelteKit 3 against a packed PHP/static fixture',
+			'bun run alpha:latest-vite-major:smoke validates npm-latest Vite 8 and @sveltejs/vite-plugin-svelte 7 in a packed PHP/static fixture'
 		],
-		stableBlocker:
-			'Stable 1.1.0 remains blocked until npm publish/install proof exists, hosted PHP smoke passes for the release target, real native-host proof exists for OS-native claims, and newer Kit feature surfaces such as remote functions have explicit proof or an unsupported-feature policy.'
+		stableBlocker: `Stable ${stableTarget} remains blocked until npm publish/install proof exists, hosted PHP smoke passes for the release target, real native-host proof exists for OS-native claims, and newer Kit feature surfaces such as remote functions have explicit proof or an unsupported-feature policy.`
 	},
 	{
 		id: 'remote-functions-alpha-policy',
@@ -400,8 +399,7 @@ export const alphaProofLedger: AlphaProofLedgerItem[] = [
 			'event.platform.php.remoteFunctions.supported === false',
 			'Official SvelteKit remote-functions docs: generated server HTTP endpoints from .remote.* files'
 		],
-		stableBlocker:
-			'Stable 1.1.0 cannot claim remote-functions support until query, form, command, and prerender behavior are covered by PHP routing fixtures or a documented supported subset.'
+		stableBlocker: `Stable ${stableTarget} cannot claim remote-functions support until query, form, command, and prerender behavior are covered by PHP routing fixtures or a documented supported subset.`
 	},
 	{
 		id: 'php-runtime-release-gates',
@@ -681,10 +679,10 @@ export const alphaLimitations = [
 	'The alpha report scores are curated release-readiness indicators, not computed telemetry.',
 	'Community analytics are partial public-source evidence; Reddit can block unauthenticated requests, and Apache/Nginx remain manual research entrypoints.',
 	'Hosted deployment evidence is target-specific: report/alpha-readiness.full.json and the release manifest can embed a passed report/alpha-remote-smoke.json, while the canonical runtime report stays deployment-agnostic.',
-	'Latest npm package versions are audit targets, not implicit dependency upgrades; npm-latest Svelte 5 and SvelteKit 2 are covered by alpha:latest-same-major:smoke, while Vite 8 and @sveltejs/vite-plugin-svelte 7 are covered by alpha:latest-vite-major:smoke as isolated validation, not a dependency-floor upgrade.',
+	'Support is checked with the versions in the audit. npm-latest Svelte 5 and SvelteKit 3 are covered by alpha:latest-same-major:smoke, Vite 8 and @sveltejs/vite-plugin-svelte 7 by alpha:latest-vite-major:smoke, and SvelteKit 2 by test:kit-compatibility.',
 	'Live blog evidence is consumer proof for static/no-hydration behavior and SEO health, not a substitute for the dedicated hosted PHP adapter fixture or npm alpha publish proof.',
 	'SvelteKit remote functions are intentionally unsupported in the PHP runtime alpha until generated HTTP endpoint routing has fixture and hosted proof.',
-	'WordPress plugin mode, PHP-FPM package mode, ISR, built-in image optimization, and adapter-owned auth/roles are not part of the 1.0.2 alpha support lane.',
+	`WordPress plugin mode, PHP-FPM package mode, ISR, built-in image optimization, and adapter-owned auth/roles are not part of the ${stableTarget} alpha support lane.`,
 	'Native shell styling is a browser-safe emulation and host contract layer, not real Windows Mica or macOS vibrancy.',
 	'No publish, tag, or stable-version promotion should be applied until the current alpha gate, hosted gate for the release target, artifact sync, packed consumer smoke, and native-host proof expectations are current.'
 ];

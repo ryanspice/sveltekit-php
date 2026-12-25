@@ -2,7 +2,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { PACKAGE_VERSION } from './utils/release-snapshot.mjs';
+import { PACKAGE_VERSION, RELEASE_TRACK } from './utils/release-snapshot.mjs';
 
 const args = new Set(process.argv.slice(2));
 const allowMissing = args.has('--allow-missing');
@@ -137,7 +137,7 @@ const pageChecks = [
 			'hosted-php-smoke-proof',
 			'proofLedger',
 			'alpha-over-rc-release-policy',
-			'1.0.2-alpha',
+			RELEASE_TRACK,
 			'above-rc',
 			'alpha-runtime-gate-ledger',
 			'hosted-php-smoke-proof-required',
@@ -156,7 +156,7 @@ const pageChecks = [
 			expectedVersion,
 			'Release policy',
 			'alpha-over-rc-release-policy',
-			'1.0.2-alpha',
+			RELEASE_TRACK,
 			'above-rc',
 			'Required alpha evidence',
 			'requiredEvidence',
@@ -232,10 +232,10 @@ const pageChecks = [
 			'/alpha-readiness/release-checklist.md',
 			'release-checklist-markdown-endpoint',
 			'alpha-over-rc-release-policy',
-			'track 1.0.2-alpha',
+			`track ${RELEASE_TRACK}`,
 			'rank above-rc',
 			'Project-rank policy',
-			'1.0.2-alpha is the required pre-stable release label',
+			`${RELEASE_TRACK} is the required pre-stable release label`,
 			'SemVer note',
 			'RC, latest, and stable channels remain disallowed',
 			'Alpha proof ledger',
@@ -264,7 +264,7 @@ const pageChecks = [
 		expectedContentType: 'text/markdown',
 		requiredText: [
 			expectedVersion,
-			'1.0.2-alpha release checklist',
+			`${RELEASE_TRACK} release checklist`,
 			'alpha-over-rc-release-policy',
 			'desktop-shell-ui-command-mapping',
 			'windowChromeState',
@@ -325,7 +325,7 @@ const pageChecks = [
 			'max-width: 860px',
 			'Release policy',
 			'alpha-over-rc-release-policy',
-			'1.0.2-alpha',
+			RELEASE_TRACK,
 			'above-rc',
 			'Alpha proof ledger',
 			'alpha-runtime-gate-ledger',
@@ -509,7 +509,7 @@ const pageChecks = [
 			'releasePolicy',
 			'proofLedger',
 			'alpha-over-rc-release-policy',
-			'1.0.2-alpha',
+			RELEASE_TRACK,
 			'above-rc',
 			'projectRankPolicy',
 			'semverNote',
@@ -706,7 +706,7 @@ const pageChecks = [
 			'community-source-map.svg',
 			'alpha-over-rc-release-policy',
 			'releasePolicy.channel=alpha',
-			'releasePolicy.track=1.0.2-alpha',
+			`releasePolicy.track=${RELEASE_TRACK}`,
 			'releasePolicy.rank=above-rc',
 			'projectRankPolicy=above-rc',
 			'alphaOverRcPolicyProof',
@@ -1099,7 +1099,7 @@ const pageChecks = [
 			'source-observed-macos-host-scaffold',
 			'macos-native-vibrancy-unverified',
 			'/alpha-readiness/release-checklist.md',
-			'1.0.2-alpha release checklist',
+			`${RELEASE_TRACK} release checklist`,
 			'alpha-over-rc-release-policy',
 			'desktop-shell-ui-command-mapping',
 			'community-analytics-csv-linkage',

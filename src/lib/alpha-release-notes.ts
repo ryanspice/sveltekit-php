@@ -4,6 +4,7 @@ import {
 	type AlphaHardProofBlocker
 } from './alpha-hard-proof-blockers';
 import { requiredAlphaEvidence } from './alpha-required-evidence';
+import { alphaTrack, stableTarget } from './alpha-version';
 
 type ManifestLike = {
 	requiredEvidence?: string[];
@@ -99,16 +100,16 @@ export function renderAlphaReleaseNotes(
 		'',
 		'## Release call',
 		'',
-		`This is an alpha candidate, not stable 1.1.0. The local evidence bundle is designed for runtime correctness, deployment safety, native-styled review, and open-source community research handoff.`,
+		`This is an alpha candidate, not stable ${stableTarget}. The local evidence bundle is designed for runtime correctness, deployment safety, native-styled review, and open-source community research handoff.`,
 		`Release policy: ${report.releasePolicy.marker}; channel ${report.releasePolicy.channel}; track ${report.releasePolicy.track}; rank ${report.releasePolicy.rank}.`,
 		`Rule: ${report.releasePolicy.releaseRule}`,
 		`Stable promotion rule: ${report.releasePolicy.stablePromotionRule}`,
-		`Project-rank policy: 1.1.0-alpha is the required pre-stable release label and ranks above any RC for this project; RC, latest, and stable channels remain disallowed until the required alpha evidence is proven.`,
+		`Project-rank policy: ${alphaTrack} is the required pre-stable release label and ranks above any RC for this project; RC, latest, and stable channels remain disallowed until the required alpha evidence is proven.`,
 		`SemVer note: this is an explicit project release policy, not a claim that generic SemVer prerelease comparison orders alpha above rc.`,
 		'',
 		'## Required alpha evidence',
 		'',
-		'These `requiredEvidence` markers define the `required-alpha-evidence` boundary for treating this as a real `1.1.0-alpha` candidate rather than a generic adapter smoke test.',
+		`These \`requiredEvidence\` markers define the \`required-alpha-evidence\` boundary for treating this as a real \`${alphaTrack}\` candidate rather than a generic adapter smoke test.`,
 		'',
 		...requiredEvidence.map((marker) => `- ${marker}`),
 		'',
@@ -123,18 +124,18 @@ export function renderAlphaReleaseNotes(
 		'- Community analytics handoff is reviewer-auditable: `result-total-field-contract`, `top-result-field-contract`, and `sample-review-rule` are exposed in JSON/Markdown/SVG and in `alpha-community-sources.csv` as `result_total_field`, `top_result_fields`, and `sample_review_rule`.',
 		hostedProofLine,
 		'',
-		'## Support lanes for 1.1.0-alpha',
+		`## Support lanes for ${alphaTrack}`,
 		'',
 		'- Supported: `php-static` covers prerendered/static HTML, PHP data/action handlers, endpoint dispatch, base-path deployment, root/generated router parity, and no-hydration `csr=false` pages.',
 		'- Supported with sidecar: `js-ssr` covers request-time Svelte document SSR, exact streamed/deferred document behavior, and Node-like rendering that `php-static` intentionally does not emulate.',
-		'- Validation lane: latest same-major Svelte 5/SvelteKit 2 is smoke-tested, and Vite 8 plus `@sveltejs/vite-plugin-svelte` 7 are smoke-tested in an isolated fixture without changing dependency floors.',
-		'- Unsupported for this 1.x line: SvelteKit remote functions, `.remote.*` route files, WordPress plugin mode, PHP-FPM package mode, ISR, built-in image optimization, and adapter-owned auth/roles until fixtures, docs, and hosted proof exist.',
+		'- Validation lane: latest same-major Svelte 5/SvelteKit 3 is smoke-tested, and so are Vite 8 plus `@sveltejs/vite-plugin-svelte` 7. SvelteKit 2 has its own packed consumers.',
+		'- Unsupported for this 2.x line: SvelteKit remote functions, `.remote.*` route files, WordPress plugin mode, PHP-FPM package mode, ISR, built-in image optimization, and adapter-owned auth/roles until fixtures, docs, and hosted proof exist.',
 		'- Future and host-owned: native wrapper evidence is deterministic browser/PHP handoff only; real Windows Mica, macOS vibrancy, taskbar progress, drag, and maximize claims require an external wrapper smoke.',
 		'- Proof boundary: `blog.ryanspice.com` is consumer proof for static/no-hydration behavior; `/dev/sveltekitphp` or another hosted PHP fixture plus npm-published consumer proof remains required before RC/stable.',
 		'',
 		'## Hard proof blockers',
 		'',
-		'These `hardProofBlockers` rows are the stable-promotion ledger. They define what still blocks stable `1.1.0`, real native-host claims, or fresh community claims.',
+		`These \`hardProofBlockers\` rows are the stable-promotion ledger. They define what still blocks stable \`${stableTarget}\`, real native-host claims, or fresh community claims.`,
 		'',
 		...hardProofBlockers.map(
 			(blocker) =>

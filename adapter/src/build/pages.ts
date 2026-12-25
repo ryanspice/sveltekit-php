@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
+import { exists } from '../utils/fs.js';
 import { findBoot, findScripts, joinPhp, type Boot, type Edit } from '../utils/html.js';
 import { phpValue } from '../utils/paths.js';
 import {
@@ -32,6 +33,8 @@ interface PhpPage {
 	files: PhpFile[];
 	/** Position in the page's data, whether SvelteKit has data at that position, and the function. */
 	loads: Array<{ position: number; hasNode: boolean; name: string; uses: Record<string, unknown> }>;
+	/** Whether PHP has to run before a visitor sees the page, for its data or because it may refuse. */
+	comesFirst: boolean;
 	positions: ReturnType<typeof layoutPositions>;
 }
 
@@ -65,7 +68,7 @@ function planPage(site: Site, id: string): PhpPage {
 			warnedLayouts.set(site.files, warned);
 			if (!warned.has(rel)) {
 				site.warn(
-					`${rel} runs, but the browser does not receive its data: SvelteKit has no layout in that folder. Add a +layout.svelte or +layout.server.js next to it, or read the data through parentdata.`
+					`${rel} runs, but the browser does not receive its data: SvelteKit has no layout in that folder. That is fine for a guard. For data, add a +layout.svelte or +layout.server.js next to it, or read it in PHP through parentdata.`
 				);
 			}
 			warned.add(rel);
@@ -83,14 +86,15 @@ function planPage(site: Site, id: string): PhpPage {
 			}
 		];
 	});
-	return { files, loads, positions };
+	const comesFirst = loads.length > 0 || files.some(({ runs }) => runs);
+	return { files, loads, comesFirst, positions };
 }
 
-/** Whether the client asks for data when a visitor comes to a page by a link. */
-function clientAsks(site: Site, id: string) {
-	if (site.clientAsksForPhp) return true;
-	// It also does where SvelteKit found a load of its own, such as one that calls PHP in development.
-	return foldersUp(id).some((folder) =>
+const dataFile = (site: Site, folder: string) => path.join(site.out, folder, '__data.json');
+
+/** Whether there are JavaScript files for a page that can have a load, which only SvelteKit knows. */
+const hasServerScript = (site: Site, id: string) =>
+	foldersUp(id).some((folder) =>
 		(site.files.get(folder) ?? []).some((name) =>
 			(folder === folderOf(id)
 				? /^\+(?:page|layout)\.server\.[jt]s$/
@@ -98,6 +102,16 @@ function clientAsks(site: Site, id: string) {
 			).test(name)
 		)
 	);
+
+/**
+ * Whether the client asks PHP about a page when a visitor comes by a link. `hasOwnLoad` is for pages
+ * with a load of SvelteKit's own, such as one that calls PHP in development.
+ */
+function clientAsks(site: Site, id: string, { comesFirst }: PhpPage, hasOwnLoad: boolean) {
+	if (!comesFirst) return false;
+	const asks = hasOwnLoad || site.clientAsksForPhp;
+	if (!asks) site.unannounced.add(id);
+	return asks;
 }
 
 /** The start of every entry of a page with PHP files. */
@@ -106,7 +120,7 @@ function openPage(
 	folder: string,
 	id: string,
 	{ files, loads }: PhpPage,
-	{ slash = false, client = false, streams = true, isShell = false } = {}
+	{ slash = false, client = false, streams = true, isShell = false, isData = false } = {}
 ) {
 	for (const file of files) site.used.add(file);
 	// An error shows in the app's own design, for which the client needs a page to start from.
@@ -131,10 +145,19 @@ function openPage(
 	};
 	return [
 		phpRequire(folder, '_runtime/page.php'),
-		`$skPage = sk_page(${phpValue(definition)});`,
-		...files.map(({ copy }) => phpRequire(folder, `_protected/${copy}`))
+		`$skPage = sk_page(${phpValue(definition)}${isData ? ', true' : ''});`,
+		...loadFiles(folder, files, 'sk_stop_page($skPage, $skError);')
 	].join('\n');
 }
+
+/** Code that loads route files. They may redirect or fail right away, outside of their functions. */
+const loadFiles = (folder: string, files: PhpFile[], stop: string) => [
+	'try {',
+	...files.map(({ copy }) => '\t' + phpRequire(folder, `_protected/${copy}`)),
+	'} catch (Throwable $skError) {',
+	'\t' + stop,
+	'}'
+];
 
 /** Write an entry. A `+server.php` at the same address gets the request first. */
 async function writeEntry(site: Site, folder: string, route: PageRoute, php: string) {
@@ -164,7 +187,7 @@ export async function writeEndpoint(site: Site, folder: string, file: PhpFile, h
 		...(hasPage
 			? ['if ($skEndpoint === null) {', "\trequire __DIR__ . '/_page.php';", '\treturn;', '}']
 			: []),
-		phpRequire(folder, `_protected/${file.copy}`),
+		...loadFiles(folder, [file], 'sk_stop_endpoint($skError);'),
 		'sk_endpoint_response($skEndpoint);',
 		''
 	];
@@ -172,33 +195,33 @@ export async function writeEndpoint(site: Site, folder: string, file: PhpFile, h
 	site.entries.add(folder);
 }
 
-/** The data SvelteKit rendered for a page: the JSON of its nodes, and lines with deferred values. */
-async function readPageData(site: Site, folder: string, count: number) {
-	const file = path.join(site.out, folder, '__data.json');
-	const text = await readFile(file, 'utf8').catch(() => null);
-	if (text === null) return { file: null, nodes: Array<unknown>(count).fill(null), lines: [] };
-	const [first, ...lines] = text.split('\n');
-	const { nodes = [] } = JSON.parse(first) as { nodes?: unknown[] };
-	return { file, nodes, lines };
-}
-
-/** Write the `__data.php` that answers when the client asks for the data of a page. */
+/**
+ * Write the `__data.php` that answers when the client asks for the data of a page. It takes the place
+ * of the `__data.json` that SvelteKit rendered, which has the JSON of the page's nodes and lines with
+ * deferred values. Where PHP only has actions, the rendered data stays.
+ */
 async function writeData(site: Site, folder: string, id: string, page: PhpPage) {
-	if (!page.loads.length) return;
-	if (!clientAsks(site, id)) site.unannounced.add(id);
-	const data = await readPageData(site, folder, page.positions.length + 1);
-	if (data.nodes.length !== page.positions.length + 1) {
+	if (!page.comesFirst) return;
+	const file = dataFile(site, folder);
+	const text = await readFile(file, 'utf8').catch(() => null);
+	const count = page.positions.length + 1;
+	const [first, ...lines] = text?.split('\n') ?? [];
+	const rendered = first ? (JSON.parse(first) as { nodes?: unknown[] }).nodes : undefined;
+	const data = { nodes: rendered ?? Array<unknown>(count).fill(null), lines };
+	if (data.nodes.length !== count) {
 		site.problem(
-			`SvelteKit wrote ${data.nodes.length} parts of data for /${folder}, but its route has ${page.positions.length + 1}. The data of its PHP files cannot be matched to them.`
+			`SvelteKit wrote ${data.nodes.length} parts of data for /${folder}, but its route has ${count}. The data of its PHP files cannot be matched to them.`
 		);
 	}
 	const nodes = [...data.nodes];
 	for (const { position, hasNode } of page.loads) if (hasNode) nodes[position] = null;
 	const chunks = keepUsedChunks(nodes, data.lines);
 	const answer = [nodes.map((node) => JSON.stringify(node)), ...(chunks ? [chunks] : [])];
-	const php = `<?php\n${openPage(site, folder, id, page)}\nsk_data_response($skPage, ${answer.map(phpValue).join(', ')});\n`;
+	const open = openPage(site, folder, id, page, { isData: true });
+	const php = `<?php\n${open}\nsk_data_response($skPage, ${answer.map(phpValue).join(', ')});\n`;
 	await writeOutput(site, path.join(folder, '__data.php'), php);
-	if (data.file) await rm(data.file);
+	await rm(file, { force: true });
+	site.hasData = true;
 }
 
 /** Put what PHP loads and actions return into the page that SvelteKit rendered at build time. */
@@ -272,9 +295,10 @@ export async function writeRenderedPage(
 	if (page.files.length) {
 		edits.push(...fillPage(site, html, boot, folder, page));
 		const { setup, php } = printPage(html, boot, edits);
+		const asks = clientAsks(site, route.id, page, await exists(dataFile(site, folder)));
 		const open = openPage(site, folder, route.id, page, {
 			slash,
-			client: boot !== null && clientAsks(site, route.id),
+			client: boot !== null && asks,
 			// The policy of such a page does not allow the scripts that bring deferred values.
 			streams: !hasScriptHash(html, boot)
 		});
@@ -311,7 +335,8 @@ export async function writeShellPage(
 	} else {
 		site.needsShell = true;
 		if (page.files.length) {
-			const options = { slash, client: clientAsks(site, route.id), isShell: true };
+			const client = clientAsks(site, route.id, page, hasServerScript(site, route.id));
+			const options = { slash, client, isShell: true };
 			lines.push(openPage(site, folder, route.id, page, options), 'sk_document($skPage);');
 			await writeData(site, folder, route.id, page);
 		} else {

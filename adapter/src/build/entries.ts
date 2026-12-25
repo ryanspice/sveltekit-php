@@ -208,7 +208,7 @@ export async function writeEntries(
 	}
 	if (site.unannounced.size) {
 		site.warn(
-			`The browser does not know that PHP loads data for these pages, and shows them without it when a visitor comes by a link. Add phpLoads(), which sveltekit-php exports, to the plugins in vite.config.js, before sveltekit():\n${list(site.unannounced)}`
+			`The browser does not know that PHP loads data for these pages or guards them, and does not ask it when a visitor comes by a link. Add phpLoads(), which sveltekit-php exports, to the plugins in vite.config.js, before sveltekit():\n${list(site.unannounced)}`
 		);
 	}
 }

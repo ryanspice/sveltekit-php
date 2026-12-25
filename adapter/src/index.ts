@@ -34,7 +34,7 @@ export { phpLoads } from './build/vite.js';
 export type { PhpLoadsPlugin } from './build/vite.js';
 export type { AdapterMode, AdapterOptions, BuildIdentityContract } from './types.js';
 
-const ADAPTER_VERSION = '1.1.0-alpha.7';
+const ADAPTER_VERSION = '2.0.0-alpha.0';
 
 /** What Kit 3 lets an adapter add to the build of the app. Kit 2 does not look at it. */
 type ViteHook = (context: { config: { files: { routes: string } } }) => { plugins: unknown[] };
@@ -158,12 +158,17 @@ export default function sveltekitPhpAdapter(options: AdapterOptions = {}): Adapt
 				builtBase,
 				base,
 				relative,
+				origins: {
+					own: kit.paths.origin ?? '',
+					trusted: kit.csrf?.checkOrigin === false ? ['*'] : (kit.csrf?.trustedOrigins ?? [])
+				},
 				appDir: kit.appDir ?? '_app',
 				clientAsksForPhp: clientKnowsPhp(),
 				entries: new Set(),
 				used: new Set(),
 				unannounced: new Set(),
 				needsShell: false,
+				hasData: false,
 				warn,
 				problem
 			};
@@ -189,10 +194,14 @@ export default function sveltekitPhpAdapter(options: AdapterOptions = {}): Adapt
 				fallback: fallback && isMoved(site) ? '_runtime/shell.php' : fallback || null
 			});
 			await writeProtectedFiles(site);
-			const hasData = [...site.used].some(({ handlers }) => handlers.load);
-			const htaccess = getHtaccess({ appDir: site.appDir, hasData, precompress });
-			await writeOutput(site, '.htaccess', htaccess);
-			if (sidecarDir) await writeSidecar(builder, sidecarDir, builtBase);
+			// SvelteKit has copied the app's own rules along with its other static files.
+			const own = await readFile(path.join(assetsDir, '.htaccess'), 'utf8').catch(() => '');
+			if (own) log.minor('Adding the rules for Apache from .htaccess in the static files');
+			const { appDir, hasData } = site;
+			await writeOutput(site, '.htaccess', getHtaccess({ appDir, hasData, precompress, own }));
+			if (sidecarDir) {
+				await writeSidecar(builder, sidecarDir, { base: builtBase, origin: site.origins.own });
+			}
 
 			// The build stamp names the markers, so it has to come after the search for them.
 			if (identity) await verifyBuildIdentityContract(outDir, identity, builder);

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { build, Later, serve } from '../helpers/php-site.ts';
+import { build, Later, serve, type Page } from '../helpers/php-site.ts';
 
 const load = (body: string) => `<?php\nfunction load(array $event) {\n${body}\n}\n`;
 /** One page, `/`, with a PHP load. */
@@ -53,7 +53,9 @@ describe('data from PHP', () => {
 	it.each([
 		['itself', '$a = []; $a["self"] = &$a; return $a;'],
 		['an object of a class', 'return ["now" => new ArrayObject()];'],
-		['a key that JavaScript treats as the prototype', 'return ["a" => ["__proto__" => 1]];']
+		['a key that JavaScript treats as the prototype', 'return ["a" => ["__proto__" => 1]];'],
+		['that key without a value', 'return ["a" => ["__proto__" => null]];'],
+		['that key in an object', 'return ["a" => (object)["__proto__" => null]];']
 	])('cannot contain %s', async (_, body) => {
 		const { ask, data } = await serve(page(body), home);
 		expect((await ask('/')).status).toBe(500);
@@ -251,6 +253,30 @@ describe('redirects and errors of a load', () => {
 		}
 	});
 
+	it("shows the app's error.html where the client would not ask PHP", async () => {
+		const actions = 'function action_default() { return []; }';
+		const nodes = [null, { price: 42 }];
+		const { ask, data, has } = await serve(
+			{
+				'+page.svelte': '',
+				'+page.server.ts': '',
+				'+page.server.php': `<?php ${actions}`,
+				'broken/+page.svelte': '',
+				'broken/+page.server.ts': '',
+				'broken/+page.server.php': `<?php class Form extends Missing {} ${actions}`
+			},
+			{
+				'/': { prerendered: ['/'], nodes },
+				'/broken': { prerendered: ['/broken'], nodes }
+			},
+			{ errorTemplate: '<h1>%sveltekit.status%</h1>' }
+		);
+		// The data that SvelteKit rendered is complete, because PHP only has an action here.
+		expect([has('__data.json'), has('__data.php')]).toEqual([true, false]);
+		expect(await data('/')).toEqual(nodes);
+		expect(await ask('/broken')).toMatchObject({ status: 500, text: '<h1>500</h1>' });
+	});
+
 	it("shows the app's error.html when the page has no client", async () => {
 		const { ask, warnings } = await serve(
 			page("if (!isset($event['query']['key'])) sk_error(403, 'No <entry>'); return [];"),
@@ -264,6 +290,74 @@ describe('redirects and errors of a load', () => {
 			text: '<h1>403: No &lt;entry&gt;</h1>'
 		});
 		expect((await ask('/?key=1')).text).toContain('<h1>/</h1>');
+	});
+});
+
+describe('a guard at the top of a route file', () => {
+	/** A page with data of SvelteKit's own, and a PHP file that has an action and loads nothing. */
+	const guarded = (
+		stop: string,
+		nodes: Page['nodes'] = [{ price: 42 }, null],
+		options: Parameters<typeof serve>[2] = {}
+	) =>
+		serve(
+			{
+				'+layout.server.ts': '',
+				'+page.svelte': '',
+				'+page.server.php': `<?php
+if (!isset($_GET['key'])) { ${stop} }
+function action_default() { return ['done' => true]; }
+`
+			},
+			{ '/': { prerendered: ['/'], nodes } },
+			options
+		);
+
+	it.each([
+		['sk_redirect()', "sk_redirect(303, '/login');"],
+		['a header', "echo 'Log in first'; header('Location: /login', true, 303); exit;"]
+	])('sends visitors away with %s', async (_, stop) => {
+		const last = "register_shutdown_function(fn() => touch(__DIR__ . '/last'));";
+		const { ask, inline, data, submit, has } = await guarded(last + stop);
+		const login = { type: 'redirect', status: 303, location: '/login' };
+		for (const { status, location } of [await ask('/'), await submit('/')]) {
+			expect([status, location]).toEqual([303, '/login']);
+		}
+		expect(await data('/')).toEqual(login);
+		// What the app wants to do at the end of a request still happens.
+		expect(has('_protected/last')).toBe(true);
+		expect(JSON.parse((await submit('/', {}, { enhance: true })).text)).toEqual(login);
+
+		expect(await inline('/?key=1')).toEqual([{ price: 42 }, null]);
+		expect(await data('/?key=1')).toEqual([{ price: 42 }, null]);
+		const { text } = await submit('/?key=1', {}, { enhance: true });
+		expect(JSON.parse(text)).toMatchObject({ type: 'success', status: 200 });
+	});
+
+	it('ends the request with an error', async () => {
+		const { open, data, submit } = await guarded("sk_error(403, 'Members only');");
+		const { status, options, count } = await open('/');
+		expect([status, options, count]).toEqual([403, undefined, 1]);
+		expect(await data('/')).toBe(403);
+		const form = await submit('/', {}, { enhance: true });
+		const error = { status: 403, message: 'Members only' };
+		expect([form.status, JSON.parse(form.text)]).toEqual([403, { type: 'error', error, ...error }]);
+	});
+
+	it('counts for a page without any data too', async () => {
+		const stop = "throw new RuntimeException('secret');";
+		const { ask, open, data } = await guarded(stop, [null, null]);
+		// The client starts, asks PHP about the page, and shows the app's own error page.
+		const { status, options, count } = await open('/');
+		expect([status, options, count, await data('/')]).toEqual([500, undefined, 1, 500]);
+		expect(await data('/?key=1')).toEqual([null, null]);
+		expect((await ask('/?key=1')).text).toContain('<h1>/</h1>');
+
+		// This client would show the page, because it does not know that it has to ask.
+		const unaware = await guarded(stop, [null, null], { plugin: false });
+		expect(unaware.warnings.join()).toContain('Add phpLoads()');
+		const { text } = await unaware.ask('/');
+		expect([text.includes('Internal Error'), text.includes('secret')]).toEqual([true, false]);
 	});
 });
 
@@ -378,6 +472,16 @@ describe('a page with PHP files', () => {
 		expect(has('_protected/ran')).toBe(false);
 		await (await request('/')).text();
 		expect(has('_protected/ran')).toBe(true);
+	});
+
+	it('leaves the data to the client when SvelteKit renders nothing', async () => {
+		const { request, data } = await serve(page("return ['later' => sk_defer(fn() => 'now')];"), {
+			'/': {}
+		});
+		// Browsers can keep it, because nothing follows it.
+		expect((await request('/')).headers.get('etag')).toBeTruthy();
+		const [, node] = await data('/');
+		expect(await node.later).toBe('now');
 	});
 
 	it('also gets its guard when SvelteKit renders nothing (ssr = false)', async () => {
@@ -518,6 +622,9 @@ describe('a build that PHP data does not fit', () => {
 		await expect(build(files, pages)).rejects.toThrow(
 			'rendered / with 3 parts, but its route has 2'
 		);
+		// This page only has them in its data.
+		const client = { '/': { prerendered: ['/'], ssr: false, nodes: [null, null, { a: 1 }] } };
+		await expect(build(files, client)).rejects.toThrow('wrote 3 parts of data for /');
 		const { warnings } = await build(files, pages, { strict: false });
 		expect(warnings.join()).toContain('with 3 parts');
 	});
@@ -551,36 +658,81 @@ describe('a build that PHP data does not fit', () => {
 	});
 
 	it('names the pages whose PHP load the client does not know about', async () => {
-		const about = async (options: Parameters<typeof build>[2], extra = {}) =>
-			(await build({ ...files, ...extra }, home, options)).warnings.filter((text) =>
+		const about = async (
+			options: Parameters<typeof build>[2],
+			pages: Record<string, Page> = home
+		) =>
+			(await build({ ...files, '+page.server.ts': '' }, pages, options)).warnings.filter((text) =>
 				text.includes('phpLoads()')
 			);
 		expect(await about({})).toEqual([]);
 		expect(await about({ plugin: false })).toHaveLength(1);
 		expect(await about({ kitVersion: 2 })).toHaveLength(1);
-		// A load of SvelteKit's own at the same place makes the client ask as well.
-		expect(await about({ kitVersion: 2 }, { '+page.server.ts': '' })).toEqual([]);
+		// A load of SvelteKit's own at the same place makes the client ask as well. Whether a page has
+		// one shows in what was rendered, or else its file has to do.
+		const loaded = { '/': { prerendered: ['/'], nodes: [null, { a: 1 }] } };
+		expect(await about({ kitVersion: 2 }, loaded)).toEqual([]);
+		expect(await about({ kitVersion: 2 }, { '/': {} })).toEqual([]);
+
+		const unaware = async (files: Record<string, string>) =>
+			(await build(files, { '/': {} }, { plugin: false })).warnings.join();
+		expect(await unaware(files)).toContain('phpLoads()');
+		// There is nothing to ask for when PHP only answers forms.
+		const form = { '+page.svelte': '', '+page.server.php': '<?php function action_default() {}' };
+		expect(await unaware(form)).not.toContain('phpLoads()');
+	});
+
+	it('has a rule for its data on Apache only where PHP has data', async () => {
+		expect((await build(files, home)).read('.htaccess')).toContain('__data.php');
+		const plain = await build({ '+page.svelte': '' }, home);
+		expect(plain.read('.htaccess')).not.toContain('__data.php');
 	});
 
 	it('names PHP files that no page needs, and files that nothing runs', async () => {
-		const { warnings } = await build(
+		const { warnings, has } = await build(
 			{
 				'+page.svelte': '',
+				'+page.server.ts': '',
 				'old/+page.server.php': load('return [];'),
 				'old/+layout.php': '<?php',
 				'live/+page.svelte': '',
 				'live/+page.server.ts': '',
-				'api/+server.ts': ''
+				'api/+server.ts': '',
+				// Without a component there is no page.
+				'api/+page.server.php': load('return [];')
 			},
-			{ ...home, '/live': {}, '/api': {} },
+			{ '/': { prerendered: ['/'], nodes: [null, { a: 1 }] }, '/live': {}, '/api': {} },
 			{ fallback: false }
 		);
 		const about = (text: string) => warnings.find((warning) => warning.includes(text));
 		expect(about('No page needs these files')).toContain('- /old/+page.server.php');
+		expect(about('No page needs these files')).toContain('- /api/+page.server.php');
+		expect(has('api/index.php')).toBe(false);
 		expect(about('/old/+layout.php is not used')).toBeTruthy();
 		expect(about('Nothing runs these files')).toContain('- /live/+page.server.ts');
 		expect(about('Nothing runs these files')).toContain('- /api/+server.ts');
+		// This one had its turn while the page was rendered.
+		expect(about('Nothing runs these files')).not.toContain('- /+page.server.ts');
 		expect(about('Nothing answers at the addresses')).toContain('- /live');
+	});
+
+	it('has nothing to say about an app that fits', async () => {
+		const proxy = "import { getPhpData } from '$lib/server/php-dev';";
+		const { warnings, notes } = await build(
+			page('return [];', { '+page.server.ts': proxy, 'about/+page.svelte': '' }),
+			{ '/': {}, '/about': { prerendered: ['/about'] } }
+		);
+		expect(warnings).toEqual([]);
+		// The JavaScript only passes requests on to PHP in development, so it is no rival.
+		expect(notes.join()).not.toContain('Precedence');
+		const both = await build(page('return [];', { '+page.server.ts': '' }), { '/': {} });
+		expect(both.notes.join()).toContain('ignoring /+page.server.ts');
+	});
+
+	it('names options that no longer do anything', async () => {
+		const options = { precomputeHydration: true } as Parameters<typeof build>[2];
+		const { warnings } = await build({ '+page.svelte': '' }, home, options);
+		expect(warnings.join()).toContain('do nothing now: precomputeHydration.');
 	});
 });
 
@@ -600,6 +752,15 @@ describe('parameter matchers', () => {
 		);
 		expect(await inline('/de')).toEqual([null, { lang: 'de' }]);
 		expect(await inline('/about')).toEqual([null, { slug: 'about' }]);
+	});
+
+	it('leaves the check of the value to PHP for pages with parameters', async () => {
+		const files = {
+			'[id=number]/+page.svelte': '',
+			'[id=number]/+page.server.php': load('return [];')
+		};
+		const { warnings } = await build(files, { '/[id=number]': {} });
+		expect(warnings.join()).toMatch(/Parameter matchers are JavaScript [^]+\n- \/\[id=number\]/);
 	});
 
 	it('stops the build when a page does not tell which route that was', async () => {

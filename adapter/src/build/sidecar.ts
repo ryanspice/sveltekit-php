@@ -7,16 +7,28 @@ import { runtimeFile } from './runtime.js';
 export const SIDECAR_MARKER = '.sveltekit-php-server';
 
 /** The program that runs next to PHP in js-ssr mode. Kit 3 creates the server itself. */
-export async function nodeHandler(base: string, hasInstance: boolean): Promise<string> {
+export async function nodeHandler(
+	{ base, origin }: { base: string; origin: string },
+	hasInstance: boolean
+): Promise<string> {
 	const server = hasInstance
 		? "import { server } from './instance.js';"
 		: "import { Server } from './index.js';\nimport { manifest } from './manifest.js';\nconst server = new Server(manifest);";
 	const source = await readFile(await runtimeFile('node/handler.mjs'), 'utf8');
-	return `${server}\nconst base = ${JSON.stringify(base)};\n${source.replace(/^\/\* global .*\n/, '')}`;
+	return [
+		server,
+		`const base = ${JSON.stringify(base)};`,
+		`const builtOrigin = ${JSON.stringify(origin)};`,
+		source.replace(/^\/\* global .*\n/, '')
+	].join('\n');
 }
 
 /** Write the app's Node server. Its directory is not part of the public output. */
-export async function writeSidecar(builder: Builder, dir: string, base: string) {
+export async function writeSidecar(
+	builder: Builder,
+	dir: string,
+	paths: { base: string; origin: string }
+) {
 	builder.mkdirp(dir);
 	await writeFile(path.join(dir, SIDECAR_MARKER), 'sveltekit-php private server output\n');
 	builder.writeServer(dir);
@@ -29,7 +41,7 @@ export async function writeSidecar(builder: Builder, dir: string, base: string) 
 		await writeFile(path.join(dir, 'manifest.js'), `export const manifest = ${manifest};\n`);
 	}
 	const entrypoint = path.join(dir, 'handler.mjs');
-	await writeFile(entrypoint, await nodeHandler(base, hasInstance));
+	await writeFile(entrypoint, await nodeHandler(paths, hasInstance));
 
 	if (!builder.hasServerInstrumentationFile?.()) return;
 	if (!builder.instrument) {

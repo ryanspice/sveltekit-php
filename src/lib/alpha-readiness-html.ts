@@ -447,9 +447,9 @@ export function renderAlphaReadinessHtml(
 	const latestAdapterSnapshotCards = `
 		<article class="card" data-latest-sveltekit-adapter-snapshot>
 			<div class="row"><span class="pill">latest-sveltekit-compatibility-audit</span><strong>${escapeHtml(report.latestPackageSnapshotReviewed)}</strong></div>
-			<h3>Svelte 5 and SvelteKit 2 same-major snapshot</h3>
-			<p>Same-major Svelte 5 and SvelteKit 2 stay green through the packed latest-same-major fixture smoke. Vite 8 and <code>@sveltejs/vite-plugin-svelte</code> 7 are covered by an isolated latest-vite-major smoke lane.</p>
-			<p class="gap">This evidence is an audit target, not an in-place dependency-floor upgrade.</p>
+			<h3>Svelte 5 and SvelteKit 3 same-major snapshot</h3>
+			<p>The demo and the browser tests run on Svelte 5, SvelteKit 3 and Vite 8. The packed adapter also builds an app with the latest release of each, and with SvelteKit 2.</p>
+			<p class="gap">A release of SvelteKit that came after the date above has not been checked.</p>
 		</article>
 		${report.latestPackageSnapshot
 			.map(
@@ -788,7 +788,7 @@ export function renderAlphaReadinessHtml(
 				<section><h2>Evidence trust model</h2><div class="grid">${trustCards}</div></section>
 				<section><h2>Native host bridge status</h2><div class="grid">${nativeHostBridgeCards}</div></section>
 				<section><h2>No-hydration prerender proof</h2><div class="grid">${noHydrationPrerenderCards}</div></section>
-				<section><h2>Current Svelte 5/SvelteKit 2 adapter snapshot</h2><div class="grid">${latestAdapterSnapshotCards}</div></section>
+				<section><h2>Current Svelte 5/SvelteKit 3 adapter snapshot</h2><div class="grid">${latestAdapterSnapshotCards}</div></section>
 				<section><h2>Live blog consumer evidence</h2><div class="grid">${liveBlogConsumerEvidenceCards}</div></section>
 				<section><h2>Native host wrapper smoke handoff</h2><div class="grid">${nativeHostWrapperSmokeCards}</div></section>
 				<section>

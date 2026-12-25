@@ -44,7 +44,6 @@ export async function writeRuntime(
 ) {
 	const kinds = new Set([...site.php.values()].map(({ kind }) => kind));
 	const files = [
-		'compat.php',
 		'static.php',
 		'router.php',
 		...(kinds.has('page') || kinds.has('layout') ? ['page.php'] : []),
@@ -55,6 +54,13 @@ export async function writeRuntime(
 	for (const file of files) {
 		await copyFile(await runtimeFile('php/' + file), path.join(site.out, '_runtime', file));
 	}
+	const compat = await readFile(await runtimeFile('php/compat.php'), 'utf8');
+	const origins = `const SK_ORIGINS = ${phpValue(site.origins)};`;
+	await writeOutput(
+		site,
+		'_runtime/compat.php',
+		compat.replace(/^const SK_ORIGINS = .*$/m, () => origins)
+	);
 
 	const { errorTemplate } = builder.config.kit.files;
 	const hasTemplate = errorTemplate !== undefined && (await exists(errorTemplate));

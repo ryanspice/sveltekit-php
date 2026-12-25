@@ -16,6 +16,7 @@ export declare const withoutComments: (source: string) => string;
 export declare function readPhpHandlers(source: string, rel: string, kind: PhpFileKind, prefix: string): {
     source: string;
     handlers: PhpHandlers;
+    runs: boolean;
     /** Functions that PHP declares in any case. No other file of the same page may have them. */
     helpers: string[];
     declares: string[];

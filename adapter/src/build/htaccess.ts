@@ -61,15 +61,18 @@ const data = `
 export function getHtaccess({
 	appDir,
 	hasData,
-	precompress
+	precompress,
+	own = ''
 }: {
 	appDir: string;
-	/** Whether pages have PHP files that load data. */
+	/** Whether PHP answers for the data of a page. */
 	hasData: boolean;
 	precompress: boolean;
+	/** The app's own rules. They come first, because the rules here end with one for every address. */
+	own?: string;
 }): string {
 	return `# Written by sveltekit-php, together with the site. The next build replaces it.
-Options -MultiViews -Indexes
+${own && `\n# From .htaccess in the app's folder for static files:\n${own.trim()}\n\n# From sveltekit-php:\n`}Options -MultiViews -Indexes
 DirectoryIndex index.php index.html
 AddDefaultCharset utf-8
 
@@ -102,9 +105,21 @@ ${hasData ? data : ''}${precompress ? compressedCopies : ''}
 	RewriteCond %{REQUEST_FILENAME} -f
 	RewriteRule .* - [L]
 
-	# Pages and endpoints. The router takes all others: it knows about parameters and special names.
+	# Pages and endpoints.
 	RewriteCond %{REQUEST_FILENAME}/index.php -f
 	RewriteRule ^([\\w./~-]*?)/?$ %{ENV:SK_BASE}/$1/index.php [L]
+
+	# Other pages: /folder/ for its index.html, and /name for name.php or name.html.
+	RewriteCond %{REQUEST_FILENAME}/index.html -f
+	RewriteRule ^([\\w./~-]+)/$ %{ENV:SK_BASE}/$1/index.html [L]
+	RewriteCond %{PATH_INFO} ^$
+	RewriteCond %{REQUEST_FILENAME}.php -f
+	RewriteRule ^(?!(?:.*/)?(?:index|__data)$)[\\w./~-]*[\\w~-]$ %{ENV:SK_BASE}/$0.php [L]
+	RewriteCond %{PATH_INFO} ^$
+	RewriteCond %{REQUEST_FILENAME}.html -f
+	RewriteRule ^(?!(?:.*/)?index$)[\\w./~-]*[\\w~-]$ %{ENV:SK_BASE}/$0.html [L]
+
+	# The router takes all others: it knows about parameters and special names.
 	RewriteRule .* %{ENV:SK_BASE}/router.php [L]
 </IfModule>
 

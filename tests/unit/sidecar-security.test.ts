@@ -23,10 +23,13 @@ describe('private sidecar request boundary', () => {
 			`import { appendFileSync } from 'node:fs';
 export const server = { init: async () => {}, respond: async (request, options) => {
 appendFileSync(new URL('./dispatched.marker', import.meta.url), 'executed');
-return Response.json({ url: request.url, address: options.getClientAddress(), body: await request.text(), forwarded: request.headers.get('x-forwarded-host'), tag: request.headers.get('if-none-match') });
+return Response.json({ url: request.url, address: options.getClientAddress(), body: await request.text(), forwarded: request.headers.get('x-forwarded-host'), tag: request.headers.get('if-none-match') }, { headers: { 'Keep-Alive': 'timeout=99', 'X-App': '1' } });
 } };`
 		);
-		writeFileSync(path.join(f.root, 'handler.mjs'), await nodeHandler('', true));
+		writeFileSync(
+			path.join(f.root, 'handler.mjs'),
+			await nodeHandler({ base: '', origin: '' }, true)
+		);
 		const origin = `http://127.0.0.1:${await port()}`;
 		await start(f, process.execPath, ['handler.mjs'], origin, {
 			PORT: origin.split(':').at(-1),
@@ -104,6 +107,29 @@ return Response.json({ url: request.url, address: options.getClientAddress(), bo
 		expect(data.body).toBe('proxy-body');
 		expect(data.address).toBe('127.0.0.1');
 		expect(data.tag).toBe('"page"');
+		// What is about the connection between the two servers stays there.
+		expect([response.headers.get('x-app'), response.headers.get('keep-alive')]).toEqual([
+			'1',
+			null
+		]);
+	}, 15000);
+	it('only passes requests on to this machine, unless that is allowed', async () => {
+		const f = fixture();
+		const publicRoot = path.join(f.root, 'public');
+		installProxy(publicRoot);
+		const phpOrigin = `http://127.0.0.1:${await port()}`;
+		await start(
+			f,
+			'php',
+			['-n', '-S', phpOrigin.slice(7), '-t', publicRoot, path.join(publicRoot, 'index.php')],
+			phpOrigin,
+			{ PHP_SIDECAR_URL: 'http://192.0.2.1:3000', PROXY_TIMEOUT_MS: '100' }
+		);
+		const response = await fetch(phpOrigin + '/live');
+		expect([response.status, await response.text()]).toEqual([
+			500,
+			'Configuration Error: Invalid sidecar origin'
+		]);
 	}, 15000);
 	it('refuses Host-only origin on the PHP proxy when SK_ORIGIN is unset', async () => {
 		const f = await sidecarFixture({ SK_ORIGIN: 'https://public.example' });

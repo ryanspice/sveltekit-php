@@ -18,6 +18,8 @@ export interface PhpFile {
 	source: string;
 	copy: string;
 	handlers: PhpHandlers;
+	/** Whether it has code outside of functions, which may keep visitors away. */
+	runs: boolean;
 	/** Its other functions, by their full names. */
 	helpers: string[];
 	uses: LoadUses;
@@ -108,7 +110,7 @@ export async function readServerFiles(
 			continue;
 		}
 		const prefix = fnPrefixForServerFile(rel.replace(/\.server@\.php$/, '@.server.php'));
-		const { source, handlers, helpers, ...calls } = readPhpHandlers(
+		const { source, handlers, runs, helpers, ...calls } = readPhpHandlers(
 			await read(rel),
 			rel,
 			kind,
@@ -123,6 +125,7 @@ export async function readServerFiles(
 			source,
 			copy: copyName(folder, kind, taken),
 			handlers,
+			runs,
 			helpers,
 			uses: {}
 		});

@@ -146,6 +146,12 @@ function sk_public_error(Throwable $error): array {
 // ---------------------------------------------------------------------------------------------
 // Origin, proxies and request size
 
+/**
+ * What the config of SvelteKit says about origins. The build fills this in: `paths.origin` is the
+ * site's own, and `csrf.trustedOrigins` lists other sites that may send forms.
+ */
+const SK_ORIGINS = ['own' => '', 'trusted' => []];
+
 function sk_is_ascii_digits(string $value): bool {
 	// ctype is optional, and limits must work without it.
 	return $value !== '' && strspn($value, '0123456789') === strlen($value);
@@ -175,15 +181,18 @@ function sk_trust_proxy_headers(): bool {
 	return in_array($remote, array_map('trim', $trusted), true);
 }
 
-/** The origin set with SK_ORIGIN, or null. The Host header is the visitor's to choose. */
-function sk_configured_origin(): ?string {
-	return sk_normalize_origin(getenv('SK_ORIGIN'));
+/** The origin set on the host or for the build. The Host header is the visitor's to choose. */
+function sk_origin_setting(): string {
+	return getenv('SK_ORIGIN') ?: SK_ORIGINS['own'];
 }
 
-/** The origin of this request: SK_ORIGIN if it is set, otherwise what the request itself says. */
+function sk_configured_origin(): ?string {
+	return sk_normalize_origin(sk_origin_setting());
+}
+
+/** The origin of this request: the one that is set, otherwise what the request itself says. */
 function sk_request_origin(): ?string {
-	$configured = getenv('SK_ORIGIN');
-	if ($configured !== false && $configured !== '') return sk_normalize_origin($configured);
+	if (sk_origin_setting() !== '') return sk_configured_origin();
 	$scheme = in_array(strtolower($_SERVER['HTTPS'] ?? ''), ['on', '1'], true) ? 'https' : 'http';
 	$host = $_SERVER['HTTP_HOST'] ?? '';
 	if (sk_trust_proxy_headers()) {
@@ -232,14 +241,20 @@ function sk_read_limited_body(): string {
 	return $body;
 }
 
+/** Whether the app takes forms from this other site as well. `*` in the list stands for every site. */
+function sk_is_trusted_origin(?string $sent): bool {
+	return in_array('*', SK_ORIGINS['trusted'], true) || in_array($sent, SK_ORIGINS['trusted'], true);
+}
+
 /** Page actions and the sidecar only accept state-changing requests from the site's own origin. */
 function sk_check_action_origin(): void {
 	if (in_array($_SERVER['REQUEST_METHOD'] ?? 'GET', ['GET', 'HEAD', 'OPTIONS'], true)) return;
+	$sent = $_SERVER['HTTP_ORIGIN'] ?? null;
+	if (sk_is_trusted_origin($sent)) return;
 	$expected = sk_configured_origin();
 	if ($expected === null) sk_abort(400, 'Invalid request origin configuration');
-	$origin = $_SERVER['HTTP_ORIGIN'] ?? null;
-	if ($origin === null && getenv('SK_ALLOW_MISSING_ORIGIN') === '1') return;
-	if (sk_normalize_origin($origin) !== $expected) sk_abort(403, 'Cross-site form submissions are forbidden');
+	if ($sent === null && getenv('SK_ALLOW_MISSING_ORIGIN') === '1') return;
+	if (sk_normalize_origin($sent) !== $expected) sk_abort(403, 'Cross-site form submissions are forbidden');
 }
 
 /**
@@ -251,6 +266,7 @@ function sk_is_foreign_form(): bool {
 	// Browsers ask first (CORS) before a page may use another method or type on a foreign site.
 	$types = ['', 'application/x-www-form-urlencoded', 'multipart/form-data', 'text/plain', 'text/ping'];
 	if ($sent === null || ($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST' || !in_array(sk_content_type(), $types, true)) return false;
+	if (sk_is_trusted_origin($sent)) return false;
 	$origin = sk_normalize_origin($sent);
 	$own = sk_request_origin();
 	if ($origin === null || $own === null) return true;
@@ -306,9 +322,9 @@ function sk_add_slash(): void {
 
 /** Tell search engines that the address without the slash at its end is the one that counts. */
 function sk_link_canonical(): void {
-	$origin = sk_request_origin();
 	$path = preg_replace('~/+(?:index\.php)?$~', '', sk_request_target()[0]);
-	if ($origin !== null) header('Link: <' . $origin . strtr($path, ['<' => '%3C', '>' => '%3E']) . '>; rel="canonical"', false);
+	// Without a set origin the address starts with its path: caches could keep a host that a visitor made up.
+	header('Link: <' . sk_configured_origin() . strtr($path, ['<' => '%3C', '>' => '%3E']) . '>; rel="canonical"', false);
 }
 
 /** Kit matches routes against `decodeURI(path)`: reserved characters stay encoded until a parameter is read. */

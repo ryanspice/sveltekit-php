@@ -95,6 +95,24 @@ function phpFunctions(source: string) {
 export const withoutComments = (source: string) =>
 	source.replace(PHP_TEXT_RE, (text) => (/^(?:\/[/*]|#)/.test(text) ? ' ' : text));
 
+const DECLARATION =
+	/(?:#\[[^;]*?\]\s*)*(?:(?:abstract|final|readonly)\s+)*(?:function\s+&?\s*\w+\s*\(|(?:class|interface|trait|enum)\s+\w|(?:namespace|use|const)\s|declare\s*\()[^;]*;/gi;
+
+/**
+ * Whether PHP does more than declare functions and classes when it loads the file. That may be a
+ * guard, also in a file that this one includes.
+ */
+function runsWhenLoaded(source: string) {
+	let code = source.replace(PHP_TEXT_RE, ' ');
+	// Such a namespace has braces around all of its code.
+	if (/\bnamespace\b[^;{]*\{/i.test(code)) return true;
+	for (let before = ''; before !== code; ) {
+		before = code;
+		code = code.replace(/\{[^{}]*\}/g, ';');
+	}
+	return /\w/.test(code.replace(DECLARATION, ' '));
+}
+
 /** What a function is for, from its name: `load`, `action_save` or `POST`. */
 function roleOf(name: string, kind: PhpFileKind, prefix: string) {
 	// Version 1 also accepted names it had generated itself, and those of a file that has moved.
@@ -149,7 +167,10 @@ export function readPhpHandlers(source: string, rel: string, kind: PhpFileKind, 
 		else if (kind === 'endpoint') handlers.methods[role] = callable;
 		else handlers.actions[role.slice('action_'.length)] = callable;
 	}
-	if (renames.size === 0) errors.push(`No callable PHP handler exports found in ${rel}`);
+	const runs = runsWhenLoaded(source);
+	if (renames.size === 0 && (kind === 'endpoint' || !runs)) {
+		errors.push(`No callable PHP handler exports found in ${rel}`);
+	}
 	if (errors.length > 0) throw new Error(errors.join('\n'));
 
 	let renamed = '';
@@ -166,6 +187,7 @@ export function readPhpHandlers(source: string, rel: string, kind: PhpFileKind, 
 	return {
 		source: renamed + source.slice(end),
 		handlers,
+		runs,
 		/** Functions that PHP declares in any case. No other file of the same page may have them. */
 		helpers: [...new Set(helpers)],
 		declares,

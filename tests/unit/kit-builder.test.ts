@@ -42,9 +42,14 @@ describe('Kit builder compatibility', () => {
 		expect(normalized.config.kit.paths.base).toBe('/base');
 	});
 	it('uses the server that Kit 3 generates, and creates one for Kit 2', async () => {
-		const kit3 = await nodeHandler('/base', true);
-		expect(kit3).toMatch(/^import \{ server \} from '\.\/instance\.js';\nconst base = "\/base";\n/);
+		const kit3 = await nodeHandler({ base: '/base', origin: 'https://app.example' }, true);
+		expect(kit3.split('\n').slice(0, 3)).toEqual([
+			"import { server } from './instance.js';",
+			'const base = "/base";',
+			'const builtOrigin = "https://app.example";'
+		]);
 		expect(kit3).not.toContain('new Server');
-		expect(await nodeHandler('', false)).toContain('const server = new Server(manifest);');
+		const kit2 = await nodeHandler({ base: '', origin: '' }, false);
+		expect(kit2).toContain('const server = new Server(manifest);');
 	});
 });

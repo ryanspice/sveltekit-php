@@ -1,0 +1,16 @@
+# Rules of the demo's own for Apache. The build puts them in front of the ones that it writes.
+<IfModule mod_headers.c>
+	Header always set Referrer-Policy "strict-origin-when-cross-origin"
+</IfModule>
+
+<Files "internal.php">
+	Require all denied
+</Files>
+
+# Addresses from before. They work in any folder that has the site.
+RedirectMatch 301 ^(.*)/old-address$ $1/status
+<IfModule mod_rewrite.c>
+	RewriteEngine On
+	RewriteCond %{REQUEST_URI} ^(.*)older-address$
+	RewriteRule ^older-address$ %1status [R=301,L]
+</IfModule>
