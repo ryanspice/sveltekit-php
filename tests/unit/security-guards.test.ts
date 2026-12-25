@@ -1,7 +1,6 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import os from 'node:os';
 import path from 'node:path';
-import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
 	assertRemoteFunctionsUnsupported,
@@ -67,10 +66,24 @@ describe('normalizeSafeExternalRoots', () => {
 });
 
 describe('validateReservedRouteIds', () => {
-	it('throws on reserved route segments in strict mode', () => {
-		expect(() =>
-			validateReservedRouteIds([makeRoute('/_app/hacked')], true, fakeBuilder())
-		).toThrow(/reserved route collision/);
+	it.each([
+		'/_app/hacked',
+		'/_runtime',
+		'/server/x',
+		'/adapter',
+		'/router.php',
+		'/(group)/_app/x',
+		'/api/_protected/x',
+		'/_PROTECTED',
+		'/x/_page.php',
+		'/x/index.php',
+		'/x/data.server.js',
+		'/.git/x',
+		'/x/.well-known/y'
+	])('stops at %s, which would hide or show files of the server', (id) => {
+		expect(() => validateReservedRouteIds([makeRoute(id)], true, fakeBuilder())).toThrow(
+			/reserved route collision/
+		);
 	});
 
 	it('throws on reserved route files and parent traversal in strict mode', () => {
@@ -85,7 +98,15 @@ describe('validateReservedRouteIds', () => {
 	it('does not throw for clean routes', () => {
 		expect(() =>
 			validateReservedRouteIds(
-				[makeRoute('/blog/[slug]'), makeRoute('/api/hello')],
+				[
+					'/blog/[slug]',
+					'/api/hello',
+					'/api/server/status',
+					'/docs/adapter',
+					'/.well-known/thing',
+					'/[...rest]',
+					'/_protected-area'
+				].map(makeRoute),
 				true,
 				fakeBuilder()
 			)
@@ -112,44 +133,96 @@ describe('assertRemoteFunctionsUnsupported', () => {
 	});
 });
 
-describe('assertSafeBuildTarget', () => {
-	const routesRoot = path.join(repoRoot, 'src', 'routes');
+describe('a folder that a build may empty', () => {
+	const home = os.homedir();
+	const check = (target: string, sources = ['src/routes']) =>
+		assertSafeBuildTarget(target, 'out', sources);
 
-	it('rejects fs roots, repo root, and home', () => {
-		expect(() => assertSafeBuildTarget(path.parse(process.cwd()).root, 'out', routesRoot)).toThrow(
-			/Unsafe build target/
-		);
-		expect(() => assertSafeBuildTarget(process.cwd(), 'out', routesRoot)).toThrow(
-			/Unsafe build target/
-		);
-		expect(() => assertSafeBuildTarget(os.homedir(), 'out', routesRoot)).toThrow(
-			/Unsafe build target/
-		);
+	afterEach(() => {
+		vi.restoreAllMocks();
+		vi.unstubAllEnvs();
 	});
 
-	it('rejects temp root and common user directories (hardening)', () => {
-		expect(() => assertSafeBuildTarget(os.tmpdir(), 'out', routesRoot)).toThrow(/denied directory/);
-		expect(() =>
-			assertSafeBuildTarget(path.join(os.homedir(), 'Documents'), 'out', routesRoot)
-		).toThrow(/denied directory/);
-		expect(() =>
-			assertSafeBuildTarget(path.join(os.homedir(), 'Desktop'), 'out', routesRoot)
-		).toThrow(/denied directory/);
+	it('is in the project, or in a folder for temporary files', () => {
+		for (const target of ['build', 'dist/site', path.join(os.tmpdir(), 'site')]) {
+			expect(() => check(target), target).not.toThrow();
+		}
+		expect(() => check(path.join(repoRoot, '../other/build'))).toThrow('Unsafe build target');
 	});
 
-	it('rejects source trees', () => {
-		expect(() => assertSafeBuildTarget(path.join(repoRoot, 'src'), 'out', routesRoot)).toThrow(
-			/Unsafe build target/
-		);
+	it('is not a disk, the project, a folder around it or one with its sources', () => {
+		const targets = [
+			path.parse(repoRoot).root,
+			home,
+			'.',
+			'..',
+			'src',
+			'src/lib',
+			'static',
+			'static/x',
+			'.git'
+		];
+		for (const target of targets) {
+			expect(() => check(target), target).toThrow('Unsafe build target');
+			vi.stubEnv('SVELTEKIT_PHP_SAFE_EXTERNAL_ROOTS', path.dirname(repoRoot));
+			expect(() => check(target), target).toThrow('Unsafe build target');
+			vi.unstubAllEnvs();
+		}
+		// The config of SvelteKit can have them elsewhere.
+		for (const target of ['web', 'web/pages', 'web/pages/api']) {
+			expect(() => check(target, ['web/pages']), target).toThrow('Unsafe build target');
+		}
+		expect(() => check('web/build', ['web/pages'])).not.toThrow();
 	});
 
-	it('allows temp subdirectories and repo subdirectories', () => {
-		expect(() =>
-			assertSafeBuildTarget(path.join(os.tmpdir(), 'sveltekit-php-guard-test'), 'out', routesRoot)
-		).not.toThrow();
-		expect(() =>
-			assertSafeBuildTarget(path.join(repoRoot, 'build-test-out'), 'out', routesRoot)
-		).not.toThrow();
+	it('is not one of the system or of the user, even if the settings name it', () => {
+		const system = process.platform === 'win32' ? String(process.env.SystemRoot) : '/var';
+		for (const folder of [
+			system,
+			...['Documents', 'Desktop'].map((name) => path.join(home, name))
+		]) {
+			vi.stubEnv('SVELTEKIT_PHP_SAFE_EXTERNAL_ROOTS', folder);
+			expect(() => check(folder), folder).toThrow('denied directory');
+			expect(() => check(path.join(folder, 'site')), folder).toThrow('denied directory');
+		}
+		expect(() => check(os.tmpdir())).toThrow('denied directory');
+	});
+
+	it('rejects the temp directory itself even when CI puts it inside the project', () => {
+		const ciTemp = path.join(repoRoot, '.ai', 'evidence', 'ci', 'tmp');
+		vi.spyOn(os, 'tmpdir').mockReturnValue(ciTemp);
+		expect(() => check(ciTemp)).toThrow('denied directory');
+		expect(() => check(path.join(ciTemp, 'site'))).not.toThrow();
+	});
+
+	if (process.platform === 'win32') {
+		it('treats Windows path casing as the same folder', () => {
+			const flipped = (value: string) =>
+				/^[A-Z]:/.test(value) ? value[0].toLowerCase() + value.slice(1) : value;
+			expect(() => check(flipped(path.join(repoRoot, 'src')))).toThrow('Unsafe build target');
+			expect(() => check(flipped(os.tmpdir()))).toThrow('denied directory');
+			vi.stubEnv('SVELTEKIT_PHP_SAFE_EXTERNAL_ROOTS', flipped(home));
+			expect(() => check('build')).toThrow('Unsafe configured external build root');
+		});
+	}
+
+	it('can be in one of these when the project is', () => {
+		const project = path.join(home, 'Documents', 'my-app');
+		vi.spyOn(process, 'cwd').mockReturnValue(project);
+		expect(() => check('build')).not.toThrow();
+		expect(() => check('../build')).toThrow('denied directory');
+		// Someone who builds at home still keeps their documents.
+		vi.spyOn(process, 'cwd').mockReturnValue(home);
+		expect(() => check('Documents/build')).toThrow('denied directory');
+	});
+
+	it('is another one that the settings name', () => {
+		const folder = path.join(path.parse(repoRoot).root, 'sites');
+		expect(() => check(path.join(folder, 'one'))).toThrow('Unsafe build target');
+		vi.stubEnv('SVELTEKIT_PHP_SAFE_EXTERNAL_ROOTS', `${path.join(folder, 'two')};${folder}`);
+		expect(() => check(path.join(folder, 'one'))).not.toThrow();
+		vi.stubEnv('SVELTEKIT_PHP_SAFE_EXTERNAL_ROOTS', home);
+		expect(() => check('build')).toThrow('Unsafe configured external build root');
 	});
 });
 
@@ -169,36 +242,5 @@ describe('resolveBuildIdentityContract', () => {
 		expect(contract?.name).toBe('tenant-a');
 		expect(contract?.required).toEqual(['alpha-marker']);
 		expect(contract?.extensions).toEqual(['.html', '.json']);
-	});
-});
-
-describe('adapter hygiene (audit fixes)', () => {
-	it('uses nowdoc for prerendered page emission', () => {
-		const source = readFileSync(path.join(repoRoot, 'adapter', 'src', 'index.ts'), 'utf8');
-		expect(source).toContain("echo <<<'HTML'");
-		expect(source).not.toContain('echo <<<HTML');
-	});
-
-	it('removed the obsolete PHP 7.4 guard', () => {
-		const source = readFileSync(path.join(repoRoot, 'adapter', 'src', 'index.ts'), 'utf8');
-		expect(source).not.toContain('assertPhp74Safe');
-		expect(source).not.toContain('PHP 7.4-safe');
-	});
-
-	it('aligns the adapter identity banner with the package name', () => {
-		const source = readFileSync(path.join(repoRoot, 'adapter', 'src', 'index.ts'), 'utf8');
-		expect(source).toContain("name: 'sveltekit-php'");
-		expect(source).not.toContain("@ryanspice/sveltekit-adapter-php'");
-	});
-
-	it('removed dead PHP 7.4 polyfills from the runtime', () => {
-		const compat = readFileSync(
-			path.join(repoRoot, 'adapter', 'src', 'runtime', 'php-compat.php'),
-			'utf8'
-		);
-		expect(compat).not.toContain('function str_starts_with');
-		expect(compat).not.toContain('function str_ends_with');
-		expect(compat).not.toContain('function array_is_list');
-		expect(compat).toContain("define('SK_PHP_MIN_VERSION', 80100)");
 	});
 });

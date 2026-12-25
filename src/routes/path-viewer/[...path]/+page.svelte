@@ -38,8 +38,10 @@
 						<a
 							href={resolve('/path-viewer/[...path]', {
 								path: pathSegments.slice(0, i + 1).join('/')
-							})}>{segment}</a
+							})}
 						>
+							{segment}
+						</a>
 					{/if}
 				</li>
 			{/each}
@@ -61,19 +63,19 @@
 		<h3>Available Actions</h3>
 		<ul>
 			<li>
-				<a href={resolve('/path-viewer/[...path]', { path: 'test/document.pdf' })}
-					>View a sample document</a
-				>
+				<a href={resolve('/path-viewer/[...path]', { path: 'test/document.pdf' })}>
+					View a sample document
+				</a>
 			</li>
 			<li>
-				<a href={resolve('/path-viewer/[...path]', { path: 'images/photo.jpg' })}
-					>View a sample image</a
-				>
+				<a href={resolve('/path-viewer/[...path]', { path: 'images/photo.jpg' })}>
+					View a sample image
+				</a>
 			</li>
 			<li>
-				<a href={resolve('/path-viewer/[...path]', { path: 'code/script.js' })}
-					>View a sample script</a
-				>
+				<a href={resolve('/path-viewer/[...path]', { path: 'code/script.js' })}>
+					View a sample script
+				</a>
 			</li>
 		</ul>
 	</div>

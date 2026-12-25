@@ -80,6 +80,35 @@ jobs:
           retention-days: 7
           include-hidden-files: true
 
+  oldest-php:
+    name: Unit tests on the oldest PHP for sites
+    needs: source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare project-local evidence
+        run: mkdir -p "$TMPDIR"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.2.23'
+      - uses: shivammathur/setup-php@v2
+        env:
+          fail-fast: 'true'
+        with:
+          php-version: '8.1'
+          coverage: none
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
+      # PHP itself gets no fixes for this version any more, so nothing checks for one here.
+      - name: Unit tests
+        run: bun run test:unit
+
   runtime:
     name: PHP ${{ matrix.php }} HTTP and browser contracts
     needs: source
@@ -118,17 +147,16 @@ jobs:
         run: bun run test:php 2>&1 | tee .ai/evidence/ci/php.log
       - name: Install Chromium
         run: bunx playwright install --with-deps chromium
-      - name: Verify output and HTTP using the current build
-        # Source job owns unit tests; browser steps below own E2E.
+      - name: Check every page, endpoint and private file over HTTP
+        run: bun run verify:build 2>&1 | tee .ai/evidence/ci/http.log
+      - name: Check the same on Apache and nginx
         run: |
-          bun scripts/verify-all.mjs --mode=all --skipBuild --skipUnit --skipE2E 2>&1 | tee .ai/evidence/ci/http-root.log
-          bun scripts/verify-all.mjs --mode=js-ssr --basePath=/dev/sveltekit --skipBuild --skipUnit --skipE2E 2>&1 | tee .ai/evidence/ci/http-subdir.log
+          command -v php-cgi || sudo apt-get install --yes php${{ matrix.php }}-cgi
+          bun run verify:servers 2>&1 | tee .ai/evidence/ci/servers.log
       - name: Verify compatibility router against generated output
         run: bun run verify:root-router-parity -- --build build-e2e-php-static 2>&1 | tee .ai/evidence/ci/router.log
-      - name: Run browser regression projects
+      - name: Run browser tests
         run: bun run test:e2e -- --output=.ai/evidence/ci/browser-results 2>&1 | tee .ai/evidence/ci/browser.log
-      - name: Run Kit 3 desktop and mobile acceptance
-        run: bun run test:e2e:kit3 -- --output=.ai/evidence/ci/kit3-results 2>&1 | tee .ai/evidence/ci/kit3.log
       - name: Upload runtime evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -138,7 +166,6 @@ jobs:
             .ai/evidence/ci/*.log
             .ai/evidence/ci/playwright-report/
             .ai/evidence/ci/browser-results/
-            .ai/evidence/ci/kit3-results/
           if-no-files-found: warn
           retention-days: 7
           include-hidden-files: true

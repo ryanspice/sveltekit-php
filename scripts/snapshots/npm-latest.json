@@ -1,21 +1,41 @@
 {
-	"updated": "2026-08-24",
+	"updated": "2026-12-24",
 	"packages": {
 		"svelte": {
-			"latest": "5.56.10",
+			"latest": "5.63.0",
 			"stance": "same-major"
 		},
 		"@sveltejs/kit": {
-			"latest": "2.70.3",
+			"latest": "3.7.0",
 			"stance": "same-major"
 		},
 		"@sveltejs/vite-plugin-svelte": {
-			"latest": "7.3.0",
-			"stance": "latest-major-validation"
+			"latest": "7.4.0",
+			"stance": "same-major"
 		},
 		"vite": {
-			"latest": "8.2.2",
-			"stance": "latest-major-validation"
+			"latest": "8.4.6",
+			"stance": "same-major"
+		}
+	},
+	"adapters": {
+		"@sveltejs/adapter-node": {
+			"latest": "6.0.8"
+		},
+		"@sveltejs/adapter-static": {
+			"latest": "4.0.2"
+		},
+		"@sveltejs/adapter-cloudflare": {
+			"latest": "10.1.0"
+		},
+		"@sveltejs/adapter-netlify": {
+			"latest": "7.1.2"
+		},
+		"@sveltejs/adapter-vercel": {
+			"latest": "7.0.5"
+		},
+		"@sveltejs/adapter-auto": {
+			"latest": "10.0.0"
 		}
 	}
 }

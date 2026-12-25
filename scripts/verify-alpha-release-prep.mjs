@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { requiredAlphaEvidence } from '../src/lib/alpha-required-evidence.ts';
-import { PACKAGE_VERSION } from './utils/release-snapshot.mjs';
+import { PACKAGE_VERSION, RELEASE_TRACK } from './utils/release-snapshot.mjs';
 import npmLatest from './snapshots/npm-latest.json' with { type: 'json' };
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -180,8 +180,8 @@ function validateSafeCommittedValue(key, value) {
 		}
 	}
 
-	if (key === 'ALPHA_SMOKE_EXPECTED_VERSION' && !/^1\.0\.2-alpha\.\d+$/.test(value)) {
-		throw new Error(`${key} must stay on the 1.0.2-alpha track, empty, or a placeholder.`);
+	if (key === 'ALPHA_SMOKE_EXPECTED_VERSION' && !value.startsWith(`${RELEASE_TRACK}.`)) {
+		throw new Error(`${key} must stay on the ${RELEASE_TRACK} track, empty, or a placeholder.`);
 	}
 
 	if (key === 'ALPHA_SMOKE_TIMEOUT_MS') {
@@ -343,16 +343,16 @@ async function verifyPackageMetadata() {
 	for (const fileName of [
 		'adapter/index.js',
 		'adapter/declarations',
+		'adapter/src/runtime/node',
+		'adapter/src/runtime/php',
 		'LICENSE',
 		'README.md',
-		'docs/ADAPTER-FEATURE-CATALOG.md',
-		'docs/ADAPTER-LANDSCAPE.md',
+		'CHANGELOG.md',
 		'docs/ALPHA-LATEST-SVELTEKIT-AUDIT.md',
-		'docs/ALPHA-READINESS.md',
 		'docs/ALPHA-RELEASE-CHECKLIST.md',
-		'docs/DEV-ADAPTER-BOUNDARY.md',
 		'docs/HOSTING-CONTRACT.md',
-		'docs/RC-CONSUMER-PROOF.md',
+		'docs/MIGRATION-2.0.md',
+		'docs/PHP-ROUTES.md',
 		'docs/REMOTE-FUNCTIONS-ALPHA-POLICY.md',
 		'docs/recipes/composer-bootstrap.md',
 		'docs/recipes/wordpress.md'
@@ -420,51 +420,25 @@ async function verifyAlphaReleaseChecklistDoc() {
 		'utf8'
 	);
 	const requiredMarkers = [
-		'1.0.2-alpha release checklist',
+		`${RELEASE_TRACK} release checklist`,
 		'alpha-over-rc-release-policy',
-		'desktop-shell-ui-command-mapping',
-		'data-window-chrome-state',
-		'transparent-webview-material-boundary',
-		'csr-disabled-prerender-contract',
-		'community-analytics-csv-linkage',
-		'result-total-field-contract',
-		'top-result-field-contract',
-		'sample-review-rule',
-		'result_total_field',
-		'top_result_fields',
-		'sample_review_rule',
-		'router-path-safety-artifact-sync',
-		'adapter-platform-emulation',
-		'latest-sveltekit-compatibility-audit',
 		'remote-functions-alpha-policy',
-		'deploy-env-preflight-safety',
 		'hardProofBlockers',
-		'hard-proof-blocker-ledger',
-		'stablePromotionBlockers',
-		'packed-consumer-install-import-proof',
-		'npm-publish-auth-proof',
-		'source-to-generated-bundle-check',
-		'real-native-host-wrapper-smoke-required',
-		'needs-current-run-proof',
-		'needs-real-host-proof',
-		'stable-native-claim',
-		'fresh-community-claim',
-		'event.platform.php',
+		'report/alpha-release-checklist.md',
+		'npm publish --tag alpha',
+		'bun run lint',
+		'bun run check',
+		'bun run build:adapter',
+		'bun run verify:all',
+		'bun run verify:servers',
+		'bun run test:kit-compatibility',
+		'bun run verify:root-router-parity',
+		'bun run verify:release-prep',
 		'bun run alpha:gate',
 		'bun run alpha:gate:hosted',
-		'getDesktopShellUiCommandMapping',
-		'toDesktopShellUiTaskbarProgressState',
-		'native-host-wrapper-smoke',
-		'deterministic-host-wrapper-handoff',
-		'noNativeApiBoundary',
-		'TaskbarProgressState',
-		'saveInFlight',
-		'hasQueuedSave',
-		'no-hydration-fixture',
-		'theme-stable-ssr-html',
-		'data-sveltekit-hydrate',
-		'sourceToKeywordEdge',
-		'weighted_demand_score',
+		'bun run alpha:consumer:smoke',
+		'bun run alpha:published:smoke',
+		'bun run release:npm-state:strict',
 		'ALPHA_SMOKE_BASE_URL'
 	];
 	const missingMarkers = requiredMarkers.filter((marker) => !checklist.includes(marker));
@@ -476,7 +450,7 @@ async function verifyAlphaReleaseChecklistDoc() {
 	}
 
 	console.log(
-		'PASS alpha-release-checklist: human alpha release checklist covers policy, native mapping, CSV linkage, runtime safety, and hosted proof.'
+		'PASS alpha-release-checklist: the human checklist has the policy, the checks, the real host and the publication.'
 	);
 }
 
@@ -555,7 +529,7 @@ async function verifyAlphaReleaseChecklistRuntimeContract() {
 	].join('\n');
 	const requiredMarkers = [
 		'renderAlphaReleaseChecklistMarkdown',
-		'1.0.2-alpha release checklist',
+		'${alphaTrack} release checklist',
 		'alpha-over-rc-release-policy',
 		'desktop-shell-ui-command-mapping',
 		'data-window-chrome-state',
@@ -700,9 +674,9 @@ async function verifyCiWorkflow() {
 		'bun run test:kit-compatibility',
 		'bun run verify:release-prep',
 		'bun run test:unit',
-		'bun scripts/verify-all.mjs --mode=all --skipBuild --skipUnit --skipE2E',
+		'bun run verify:build',
+		'bun run verify:servers',
 		'bun run test:e2e',
-		'bun run test:e2e:kit3',
 		'git diff --exit-code -- adapter/index.js adapter/declarations'
 	];
 	const missingMarkers = [
@@ -814,7 +788,7 @@ async function verifyRemoteSmokeCoverage() {
 		'source-to-keyword-edge',
 		"path: 'alpha-readiness/release-notes.md'",
 		'alpha-over-rc-release-policy',
-		'track 1.0.2-alpha',
+		'track ${RELEASE_TRACK}',
 		'rank above-rc',
 		'Alpha proof ledger',
 		'alpha-runtime-gate-ledger',
@@ -889,14 +863,14 @@ async function verifyRemoteSmokeCoverage() {
 		'releasePolicy',
 		'proofLedger',
 		'alpha-over-rc-release-policy',
-		'1.0.2-alpha',
+		'RELEASE_TRACK',
 		'above-rc',
 		'mustNotUseCandidateLabels',
 		'disallowedCandidateLabels',
 		'projectRankPolicy',
 		'alphaOverRcPolicyProof',
 		'SemVer note',
-		'1.0.2-alpha is the required pre-stable release label',
+		'${RELEASE_TRACK} is the required pre-stable release label',
 		'Project-rank policy',
 		'alpha-runtime-gate-ledger',
 		'hosted-php-smoke-proof-required',
@@ -959,7 +933,7 @@ async function verifyRemoteSmokeCoverage() {
 		"path: 'alpha-readiness/review-index.md'",
 		'alpha reviewer index',
 		'releasePolicy.channel=alpha',
-		'releasePolicy.track=1.0.2-alpha',
+		'releasePolicy.track=${RELEASE_TRACK}',
 		'releasePolicy.rank=above-rc',
 		'Alpha proof ledger',
 		'alpha-runtime-gate-ledger',
@@ -1269,10 +1243,6 @@ async function verifyArtifactSyncContract() {
 		'runBun(artifact.build(tempFile))',
 		'normalizeBuiltArtifact',
 		'requiredMarkers',
-		"preg_match('/[\\\\\\\\x00-\\\\\\\\x1f\\\\\\\\x7f]/', $decoded)",
-		"$segment === '..' || $segment === '.'",
-		"preg_match('#(^|/)_protected(?:/|$)#i', $uri_raw)",
-		"preg_quote($base, '#') . '/_protected(?:/|$)#i'",
 		'--strict',
 		'process.env.CI'
 	];
@@ -1297,7 +1267,7 @@ async function verifyRootRouterParityContract() {
 		checklist,
 		releasePlan,
 		alphaReleaseChecklist,
-		hostingContract
+		operations
 	] = await Promise.all([
 		readFile(path.join(repoRoot, 'router.php'), 'utf8'),
 		readFile(path.join(repoRoot, 'scripts', 'verify-root-router-parity.mjs'), 'utf8'),
@@ -1305,7 +1275,7 @@ async function verifyRootRouterParityContract() {
 		readFile(path.join(repoRoot, 'checklist.md'), 'utf8'),
 		readFile(path.join(repoRoot, 'plan', 'process-alpha-to-1x-rc-1.md'), 'utf8'),
 		readFile(path.join(repoRoot, 'docs', 'ALPHA-RELEASE-CHECKLIST.md'), 'utf8'),
-		readFile(path.join(repoRoot, 'docs', 'HOSTING-CONTRACT.md'), 'utf8')
+		readFile(path.join(repoRoot, 'OPERATIONS.md'), 'utf8')
 	]);
 	const packageJson = JSON.parse(packageJsonText);
 	const requiredMarkers = [
@@ -1345,13 +1315,12 @@ async function verifyRootRouterParityContract() {
 		!checklist.includes('bun run verify:root-router-parity') ||
 		!releasePlan.includes('TASK-014') ||
 		!releasePlan.includes('verify-root-router-parity.mjs') ||
-		!alphaReleaseChecklist.includes('root-router-parity-contract') ||
 		!alphaReleaseChecklist.includes('bun run verify:root-router-parity') ||
-		!hostingContract.includes('Root compatibility router') ||
-		!hostingContract.includes('return require $router_real')
+		!operations.includes('Root compatibility router') ||
+		!operations.includes('return require $router_real')
 	) {
 		throw new Error(
-			'Checklist, packaged docs, and release plan must document root/generated router parity proof.'
+			'Checklists, OPERATIONS.md and release plan must document root/generated router parity proof.'
 		);
 	}
 
@@ -1361,35 +1330,12 @@ async function verifyRootRouterParityContract() {
 }
 
 async function verifyPublicContractDocs() {
-	const [readme, hostingContract, alphaReadiness] = await Promise.all([
+	const [readme, hostingContract] = await Promise.all([
 		readFile(path.join(repoRoot, 'README.md'), 'utf8'),
-		readFile(path.join(repoRoot, 'docs', 'HOSTING-CONTRACT.md'), 'utf8'),
-		readFile(path.join(repoRoot, 'docs', 'ALPHA-READINESS.md'), 'utf8')
+		readFile(path.join(repoRoot, 'docs', 'HOSTING-CONTRACT.md'), 'utf8')
 	]);
-	const requiredHostingMarkers = [
-		'## Public adapter options',
-		'`mode`',
-		'`ssr`',
-		'`out`',
-		'`assets`',
-		'`precompress`',
-		'`fallback`',
-		'`strict`',
-		'`basePath`',
-		'`baseMode`',
-		'`buildIdentity`',
-		'## Package exports and packed files',
-		'`sveltekit-php/adapter`',
-		'docs/REMOTE-FUNCTIONS-ALPHA-POLICY.md',
-		'## Base, deploy, and smoke environment names',
-		'SK_BASE_PATH',
-		'DEPLOY_BASE',
-		'DEPLOY_REMOTE',
-		'ALPHA_SMOKE_BASE_URL',
-		'Adapter-emitted diagnostic headers',
-		'X-SvelteKit-PHP-Page-Mode',
-		'X-SvelteKit-PHP-SSR'
-	];
+	// tests/unit/documentation.test.ts compares the options and settings with the source.
+	const requiredHostingMarkers = ['## All settings', 'SK_ORIGIN', 'SK_BASE_PATH', '_protected'];
 	const requiredReadmeMarkers = [
 		'Mode choice:',
 		'Choose `php-static`',
@@ -1397,32 +1343,12 @@ async function verifyPublicContractDocs() {
 		'remote functions',
 		'docs/REMOTE-FUNCTIONS-ALPHA-POLICY.md'
 	];
-	const requiredAlphaReadinessMarkers = [
-		'Stable 1.0.2 gate',
-		'## Support lanes for 1.0.2-alpha',
-		'`php-static`',
-		'`js-ssr`',
-		'Vite 8',
-		'`@sveltejs/vite-plugin-svelte` 7',
-		'remote functions',
-		'streaming-deferred parity',
-		'WordPress plugin mode',
-		'PHP-FPM package mode',
-		'adapter-owned auth/roles'
-	];
 	const missingHostingMarkers = requiredHostingMarkers.filter(
 		(marker) => !hostingContract.includes(marker)
 	);
 	const missingReadmeMarkers = requiredReadmeMarkers.filter((marker) => !readme.includes(marker));
-	const missingAlphaMarkers = requiredAlphaReadinessMarkers.filter(
-		(marker) => !alphaReadiness.includes(marker)
-	);
 
-	if (
-		missingHostingMarkers.length > 0 ||
-		missingReadmeMarkers.length > 0 ||
-		missingAlphaMarkers.length > 0
-	) {
+	if (missingHostingMarkers.length > 0 || missingReadmeMarkers.length > 0) {
 		throw new Error(
 			[
 				missingHostingMarkers.length > 0
@@ -1430,9 +1356,6 @@ async function verifyPublicContractDocs() {
 					: null,
 				missingReadmeMarkers.length > 0
 					? `README missing: ${missingReadmeMarkers.join(', ')}`
-					: null,
-				missingAlphaMarkers.length > 0
-					? `ALPHA-READINESS missing: ${missingAlphaMarkers.join(', ')}`
 					: null
 			]
 				.filter(Boolean)
@@ -1441,15 +1364,15 @@ async function verifyPublicContractDocs() {
 	}
 
 	console.log(
-		'PASS public-contract-docs: README and hosting/readiness docs freeze options, exports, env names, headers, modes, and unsupported remote functions.'
+		'PASS public-contract-docs: README and hosting guide have the modes, the settings and the unsupported remote functions.'
 	);
 }
 
 async function verifyAdapterPlatformEmulationContract() {
 	const adapterSource = await readFile(path.join(repoRoot, 'adapter', 'src', 'index.ts'), 'utf8');
 	const requiredMarkers = [
-		'async emulate()',
-		'async platform',
+		'emulate: async ()',
+		'platform: async (',
 		'php: {',
 		'adapterVersion',
 		'prerendering',
@@ -1500,14 +1423,10 @@ async function verifyLatestSvelteKitCompatibilityAudit() {
 		'https://svelte.dev/docs/kit/page-options',
 		'https://svelte.dev/docs/kit/remote-functions',
 		'Remote functions and newer Kit features',
-		...Object.entries(npmLatest.packages).map(([name, info]) => `${name}\` | \`${info.latest}`),
+		...Object.entries({ ...npmLatest.packages, ...npmLatest.adapters }).map(
+			([name, info]) => `${name}\` | \`${info.latest}`
+		),
 		'Official adapter snapshot',
-		'@sveltejs/adapter-node` | `5.5.7',
-		'@sveltejs/adapter-static` | `3.0.10',
-		'@sveltejs/adapter-cloudflare` | `7.2.9',
-		'@sveltejs/adapter-netlify` | `6.0.4',
-		'@sveltejs/adapter-vercel` | `6.3.4',
-		'@sveltejs/adapter-auto` | `7.0.1',
 		'Live blog consumer evidence',
 		'blog.ryanspice.com',
 		'seo_audit_python',
@@ -1517,13 +1436,13 @@ async function verifyLatestSvelteKitCompatibilityAudit() {
 		'alpha:latest-same-major:smoke',
 		'smoke-latest-same-major.mjs',
 		'Latest same-major fixture smoke',
-		'latest-same-major-smoke',
+		"lane: 'latest-same-major'",
 		'latest-vite-major-validation',
 		'alpha:latest-vite-major:smoke',
 		'smoke-latest-vite-major.mjs',
-		'latest-vite-major-smoke',
+		"lane: 'latest-vite-major'",
 		'Vite 8 and vite-plugin-svelte 7',
-		'async emulate()',
+		'emulate: async ()',
 		'supports:',
 		'latestSvelteKitCompatibilityAudit',
 		'Vite 8 isolated validation lane',
@@ -1643,10 +1562,6 @@ async function verifyNpmSnapshotConsistency() {
 	);
 	const drift = [];
 
-	if (!alphaReadinessText.includes(`alphaTarget = '${PACKAGE_VERSION}'`)) {
-		drift.push(`alphaTarget != ${PACKAGE_VERSION}`);
-	}
-
 	for (const [name, info] of Object.entries(npmLatest.packages)) {
 		const marker = `${name}\` | \`${info.latest}`;
 		if (!auditText.includes(marker)) drift.push(`${name}@${info.latest} missing from audit doc`);
@@ -1675,7 +1590,7 @@ async function verifyVersionDrift() {
 
 	for (const file of files) {
 		const text = await readFile(path.join(scriptsDir, file), 'utf8');
-		if (/1\.\d+\.\d+-alpha\.\d+/.test(text) && !text.includes('release-snapshot')) {
+		if (/\d+\.\d+\.\d+-alpha\.\d+/.test(text) && !text.includes('release-snapshot')) {
 			offenders.push(file);
 		}
 	}

@@ -5,6 +5,8 @@ import type { AdapterMode, AdapterOptions } from '../types.js';
 const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/;
 const VALID_MODES: readonly AdapterMode[] = ['php-static', 'js-ssr'];
 const VALID_BASE_MODES = ['fixed', 'auto'] as const;
+/** Options of version 1 that have nothing left to change. */
+const REMOVED_OPTIONS = ['ssr', 'omitUnusedBridges', 'precomputeHydration'];
 
 function decodeForValidation(value: string, label: string): string {
 	let decoded = value;
@@ -137,6 +139,8 @@ export function normalizeAdapterOptions(options: AdapterOptions = {}): AdapterOp
 	mode: AdapterMode;
 	baseMode: 'fixed' | 'auto';
 	fallback: boolean | string;
+	/** Names of options that no longer exist. */
+	removed: string[];
 } {
 	if (options === null || typeof options !== 'object' || Array.isArray(options)) {
 		throw new Error('sveltekit-php: adapter options must be an object.');
@@ -149,7 +153,6 @@ export function normalizeAdapterOptions(options: AdapterOptions = {}): AdapterOp
 	if (!VALID_BASE_MODES.includes(baseMode)) {
 		throw new Error(`sveltekit-php: baseMode must be one of ${VALID_BASE_MODES.join(', ')}.`);
 	}
-	assertBoolean(options.ssr, 'ssr');
 	assertBoolean(options.precompress, 'precompress');
 	assertBoolean(options.strict, 'strict');
 	assertOptionalString(options.out, 'out');
@@ -160,6 +163,7 @@ export function normalizeAdapterOptions(options: AdapterOptions = {}): AdapterOp
 		mode,
 		baseMode,
 		basePath: normalizeBasePathOption(options.basePath),
-		fallback: normalizeFallbackOption(options.fallback)
+		fallback: normalizeFallbackOption(options.fallback),
+		removed: REMOVED_OPTIONS.filter((name) => Object.hasOwn(options, name))
 	};
 }

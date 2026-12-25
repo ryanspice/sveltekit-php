@@ -45,8 +45,7 @@
 	data-window-focused={windowFocused ? 'true' : 'false'}
 >
 	<section
-		class="window-frame"
-		class:window-frame--maximized={maximized}
+		class={['window-frame', { 'window-frame--maximized': maximized }]}
 		aria-labelledby={labelledby}
 		data-native-window-frame
 	>

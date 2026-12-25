@@ -22,11 +22,12 @@ They apply within the current task and host permissions.
 - Deny private server/runtime output before an existing-file shortcut can serve it. Test Apache,
   Nginx and built-in PHP independently. Origin and trusted-proxy controls must be implemented
   and verified with rejected requests; environment-variable guidance alone is not enforcement.
-- Keep `php-static` claims limited to prerendered documents and PHP data/actions/endpoints.
-  Request-time Svelte document SSR and exact streaming/deferred behavior use `js-ssr` with a
-  running sidecar. `csr = false` is the no-hydration contract for static pages.
+- Keep `php-static` claims limited to prerendered documents and PHP data/actions/endpoints. PHP
+  puts its data into those documents and can send slow values later (`sk_defer`), but it does not
+  render Svelte: documents made for one request use `js-ssr` with a running sidecar. `csr = false`
+  is the no-hydration contract for static pages.
 - SvelteKit remote functions are unsupported on the current alpha track; follow
-  [the explicit policy](docs/REMOTE-FUNCTIONS-ALPHA-POLICY.md). Development adapters remain local.
+  [the explicit policy](docs/REMOTE-FUNCTIONS-ALPHA-POLICY.md).
 
 The [hosting contract](docs/HOSTING-CONTRACT.md) records the public options and host requirements.
 Changes to routing, data, actions, negotiation, or proxy behavior need focused regression proof

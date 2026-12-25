@@ -2,7 +2,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { PACKAGE_VERSION } from './utils/release-snapshot.mjs';
+import { PACKAGE_VERSION, RELEASE_TRACK } from './utils/release-snapshot.mjs';
 
 const args = new Set(process.argv.slice(2));
 const allowMissing = args.has('--allow-missing');
@@ -137,7 +137,7 @@ const pageChecks = [
 			'hosted-php-smoke-proof',
 			'proofLedger',
 			'alpha-over-rc-release-policy',
-			'1.0.2-alpha',
+			RELEASE_TRACK,
 			'above-rc',
 			'alpha-runtime-gate-ledger',
 			'hosted-php-smoke-proof-required',
@@ -156,7 +156,7 @@ const pageChecks = [
 			expectedVersion,
 			'Release policy',
 			'alpha-over-rc-release-policy',
-			'1.0.2-alpha',
+			RELEASE_TRACK,
 			'above-rc',
 			'Required alpha evidence',
 			'requiredEvidence',
@@ -232,10 +232,10 @@ const pageChecks = [
 			'/alpha-readiness/release-checklist.md',
 			'release-checklist-markdown-endpoint',
 			'alpha-over-rc-release-policy',
-			'track 1.0.2-alpha',
+			`track ${RELEASE_TRACK}`,
 			'rank above-rc',
 			'Project-rank policy',
-			'1.0.2-alpha is the required pre-stable release label',
+			`${RELEASE_TRACK} is the required pre-stable release label`,
 			'SemVer note',
 			'RC, latest, and stable channels remain disallowed',
 			'Alpha proof ledger',
@@ -264,7 +264,7 @@ const pageChecks = [
 		expectedContentType: 'text/markdown',
 		requiredText: [
 			expectedVersion,
-			'1.0.2-alpha release checklist',
+			`${RELEASE_TRACK} release checklist`,
 			'alpha-over-rc-release-policy',
 			'desktop-shell-ui-command-mapping',
 			'windowChromeState',
@@ -325,7 +325,7 @@ const pageChecks = [
 			'max-width: 860px',
 			'Release policy',
 			'alpha-over-rc-release-policy',
-			'1.0.2-alpha',
+			RELEASE_TRACK,
 			'above-rc',
 			'Alpha proof ledger',
 			'alpha-runtime-gate-ledger',
@@ -509,7 +509,7 @@ const pageChecks = [
 			'releasePolicy',
 			'proofLedger',
 			'alpha-over-rc-release-policy',
-			'1.0.2-alpha',
+			RELEASE_TRACK,
 			'above-rc',
 			'projectRankPolicy',
 			'semverNote',
@@ -706,7 +706,7 @@ const pageChecks = [
 			'community-source-map.svg',
 			'alpha-over-rc-release-policy',
 			'releasePolicy.channel=alpha',
-			'releasePolicy.track=1.0.2-alpha',
+			`releasePolicy.track=${RELEASE_TRACK}`,
 			'releasePolicy.rank=above-rc',
 			'projectRankPolicy=above-rc',
 			'alphaOverRcPolicyProof',
@@ -1099,7 +1099,7 @@ const pageChecks = [
 			'source-observed-macos-host-scaffold',
 			'macos-native-vibrancy-unverified',
 			'/alpha-readiness/release-checklist.md',
-			'1.0.2-alpha release checklist',
+			`${RELEASE_TRACK} release checklist`,
 			'alpha-over-rc-release-policy',
 			'desktop-shell-ui-command-mapping',
 			'community-analytics-csv-linkage',
@@ -1262,11 +1262,20 @@ const pageChecks = [
 		name: 'form route',
 		path: 'form-basic',
 		expectedContentType: 'text/html',
-		expectedHeaders: {
-			'x-sveltekit-php-page-mode': 'client-fallback',
-			'x-sveltekit-php-ssr': 'unsupported-in-php-static'
-		},
-		requiredText: ['form']
+		// SvelteKit cannot render a page with actions at build time. The browser gets the client.
+		requiredText: ['__sveltekit_', '_app/immutable/entry/start.']
+	},
+	{
+		name: 'data of a page from PHP',
+		path: 'ssr-data/__data.json',
+		expectedContentType: 'application/json',
+		requiredText: ['hello-from-server']
+	},
+	{
+		name: 'endpoint in PHP',
+		path: 'api/cookie',
+		expectedContentType: 'application/json',
+		requiredText: ['cookie_value']
 	}
 ];
 
@@ -1289,6 +1298,9 @@ const traversalProbes = [
 	'..%2F.env',
 	'_app/%2e%2e/%2e%2e/package.json'
 ];
+
+/** Files of the build that only the server may read. */
+const privateFileProbes = ['.htaccess', '_protected/', '_runtime/page.php', '_runtime/router.php'];
 
 const assetFallbackProbes = [
 	'_app/immutable/missing-alpha-smoke.js',
@@ -1375,7 +1387,6 @@ async function fetchText(url, init = {}) {
 		return {
 			body,
 			contentType: response.headers.get('content-type') || '',
-			headers: response.headers,
 			status: response.status,
 			url: response.url
 		};
@@ -1450,17 +1461,6 @@ function assertContentTypeIncludes(contentType, expectedContentType, checkName) 
 	}
 }
 
-function assertHeadersInclude(headers, expectedHeaders = {}, checkName) {
-	for (const [name, expectedValue] of Object.entries(expectedHeaders)) {
-		const actualValue = headers.get(name) || '';
-		if (!actualValue.toLowerCase().includes(String(expectedValue).toLowerCase())) {
-			throw new Error(
-				`${checkName} returned header ${name}: ${actualValue || 'missing'}, expected ${expectedValue}.`
-			);
-		}
-	}
-}
-
 function assertNoForbiddenLeaks(body, checkName) {
 	const leakedMarkers = forbiddenLeakMarkers.filter((marker) => body.includes(marker));
 
@@ -1478,7 +1478,6 @@ async function verifyPage(baseUrl, check) {
 	}
 
 	assertContentTypeIncludes(response.contentType, check.expectedContentType, check.name);
-	assertHeadersInclude(response.headers, check.expectedHeaders, check.name);
 	assertNoForbiddenLeaks(response.body, check.name);
 	const searchableBody = searchableResponseText(response.body, response.contentType);
 	assertTextIncludes(searchableBody, check.requiredText, check.name);
@@ -1541,6 +1540,26 @@ async function verifyTraversalProbe(baseUrl, probePath) {
 	console.log(`PASS remote-safety: ${probePath} did not expose package/env/source markers.`);
 	return {
 		kind: 'safety',
+		name: probePath,
+		path: probePath,
+		status: response.status,
+		contentType: response.contentType,
+		finalUrl: safeUrlForLog(new URL(response.url)),
+		ok: true
+	};
+}
+
+async function verifyPrivateFile(baseUrl, probePath) {
+	const url = targetUrl(baseUrl, probePath);
+	const response = await fetchText(url);
+
+	if (![403, 404].includes(response.status)) {
+		throw new Error(`${probePath} is private, but the host answered HTTP ${response.status}.`);
+	}
+	assertNoForbiddenLeaks(response.body, probePath);
+	console.log(`PASS remote-private: ${probePath} was refused with HTTP ${response.status}.`);
+	return {
+		kind: 'private-file',
 		name: probePath,
 		path: probePath,
 		status: response.status,
@@ -1638,6 +1657,11 @@ async function main() {
 
 		for (const probePath of traversalProbes) {
 			checks.push(await verifyTraversalProbe(baseUrl, probePath));
+			await delay(50);
+		}
+
+		for (const probePath of privateFileProbes) {
+			checks.push(await verifyPrivateFile(baseUrl, probePath));
 			await delay(50);
 		}
 

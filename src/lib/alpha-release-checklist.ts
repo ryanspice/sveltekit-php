@@ -1,15 +1,16 @@
 import { buildAlphaHardProofBlockers } from './alpha-hard-proof-blockers';
 import { requiredAlphaEvidence } from './alpha-required-evidence';
 import { alphaTarget } from './alpha-readiness';
+import { alphaTrack, npmVersions, stableTarget } from './alpha-version';
 
 export function renderAlphaReleaseChecklistMarkdown() {
 	const hardProofBlockers = buildAlphaHardProofBlockers();
 	const lines = [
-		'# SvelteKit PHP 1.0.2-alpha release checklist',
+		`# SvelteKit PHP ${alphaTrack} release checklist`,
 		'',
 		`Candidate: \`${alphaTarget}\``,
 		'',
-		'This checklist defines the project-specific `1.0.2-alpha` bar. In this repo, `1.0.2-alpha` is the required pre-stable release track and is treated as above any RC label for project planning. This is a project policy, not generic SemVer prerelease ordering.',
+		`This checklist defines the project-specific \`${alphaTrack}\` bar. In this repo, \`${alphaTrack}\` is the required pre-stable release track and is treated as above any RC label for project planning. This is a project policy, not generic SemVer prerelease ordering.`,
 		'',
 		'## Required evidence markers',
 		'',
@@ -19,7 +20,7 @@ export function renderAlphaReleaseChecklistMarkdown() {
 		'',
 		'- `alpha-over-rc-release-policy`: source-level alpha policy evidence is present; RC/latest/stable labels remain blocked.',
 		'- `csr-disabled-prerender-contract`: source-level no-hydration fixture evidence is present; hosted proof still must confirm the deployed HTML has no hydration scripts.',
-		'- `latest-sveltekit-compatibility-audit`: official Svelte/SvelteKit docs and npm latest package boundaries are recorded; `latest-vite-major-validation` covers Vite 8 and vite-plugin-svelte 7 as an isolated lane, not an alpha support-floor claim.',
+		'- `latest-sveltekit-compatibility-audit`: official Svelte/SvelteKit docs and npm latest package boundaries are recorded; `latest-vite-major-validation` covers the latest Vite 8 and vite-plugin-svelte 7.',
 		'- `remote-functions-alpha-policy`: SvelteKit remote functions are explicitly blocked until generated HTTP endpoint routing has PHP fixture and hosted proof.',
 		'- `native-host-wrapper-smoke`: deterministic wrapper replay evidence is present; `realHostVerified` must stay false until a real Windows/macOS wrapper run exists.',
 		'- `real-host-permission-checklist`: LG UltraGear/Tauri capability cues are present; real OS-native Mica/taskbar/drag/maximize claims still require wrapper permission proof.',
@@ -61,11 +62,13 @@ export function renderAlphaReleaseChecklistMarkdown() {
 		'',
 		'- Audit artifact: `docs/ALPHA-LATEST-SVELTEKIT-AUDIT.md`',
 		'- Source docs: SvelteKit adapter, build, page-option, project-type, Svelte 5 migration, and browser-support guidance',
-		'- npm latest snapshot: `svelte@5.56.10`, `@sveltejs/kit@2.70.3`, `@sveltejs/vite-plugin-svelte@7.3.0`, and `vite@8.2.2`',
+		`- npm latest snapshot: ${npmVersions('@')
+			.map((name) => '`' + name + '`')
+			.join(', ')}`,
 		'- Freshness verifier: `bun run verify:latest-sveltekit-audit` compares this source-controlled snapshot with current `npm view` output',
-		'- Same-major smoke: `bun run alpha:latest-same-major:smoke` packs this adapter, installs it into a temporary fixture with npm-latest `svelte@5.x` and `@sveltejs/kit@2.x`, runs `vite build`, and checks generated PHP/static output',
-		'- Current alpha support floor: same-major `svelte` and `@sveltejs/kit` compatibility is a local-gate proof lane, not an in-place dependency-floor upgrade',
-		'- Vite-major smoke: `bun run alpha:latest-vite-major:smoke` validates `vite@8` and `@sveltejs/vite-plugin-svelte@7` in an isolated packed fixture before dependency floors move',
+		'- Same-major smoke: `bun run alpha:latest-same-major:smoke` packs this adapter, installs it into a temporary fixture with npm-latest `svelte@5.x` and `@sveltejs/kit@3.x`, runs `vite build`, and checks generated PHP/static output',
+		'- Current alpha support floor: SvelteKit 2 and 3, which `bun run test:kit-compatibility` checks with a packed adapter in both modes',
+		'- Vite-major smoke: `bun run alpha:latest-vite-major:smoke` validates `vite@8` and `@sveltejs/vite-plugin-svelte@7` in a packed fixture',
 		'- Stable blocker: add explicit proof or an unsupported-feature policy for newer SvelteKit server surfaces such as remote functions',
 		'',
 		'## Remote functions alpha policy',
@@ -177,13 +180,13 @@ export function renderAlphaReleaseChecklistMarkdown() {
 		'- `event.platform.php` exposes adapter mode/runtime capability flags through SvelteKit `emulate().platform` without secrets',
 		'- `docs/ALPHA-LATEST-SVELTEKIT-AUDIT.md` tracks latest Svelte/SvelteKit docs, package boundaries, remote-function risk, and Vite/plugin validation lanes',
 		'- `verify:latest-sveltekit-audit` fails when the source-controlled npm latest snapshot drifts from current registry output',
-		'- `alpha:latest-same-major:smoke` fails when npm-latest Svelte 5 or SvelteKit 2 can no longer build a minimal PHP/static adapter fixture',
+		'- `alpha:latest-same-major:smoke` fails when npm-latest Svelte 5 or SvelteKit 3 can no longer build a minimal PHP/static adapter fixture',
 		'- `docs/REMOTE-FUNCTIONS-ALPHA-POLICY.md` and `verify:remote-functions` keep remote-functions support blocked until generated endpoint routing is proven',
 		'- deploy and hosted smoke commands fail on empty, placeholder, or unsafe environment values',
 		'',
 		'## Stable blocker',
 		'',
-		'Stable `1.0.2` remains blocked until the current full local gate, strict artifact sync, packed consumer proof, fresh hosted PHP smoke for the release deployment target, newer Kit server-surface proof or unsupported-feature policy, real native-host proof for OS-native claims, and regenerated required alpha evidence are all current.',
+		`Stable \`${stableTarget}\` remains blocked until the current full local gate, strict artifact sync, packed consumer proof, fresh hosted PHP smoke for the release deployment target, newer Kit server-surface proof or unsupported-feature policy, real native-host proof for OS-native claims, and regenerated required alpha evidence are all current.`,
 		''
 	];
 

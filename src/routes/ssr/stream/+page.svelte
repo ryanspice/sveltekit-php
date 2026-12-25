@@ -76,7 +76,7 @@
 		{:else}
 			<div class="message-list">
 				{#each messages as message (message.id)}
-					<div class="message" class:recent={message.id > messages.length - 3}>
+					<div class={['message', { recent: message.id > messages.length - 3 }]}>
 						<span class="timestamp">{message.timestamp}</span>
 						<span class="text">{message.text}</span>
 					</div>

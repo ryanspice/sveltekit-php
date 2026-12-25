@@ -11,8 +11,12 @@ const requiredPackFiles = [
 	'adapter/index.js',
 	'adapter/declarations/index.d.ts',
 	'adapter/declarations/types.d.ts',
-	'adapter/src/runtime/php-compat.php',
-	'docs/ALPHA-READINESS.md'
+	'adapter/src/runtime/node/handler.mjs',
+	'adapter/src/runtime/php/compat.php',
+	'adapter/src/runtime/php/router.php',
+	'docs/HOSTING-CONTRACT.md',
+	'docs/PHP-ROUTES.md',
+	'docs/MIGRATION-2.0.md'
 ];
 const forbiddenPackExactFiles = new Set(['.env', 'bun.lock', 'package-lock.json']);
 const forbiddenPackPrefixes = [
@@ -176,6 +180,10 @@ export async function createAndAssertPackagePack(exportShape) {
 
 /** @param {string} tempRoot @param {string} tarballPath */
 async function installPackedPackage(tempRoot, tarballPath) {
+	// npm adds the newest SvelteKit, which only takes the TypeScript of its time.
+	const { devDependencies } = JSON.parse(
+		await readFile(path.join(repoRoot, 'package.json'), 'utf8')
+	);
 	await writeFile(
 		path.join(tempRoot, 'package.json'),
 		`${JSON.stringify(
@@ -198,8 +206,8 @@ async function installPackedPackage(tempRoot, tarballPath) {
 			'--no-fund',
 			'--package-lock=false',
 			tarballPath,
-			'typescript@5.9.3',
-			'@types/node@22'
+			`typescript@${devDependencies.typescript}`,
+			`@types/node@${devDependencies['@types/node']}`
 		],
 		{
 			cwd: tempRoot

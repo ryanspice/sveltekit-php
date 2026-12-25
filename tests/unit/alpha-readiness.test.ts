@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { version } from '../../package.json';
 import { buildBridgeReuseInventory } from '../../src/lib/alpha-bridge-reuse';
 import { renderAlphaCommunityAnalyticsMarkdown } from '../../src/lib/alpha-community-analytics-markdown';
 import { buildCommunityResearchPack } from '../../src/lib/alpha-community-research-pack';
@@ -167,7 +168,7 @@ describe('alpha readiness report', () => {
 	it('keeps the report summary and score derived from readiness areas', () => {
 		const report = buildAlphaReadinessReport();
 
-		expect(report.target).toBe('1.1.0-alpha.0');
+		expect(report.target).toBe(version);
 		expect(report.overallScore).toBe(calculateAlphaScore(readinessAreas));
 		expect(report.summary).toEqual(summarizeReadiness(readinessAreas));
 	});
@@ -636,7 +637,7 @@ describe('alpha readiness report', () => {
 		const shape = await assertPackageExportShape();
 
 		expect(shape.name).toBe('sveltekit-php');
-		expect(shape.version).toBe('1.1.0-alpha.0');
+		expect(shape.version).toBe(version);
 		expect(shape.adapterExport).toEqual({
 			types: './adapter/declarations/index.d.ts',
 			import: './adapter/index.js',

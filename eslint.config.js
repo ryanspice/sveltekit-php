@@ -16,7 +16,6 @@ export default defineConfig(
 			'.svelte-kit/**',
 			'adapter/index.js',
 			'adapter/declarations/**',
-			'adapter/src/runtime/php-templates.ts',
 			'docs/**/*.md'
 		]
 	},

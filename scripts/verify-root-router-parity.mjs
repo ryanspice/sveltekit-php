@@ -1,3 +1,4 @@
+// This runs with Node. The HTTP client of Bun 1.2 waits forever for some answers of PHP's own server.
 import { access } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import http from 'node:http';
@@ -20,6 +21,8 @@ const basePath = normalizeBasePath(args.basePath ?? process.env.VERIFY_BASE_PATH
 
 const generatedRouter = path.join(buildDir, 'router.php');
 const rootRouter = path.join(repoRoot, 'router.php');
+// Both PHP servers must share one canonical origin so state-changing fixtures exercise the same guard.
+const parityOrigin = 'https://parity.example';
 const servers = [];
 let cleaningUp = false;
 
@@ -45,9 +48,15 @@ try {
 	const failures = [];
 
 	for (const fixture of fixtures) {
-		const generatedResponse = await request(generated.port, fixture);
-		const rootResponse = await request(root.port, fixture);
-		const comparison = compareResponses(generatedResponse, rootResponse);
+		let generatedResponse;
+		let rootResponse;
+		let comparison;
+		// Some answers have the time in them, and that may move on between the two requests.
+		for (let attempt = 0; attempt < 3 && !comparison?.ok; attempt++) {
+			generatedResponse = await request(generated.port, fixture);
+			rootResponse = await request(root.port, fixture);
+			comparison = compareResponses(generatedResponse, rootResponse);
+		}
 
 		if (comparison.ok) {
 			console.log(`ok: ${fixture.name} ${fixture.path} status=${generatedResponse.statusCode}`);
@@ -113,7 +122,8 @@ async function startPhpServer(name, port, routerPath) {
 			stdio: 'pipe',
 			env: {
 				...process.env,
-				SK_BASE_PATH: basePath
+				SK_BASE_PATH: basePath,
+				SK_ORIGIN: parityOrigin
 			}
 		}
 	);
@@ -202,9 +212,82 @@ function createFixtures(base) {
 		},
 		{ name: 'protected', path: withBase('/_protected/secret.txt'), headers: { accept: '*/*' } },
 		{
+			name: 'double-slash-protected',
+			path: withBase('//_protected/private.txt'),
+			headers: { accept: '*/*' }
+		},
+		{
+			name: 'double-slash-runtime',
+			path: withBase('//_runtime/compat.php'),
+			headers: { accept: '*/*' }
+		},
+		{
+			name: 'double-slash-delegation',
+			path: withBase('//foo/bar'),
+			headers: { accept: '*/*' }
+		},
+		{
 			name: 'missing-route',
 			path: withBase('/definitely-missing'),
 			headers: { accept: 'text/html' }
+		},
+		{
+			name: 'post-cross-origin-action',
+			method: 'POST',
+			path: withBase('/form-basic'),
+			headers: {
+				accept: 'text/html',
+				origin: 'https://evil.example',
+				'content-type': 'application/x-www-form-urlencoded'
+			},
+			body: 'probe=1'
+		},
+		{
+			name: 'post-null-origin-action',
+			method: 'POST',
+			path: withBase('/form-basic'),
+			headers: {
+				accept: 'text/html',
+				origin: 'null',
+				'content-type': 'application/x-www-form-urlencoded'
+			},
+			body: 'probe=1'
+		},
+		{
+			name: 'post-missing-origin-action',
+			method: 'POST',
+			path: withBase('/form-basic'),
+			headers: { accept: 'text/html', 'content-type': 'application/x-www-form-urlencoded' },
+			body: 'probe=1'
+		},
+		{
+			name: 'put-cross-origin-action',
+			method: 'PUT',
+			path: withBase('/form-basic'),
+			headers: {
+				accept: 'text/html',
+				origin: 'https://evil.example',
+				'content-type': 'application/x-www-form-urlencoded'
+			},
+			body: 'probe=1'
+		},
+		{
+			name: 'post-same-origin-action',
+			method: 'POST',
+			path: withBase('/form-basic'),
+			headers: {
+				accept: 'text/html',
+				origin: parityOrigin,
+				'content-type': 'application/x-www-form-urlencoded'
+			},
+			body: 'probe=1'
+		},
+		{
+			name: 'post-double-slash-protected',
+			method: 'POST',
+			path: withBase('//_protected/private.txt'),
+			headers: { accept: '*/*', origin: parityOrigin },
+			body: 'probe=1'
 		}
 	];
 
@@ -220,14 +303,17 @@ function createFixtures(base) {
 }
 
 function request(port, fixture) {
+	const body = fixture.body === undefined ? null : Buffer.from(fixture.body, 'utf8');
+	const headers = { ...(fixture.headers ?? {}) };
+	if (body) headers['content-length'] = String(body.length);
 	return new Promise((resolve, reject) => {
 		const req = http.request(
 			{
 				host,
 				port,
-				method: 'GET',
+				method: fixture.method ?? 'GET',
 				path: fixture.path,
-				headers: fixture.headers ?? {},
+				headers,
 				timeout: 5000
 			},
 			(res) => {
@@ -252,7 +338,8 @@ function request(port, fixture) {
 			req.destroy(new Error(`request timed out: ${fixture.path}`));
 		});
 		req.on('error', reject);
-		req.end();
+		// Send exactly the bytes advertised above. PHP waits for the entire body.
+		req.end(body ?? undefined);
 	});
 }
 

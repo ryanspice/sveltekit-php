@@ -13,8 +13,9 @@ const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const scratch = await mkdtemp(path.join(os.tmpdir(), 'sveltekit-php-kit-compat-'));
 const keep = process.argv.includes('--keep');
 const lanes = [
+	{ kit: '3.7.0', svelte: '5.63.0', vite: '8.4.6', plugin: '7.4.0', typescript: '6.0.3' },
 	{ kit: '3.1.0', svelte: '5.57.2', vite: '8.3.5', plugin: '7.3.1', typescript: '6.0.3' },
-	{ kit: '2.70.3', svelte: '5.57.2', vite: '7.3.7', plugin: '6.2.1', typescript: '5.9.3' }
+	{ kit: '2.70.4', svelte: '5.57.2', vite: '7.3.7', plugin: '6.2.1', typescript: '5.9.3' }
 ];
 const results = [];
 const adapterSha256 = createHash('sha256')
@@ -129,7 +130,7 @@ async function fixture(root, lane) {
 		adapter: adapter({ mode: process.env.FIXTURE_MODE, out: 'build', assets: 'build', fallback: false, precompress: true }),
 		files: { routes: 'src/marketing-routes' },
 		paths: { base: process.env.FIXTURE_BASE || '', relative: false }, appDir: 'cos-app',
-		prerender: { entries: ['/', '/marketing', '/feed.json'], crawl: false }
+		prerender: { entries: ['/', '/marketing', '/visits', '/feed.json', '/briefs/example', '/fr/example'], crawl: false }
 		${kit3 ? '' : ", experimental: { instrumentation: { server: process.env.FIXTURE_MODE === 'js-ssr' } }"}
 	}`;
 	if (!kit3)
@@ -141,7 +142,7 @@ async function fixture(root, lane) {
 	await put(
 		root,
 		'vite.config.js',
-		`import { sveltekit } from '@sveltejs/kit/vite';\n${kit3 ? "import adapter from 'sveltekit-php';" : ''}\nexport default { build: { assetsInlineLimit: 0 }, plugins: [sveltekit(${kit3 ? options : ''})] };\n`
+		`import { sveltekit } from '@sveltejs/kit/vite';\nimport ${kit3 ? 'adapter' : '{ phpLoads }'} from 'sveltekit-php';\nexport default { build: { assetsInlineLimit: 0 }, plugins: [${kit3 ? `sveltekit(${options})` : "phpLoads({ routes: 'src/marketing-routes' }), sveltekit()"}] };\n`
 	);
 	await put(
 		root,
@@ -195,6 +196,17 @@ async function fixture(root, lane) {
 		'src/marketing-routes/php-api/+server.php',
 		'<?php\nfunction GET($event) { return ["body" => ["phpEndpoint" => true]]; }'
 	);
+	await put(root, 'src/marketing-routes/visits/+page.js', 'export const prerender = true;');
+	await put(
+		root,
+		'src/marketing-routes/visits/+page.svelte',
+		'<script>let { data } = $props();</script><p data-visits>{data.visits}</p>'
+	);
+	await put(
+		root,
+		'src/marketing-routes/visits/+page.server.php',
+		'<?php\nfunction load(array $event) { return ["visits" => 40 + 2]; }'
+	);
 	await put(
 		root,
 		'src/marketing-routes/live/+page.svelte',
@@ -211,6 +223,29 @@ async function fixture(root, lane) {
 		'src/marketing-routes/node-api/+server.js',
 		'import { readFile } from "node:fs/promises";\nexport async function GET({ cookies }) { cookies.set("fixture", "yes", { path: "/" }); return new Response(await readFile("private.txt"), { headers: { "Content-Type": "text/plain" } }); }\nexport async function POST({ request }) { return new Response(await request.text(), { status: 201 }); }'
 	);
+	// Overlapping patterns. Only one page owns this prerender after Kit resolves the language.
+	await put(
+		root,
+		kit3 ? 'src/params.js' : 'src/params/lang.js',
+		kit3
+			? "import { defineParams } from '@sveltejs/kit/params'; export const params = defineParams({ lang: (p) => p === 'fr' ? p : undefined });"
+			: "export const match = (p) => p === 'fr';"
+	);
+	for (const route of ['briefs/[slug]', '[lang=lang]/[slug]']) {
+		const dir = 'src/marketing-routes/' + route;
+		await put(
+			root,
+			dir + '/+page.svelte',
+			'<script>let { data } = $props();</script>\n<h1 data-route>{data.title}</h1>'
+		);
+		await put(
+			root,
+			dir + '/+page.server.js',
+			'export const prerender = true; export function load() { return { title: ' +
+				JSON.stringify(route) +
+				' }; }'
+		);
+	}
 	await put(root, 'private.txt', 'repo-file-byte-proof\n');
 }
 async function acceptance(root, mode, base) {
@@ -255,6 +290,28 @@ async function acceptance(root, mode, base) {
 					assert(html.includes(`${base}/logo.svg`));
 					assert(html.includes(`${base}/marketing`));
 				}
+				const url = origin + base + '/briefs/example';
+				const french = await fetch(origin + base + '/fr/example');
+				assert.equal(french.status, 200);
+				assert.match(await french.text(), /\[lang=lang\]\/\[slug\]/);
+				const detail = await fetch(url);
+				assert.equal(detail.status, 200);
+				assert.match(await detail.text(), /briefs\/\[slug\]/);
+				assert(emitted.some((f) => f.endsWith(path.join('briefs', 'example', 'index.php'))));
+				const data = await fetch(url + '/__data.json');
+				assert.equal(data.status, 200);
+				assert.match(JSON.stringify(await data.json()), /briefs\/\[slug\]/);
+				assert.match(await (await fetch(origin + base + '/visits')).text(), /"visits":42/);
+				const visits = await (await fetch(origin + base + '/visits/__data.json')).json();
+				assert.deepEqual(visits.nodes.at(-1).data, [{ visits: 1 }, 42]);
+				const client = emitted.filter((file) =>
+					/immutable.*\.js$/.test(file.replaceAll('\\', '/'))
+				);
+				const code = await Promise.all(client.map((file) => readFile(file, 'utf8')));
+				assert(
+					code.some((text) => /\[["'`]\/visits["'`]\]/.test(text)),
+					'the client asks PHP for the data of /visits'
+				);
 				const phpResponse = await fetch(origin + base + '/php-api');
 				assert.equal(phpResponse.status, 200);
 				assert.match(await phpResponse.text(), /phpEndpoint/);
@@ -307,7 +364,7 @@ async function acceptance(root, mode, base) {
 					'php',
 					['-S', `127.0.0.1:${phpPort}`, '-t', build, path.join(build, 'router.php')],
 					root,
-					{ SIDECAR_PORT: String(nodePort) },
+					{ SIDECAR_PORT: String(nodePort), SK_ORIGIN: phpOrigin },
 					async (phpReady) => {
 						const proxy = await phpReady(phpOrigin + base + '/live');
 						assert.equal(proxy.status, 200);

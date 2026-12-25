@@ -1,6 +1,7 @@
 import type { AlphaReadinessReport } from './alpha-readiness';
 import { buildAlphaHardProofBlockers } from './alpha-hard-proof-blockers';
 import { requiredAlphaEvidence } from './alpha-required-evidence';
+import { alphaTrack, npmVersions } from './alpha-version';
 
 type ReviewEvidence = {
 	claim: string;
@@ -59,17 +60,16 @@ const documentationEvidence = ['docs/ALPHA-RELEASE-CHECKLIST.md'];
 function reviewCoverage(report: AlphaReadinessReport): ReviewEvidence[] {
 	return [
 		{
-			claim:
-				'1.0.2-alpha is the explicit channel and must not drift into RC or stable release semantics.',
+			claim: `${alphaTrack} is the explicit channel and must not drift into RC or stable release semantics.`,
 			status: 'present',
 			evidence: [
 				'alpha-over-rc-release-policy',
 				'docs/ALPHA-RELEASE-CHECKLIST.md',
 				'releasePolicy.channel=alpha',
-				'releasePolicy.track=1.0.2-alpha',
+				`releasePolicy.track=${alphaTrack}`,
 				'releasePolicy.rank=above-rc',
 				'projectRankPolicy=above-rc',
-				'1.0.2-alpha is the required pre-stable release label',
+				`${alphaTrack} is the required pre-stable release label`,
 				'disallowedCandidateLabels=rc/latest/stable',
 				'alphaOverRcPolicyProof',
 				'requiredEvidence',
@@ -86,7 +86,7 @@ function reviewCoverage(report: AlphaReadinessReport): ReviewEvidence[] {
 			status: 'present',
 			evidence: [
 				'docs/ALPHA-RELEASE-CHECKLIST.md',
-				'1.0.2-alpha release checklist',
+				`${alphaTrack} release checklist`,
 				'desktop-shell-ui-command-mapping',
 				'community-analytics-csv-linkage',
 				'router-path-safety-artifact-sync',
@@ -128,20 +128,12 @@ function reviewCoverage(report: AlphaReadinessReport): ReviewEvidence[] {
 		},
 		{
 			claim:
-				'Current Svelte 5/SvelteKit 2 same-major adapter support is separated from Vite 8/plugin 7 validation risk.',
+				'Current Svelte 5/SvelteKit 3 same-major adapter support is checked with the packed adapter, and so are Vite 8/plugin 7.',
 			status: 'present',
 			evidence: [
 				'latest-sveltekit-compatibility-audit',
-				'svelte latest 5.56.10',
-				'@sveltejs/kit latest 2.70.3',
-				'@sveltejs/vite-plugin-svelte latest 7.3.0',
-				'vite latest 8.2.2',
-				'@sveltejs/adapter-node latest 5.5.7',
-				'@sveltejs/adapter-static latest 3.0.10',
-				'@sveltejs/adapter-cloudflare latest 7.2.9',
-				'@sveltejs/adapter-netlify latest 6.0.4',
-				'@sveltejs/adapter-vercel latest 6.3.4',
-				'@sveltejs/adapter-auto latest 7.0.1',
+				...npmVersions(' latest '),
+				...npmVersions(' latest ', 'adapters'),
 				'alpha:latest-same-major:smoke',
 				'Vite 8 isolated validation lane'
 			]
@@ -188,7 +180,7 @@ function reviewCoverage(report: AlphaReadinessReport): ReviewEvidence[] {
 			]
 		},
 		{
-			claim: '1.0.2-alpha package track is explicit and reviewable.',
+			claim: `${alphaTrack} package track is explicit and reviewable.`,
 			status: 'present',
 			evidence: [
 				`package.json version should match ${report.target}`,

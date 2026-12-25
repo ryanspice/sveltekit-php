@@ -1,226 +1,129 @@
-import { mkdtemp, readFile, rm, writeFile, mkdir, access } from 'node:fs/promises';
+/**
+ * Build a small app with the packed adapter and the versions that npm has as the latest, to hear of
+ * a release that breaks it. `--keep` leaves the app in its temporary folder.
+ */
+import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { assertPackageExportShape, createAndAssertPackagePack } from './smoke-alpha-consumer.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const keep = process.argv.includes('--keep');
-const expectedMajors = {
-	svelte: 5,
-	'@sveltejs/kit': 3
-};
 
-function run(command, args, options = {}) {
+/** @param {string[]} args @param {import('node:child_process').SpawnOptions} [options] */
+function npm(args, options = {}) {
 	return new Promise((resolve, reject) => {
-		const child = spawn(command, args, {
-			cwd: options.cwd ?? repoRoot,
-			env: {
-				...process.env,
-				...(options.env ?? {})
-			},
-			stdio: 'pipe',
-			shell: process.platform === 'win32'
+		const child = spawn('npm', args, {
+			cwd: repoRoot,
+			shell: process.platform === 'win32',
+			...options,
+			stdio: 'pipe'
 		});
-
-		let stdout = '';
-		let stderr = '';
-
-		child.stdout?.on('data', (chunk) => {
-			stdout += String(chunk);
-		});
-		child.stderr?.on('data', (chunk) => {
-			stderr += String(chunk);
-		});
+		let output = '';
+		child.stdout.on('data', (data) => (output += data));
+		child.stderr.on('data', (data) => (output += data));
 		child.on('error', reject);
-		child.on('close', (code) => {
-			if (code === 0) {
-				resolve({ stdout, stderr });
-				return;
-			}
-			reject(new Error(`${command} ${args.join(' ')} exited ${code}\n${stdout}\n${stderr}`));
-		});
+		child.on('close', (code) =>
+			code === 0
+				? resolve(output.trim())
+				: reject(new Error(`npm ${args.join(' ')} exited ${code}\n${output}`))
+		);
 	});
 }
 
-async function npmLatestVersion(packageName) {
-	const result = await run('npm', ['view', packageName, 'version', '--silent']);
-	return result.stdout.trim();
-}
+/** The files of the app. @param {string} lane */
+const app = (lane) => ({
+	'vite.config.js': `import { sveltekit } from '@sveltejs/kit/vite';
+import adapter from 'sveltekit-php/adapter';
 
-function majorOf(version) {
-	const major = Number(String(version).split('.')[0]);
-	if (!Number.isInteger(major)) {
-		throw new Error(`Could not parse package major from version: ${version}`);
-	}
-	return major;
-}
+export default {
+	plugins: [
+		sveltekit({
+			adapter: adapter({ mode: 'php-static', out: 'build', assets: 'build', strict: true }),
+			paths: { relative: false },
+			prerender: { entries: ['/'] }
+		})
+	]
+};
+`,
+	'src/app.html': `<!doctype html>
+<html lang="en">
+	<head>%sveltekit.head%</head>
+	<body><div style="display: contents">%sveltekit.body%</div></body>
+</html>
+`,
+	'src/routes/+page.js': 'export const prerender = true;\nexport const csr = false;\n',
+	'src/routes/+page.svelte': `<svelte:head><title>${lane} smoke</title></svelte:head>
+<main data-smoke="${lane}"><h1>${lane} smoke</h1></main>
+`
+});
 
-async function assertLatestSameMajorTargets() {
+/**
+ * `majors` has the packages that the app gets in their latest version, and the major that this has
+ * to be. The others stay in the range of this repository.
+ * @param {{ lane: string, majors: Record<string, number> }} options
+ */
+export async function smokeLatest({ lane, majors }) {
+	const { devDependencies } = JSON.parse(await readFile(`${repoRoot}/package.json`, 'utf8'));
+	/** @type {Record<string, string>} */
 	const versions = {};
-	for (const [packageName, expectedMajor] of Object.entries(expectedMajors)) {
-		const version = await npmLatestVersion(packageName);
-		const actualMajor = majorOf(version);
-		if (actualMajor !== expectedMajor) {
+	for (const [name, major] of Object.entries(majors)) {
+		versions[name] = await npm(['view', name, 'version', '--silent']);
+		if (Number(versions[name].split('.')[0]) !== major) {
 			throw new Error(
-				`${packageName}@${version} is not same-major with the alpha lane (${expectedMajor}.x). Update the audit before claiming same-major latest support.`
+				`npm has ${name}@${versions[name]}, and the adapter is checked with ${major}.x. Update the audit first.`
 			);
 		}
-		versions[packageName] = version;
 	}
-	return versions;
-}
 
-async function writeFixture(tempRoot, tarballPath, packageJson, versions) {
-	const viteRange = packageJson.devDependencies?.vite ?? '^8.3.5';
-	const pluginRange = packageJson.devDependencies?.['@sveltejs/vite-plugin-svelte'] ?? '^7.3.1';
-	const tarballSpec = `file:${tarballPath.replace(/\\/g, '/')}`;
-
-	await writeFile(
-		path.join(tempRoot, 'package.json'),
-		`${JSON.stringify(
-			{
-				name: 'sveltekit-php-latest-same-major-smoke',
-				private: true,
-				type: 'module',
-				scripts: {
-					build: 'vite build'
-				},
-				dependencies: {
-					'sveltekit-php': tarballSpec,
-					svelte: versions.svelte,
-					'@sveltejs/kit': versions['@sveltejs/kit'],
-					'@sveltejs/vite-plugin-svelte': pluginRange,
-					vite: viteRange
-				},
-				devDependencies: {}
-			},
-			null,
-			2
-		)}\n`
-	);
-
-	await writeFile(
-		path.join(tempRoot, 'vite.config.js'),
-		[
-			"import { sveltekit } from '@sveltejs/kit/vite';",
-			"import adapter from 'sveltekit-php/adapter';",
-			'',
-			'/** @type {import("vite").UserConfig} */',
-			'const config = {',
-			'  plugins: [sveltekit({',
-			'    adapter: adapter({ mode: "php-static", out: "build", assets: "build", strict: true }),',
-			'    paths: { relative: false },',
-			'    prerender: { entries: ["/"] }',
-			'  })]',
-			'};',
-			'',
-			'export default config;',
-			''
-		].join('\n')
-	);
-
-	await mkdir(path.join(tempRoot, 'src', 'routes'), { recursive: true });
-	await writeFile(
-		path.join(tempRoot, 'src', 'app.html'),
-		[
-			'<!doctype html>',
-			'<html lang="en">',
-			'  <head>%sveltekit.head%</head>',
-			'  <body><div style="display: contents">%sveltekit.body%</div></body>',
-			'</html>',
-			''
-		].join('\n')
-	);
-	await writeFile(
-		path.join(tempRoot, 'src', 'routes', '+page.js'),
-		['export const prerender = true;', 'export const csr = false;', ''].join('\n')
-	);
-	await writeFile(
-		path.join(tempRoot, 'src', 'routes', '+page.svelte'),
-		[
-			'<svelte:head>',
-			'  <title>latest same-major smoke</title>',
-			'</svelte:head>',
-			'',
-			'<main data-latest-same-major-smoke="sveltekit-php">',
-			'  <h1>latest same-major smoke</h1>',
-			'  <p>adapter build output verified with latest Svelte 5 and SvelteKit 3.</p>',
-			'</main>',
-			''
-		].join('\n')
-	);
-}
-
-async function assertFileExists(filePath) {
+	const { tarballPath } = await createAndAssertPackagePack(await assertPackageExportShape());
+	const root = await mkdtemp(path.join(os.tmpdir(), `sveltekit-php-${lane}-`));
 	try {
-		await access(filePath);
-	} catch {
-		throw new Error(`Expected generated file to exist: ${filePath}`);
-	}
-}
+		const { svelte, vite } = devDependencies;
+		const kit = devDependencies['@sveltejs/kit'];
+		const plugin = devDependencies['@sveltejs/vite-plugin-svelte'];
+		const dependencies = {
+			'sveltekit-php': `file:${tarballPath.replaceAll('\\', '/')}`,
+			...{ svelte, vite, '@sveltejs/kit': kit, '@sveltejs/vite-plugin-svelte': plugin },
+			...versions
+		};
+		const manifest = { name: lane, private: true, type: 'module', dependencies };
+		const files = { ...app(lane), 'package.json': JSON.stringify(manifest, null, '\t') };
+		for (const [name, text] of Object.entries(files)) {
+			await mkdir(path.dirname(path.join(root, name)), { recursive: true });
+			await writeFile(path.join(root, name), text);
+		}
+		await npm(['install', '--no-audit', '--no-fund', '--package-lock=false'], { cwd: root });
+		const env = { ...process.env, NODE_ENV: 'production' };
+		await npm(['exec', '--', 'vite', 'build'], { cwd: root, env });
 
-async function assertBuildOutput(tempRoot, versions) {
-	const buildRoot = path.join(tempRoot, 'build');
-	const indexPhp = path.join(buildRoot, 'index.php');
-	const htaccess = path.join(buildRoot, '.htaccess');
-	const routerPhp = path.join(buildRoot, 'router.php');
-	const compatPhp = path.join(buildRoot, '_runtime', 'compat.php');
-	const routeManifest = path.join(buildRoot, 'adapter', 'route-manifest.php');
-
-	for (const filePath of [indexPhp, htaccess, routerPhp, compatPhp, routeManifest]) {
-		await assertFileExists(filePath);
-	}
-
-	const html = await readFile(indexPhp, 'utf8');
-	if (!html.includes('data-latest-same-major-smoke="sveltekit-php"')) {
-		throw new Error('Generated index.php is missing latest same-major fixture marker.');
-	}
-
-	if (html.includes('sveltekit:start') || html.includes('data-sveltekit-hydrate')) {
-		throw new Error('Generated csr=false fixture should not include hydration bootstrap markers.');
-	}
-
-	console.log(
-		`PASS latest-same-major-smoke: built php-static fixture with svelte@${versions.svelte} and @sveltejs/kit@${versions['@sveltejs/kit']}.`
-	);
-	console.log(
-		'PASS latest-same-major-smoke: output includes index.php, .htaccess, router.php, compat.php, and route manifest.'
-	);
-}
-
-async function main() {
-	const packageJson = JSON.parse(await readFile(path.join(repoRoot, 'package.json'), 'utf8'));
-	const versions = await assertLatestSameMajorTargets();
-	const exportShape = await assertPackageExportShape();
-	const packManifest = await createAndAssertPackagePack(exportShape);
-	const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'sveltekit-php-latest-same-major-'));
-
-	try {
-		await writeFixture(tempRoot, packManifest.tarballPath, packageJson, versions);
-		await run('npm', ['install', '--no-audit', '--no-fund', '--package-lock=false'], {
-			cwd: tempRoot
-		});
-		await run('npm', ['run', 'build'], {
-			cwd: tempRoot,
-			env: {
-				ADAPTER_MODE: 'php-static',
-				NODE_ENV: 'production'
-			}
-		});
-		await assertBuildOutput(tempRoot, versions);
+		for (const name of [
+			'index.php',
+			'.htaccess',
+			'router.php',
+			'_runtime/compat.php',
+			'_runtime/route-manifest.php'
+		]) {
+			if (!existsSync(path.join(root, 'build', name))) throw new Error(`The build has no ${name}`);
+		}
+		const html = await readFile(path.join(root, 'build', 'index.php'), 'utf8');
+		if (!html.includes(`data-smoke="${lane}"`)) throw new Error('The page has not been rendered');
+		if (/<script/.test(html)) throw new Error('A page without a client has a script');
+		const list = Object.entries(versions).map((entry) => entry.join('@'));
+		console.log(`PASS ${lane}-smoke: the packed adapter builds an app with ${list.join(', ')}.`);
 	} finally {
-		if (!keep) {
-			await rm(packManifest.tarballPath, { force: true });
-			await rm(tempRoot, { recursive: true, force: true });
+		if (keep) {
+			console.log(`Kept ${tarballPath} and ${root}`);
 		} else {
-			console.log(`Kept package tarball: ${packManifest.tarballPath}`);
-			console.log(`Kept latest same-major temp directory: ${tempRoot}`);
+			await rm(tarballPath, { force: true });
+			await rm(root, { recursive: true, force: true });
 		}
 	}
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-	await main();
+	await smokeLatest({ lane: 'latest-same-major', majors: { svelte: 5, '@sveltejs/kit': 3 } });
 }

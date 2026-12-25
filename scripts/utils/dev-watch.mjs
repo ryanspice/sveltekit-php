@@ -1,7 +1,8 @@
 import path from 'node:path';
 
 /**
- * Keep fixture output out of the app's development watch tree.
+ * Keep build output, reports and the project's own notes and worktrees in `.ai/` out of the tree that
+ * the development server watches. With tens of thousands of files there it does not start.
  * @param {string} [outDir]
  * @param {string} [root]
  */
@@ -25,11 +26,8 @@ export function createDevWatchIgnored(outDir = '.svelte-kit', root = process.cwd
 			return false;
 		const relative = path.relative(normalize(root), file).replace(/\\/g, '/');
 		const top = relative.split('/')[0];
-		return (
-			/^\.svelte-kit[^/]*$/.test(top) ||
-			/^(?:build-e2e-.+|build|build-server|build-verify-.+|build-fallback|build-negotiate)$/.test(
-				top
-			)
+		return /^(?:\.svelte-kit.*|build(?:-.+)?|\.ai|\.deploy-cache|release|report|playwright-report|test-results)$/.test(
+			top
 		);
 	};
 }

@@ -43,7 +43,9 @@ describe('development watch boundaries', () => {
 				'build-server/handler.mjs',
 				'build-verify-all/index.php',
 				'build-fallback/200.html',
-				'build-negotiate/index.php'
+				'build-negotiate/index.php',
+				'.ai/inbox/workspaces/fix/src/app.html',
+				'report/kit-compatibility.json'
 			])
 				expect(ignored(path.resolve(file)), file).toBe(true);
 			expect(ignored(path.resolve('../outside/src/page.ts'))).toBe(false);

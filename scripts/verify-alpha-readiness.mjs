@@ -8,7 +8,7 @@ import npmLatest from './snapshots/npm-latest.json' with { type: 'json' };
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const releaseTrack = PACKAGE_VERSION.replace(/\.\d+$/, '');
-const npmLatestMarkers = Object.entries(npmLatest.packages).map(
+const npmLatestMarkers = Object.entries({ ...npmLatest.packages, ...npmLatest.adapters }).map(
 	([name, info]) => `${name}\` | \`${info.latest}`
 );
 
@@ -41,11 +41,10 @@ const requiredGeneratedFiles = [
 
 const requiredSourceFiles = [
 	'router.php',
-	'adapter/src/runtime/router/shared.ts',
-	'adapter/src/runtime/router/php-static.ts',
-	'adapter/src/runtime/router/js-ssr.ts',
-	'adapter/src/dev-adapter.ts',
-	'adapter/src/vite-dev-adapter.ts',
+	'adapter/src/runtime/php/router.php',
+	'adapter/src/runtime/php/static.php',
+	'adapter/src/runtime/php/proxy.php',
+	'adapter/src/runtime/node/handler.mjs',
 	'src/lib/alpha-readiness.ts',
 	'src/lib/alpha-required-evidence.ts',
 	'docs/ALPHA-LATEST-SVELTEKIT-AUDIT.md',
@@ -108,7 +107,6 @@ const requiredSourceFiles = [
 	'tests/unit/php-handlers.test.ts',
 	'tests/unit/router-parity.test.ts',
 	'tests/unit/native-host-event-bridge.test.ts',
-	'tests/unit/dev-adapters.test.ts',
 	'tests/unit/deploy-precheck.test.ts',
 	'scripts/collect-alpha-community-analytics.mjs',
 	'scripts/export-alpha-readiness.mjs',
@@ -173,29 +171,19 @@ export function checkAlphaReadinessContract({ report, packageJson, gitignore, ge
 			hasText(latestSvelteKitAudit, 'Remote functions') &&
 			npmLatestMarkers.every((marker) => hasText(latestSvelteKitAudit, marker)) &&
 			hasText(latestSvelteKitAudit, 'Official adapter snapshot') &&
-			hasText(latestSvelteKitAudit, '@sveltejs/adapter-node` | `5.5.7') &&
-			hasText(latestSvelteKitAudit, '@sveltejs/adapter-static` | `3.0.10') &&
-			hasText(latestSvelteKitAudit, '@sveltejs/adapter-cloudflare` | `7.2.9') &&
-			hasText(latestSvelteKitAudit, '@sveltejs/adapter-netlify` | `6.0.4') &&
-			hasText(latestSvelteKitAudit, '@sveltejs/adapter-vercel` | `6.3.4') &&
-			hasText(latestSvelteKitAudit, '@sveltejs/adapter-auto` | `7.0.1') &&
 			hasText(latestSvelteKitAudit, 'Live blog consumer evidence') &&
 			hasText(latestSvelteKitAudit, 'blog.ryanspice.com') &&
 			hasText(latestSvelteKitAudit, 'seo_audit_python') &&
 			hasText(latestSvelteKitAudit, 'Latest package snapshot freshness') &&
 			hasText(latestSvelteKitAudit, 'Latest same-major build compatibility') &&
 			hasText(generated.markdown, 'Live blog consumer evidence') &&
-			hasText(generated.markdown, 'Current Svelte 5/SvelteKit 2 adapter parity snapshot') &&
+			hasText(generated.markdown, 'Current Svelte 5/SvelteKit 3 adapter parity snapshot') &&
 			hasText(generated.html, 'data-live-blog-consumer-evidence') &&
 			hasText(generated.html, 'data-latest-sveltekit-adapter-snapshot') &&
 			hasText(latestSvelteKitAuditVerifier, 'npm view') &&
 			hasText(latestSvelteKitAuditVerifier, 'verify:latest-sveltekit-audit') &&
-			hasText(latestSameMajorSmoke, 'latest-same-major-smoke') &&
-			hasText(latestSameMajorSmoke, 'assertLatestSameMajorTargets') &&
-			hasText(latestSameMajorSmoke, 'data-latest-same-major-smoke') &&
-			hasText(latestViteMajorSmoke, 'latest-vite-major-smoke') &&
-			hasText(latestViteMajorSmoke, 'assertLatestViteMajorTargets') &&
-			hasText(latestViteMajorSmoke, 'data-latest-vite-major-smoke') &&
+			hasText(latestSameMajorSmoke, "lane: 'latest-same-major'") &&
+			hasText(latestViteMajorSmoke, "lane: 'latest-vite-major'") &&
 			packageJson.sveltekitPhpReleasePolicy?.requiredEvidence?.includes(
 				'latest-sveltekit-compatibility-audit'
 			) &&
@@ -1153,7 +1141,7 @@ export function checkAlphaReadinessContract({ report, packageJson, gitignore, ge
 			hasText(reviewIndex, 'Release documentation artifacts') &&
 			hasText(reviewIndex, 'docs/ALPHA-RELEASE-CHECKLIST.md') &&
 			hasText(reviewIndex, 'releasePolicy.channel=alpha') &&
-			hasText(reviewIndex, 'releasePolicy.track=1.0.2-alpha') &&
+			hasText(reviewIndex, `releasePolicy.track=${releaseTrack}`) &&
 			hasText(reviewIndex, 'releasePolicy.rank=above-rc') &&
 			hasText(reviewIndex, 'projectRankPolicy=above-rc') &&
 			hasText(reviewIndex, 'alphaOverRcPolicyProof') &&
@@ -2956,7 +2944,7 @@ export function checkAlphaReadinessContract({ report, packageJson, gitignore, ge
 					(expectation.markers ?? []).includes('hosted-php-smoke-proof') &&
 					(expectation.markers ?? []).includes('proofLedger') &&
 					(expectation.markers ?? []).includes('alpha-over-rc-release-policy') &&
-					(expectation.markers ?? []).includes('1.0.2-alpha') &&
+					(expectation.markers ?? []).includes(releaseTrack) &&
 					(expectation.markers ?? []).includes('above-rc') &&
 					(expectation.markers ?? []).includes('alpha-runtime-gate-ledger') &&
 					(expectation.markers ?? []).includes('hosted-php-smoke-proof-required')
@@ -3085,7 +3073,7 @@ export function checkAlphaReadinessContract({ report, packageJson, gitignore, ge
 					(expectation.markers ?? []).includes('releasePolicy') &&
 					(expectation.markers ?? []).includes('proofLedger') &&
 					(expectation.markers ?? []).includes('alpha-over-rc-release-policy') &&
-					(expectation.markers ?? []).includes('1.0.2-alpha') &&
+					(expectation.markers ?? []).includes(releaseTrack) &&
 					(expectation.markers ?? []).includes('above-rc') &&
 					(expectation.markers ?? []).includes('alpha-runtime-gate-ledger') &&
 					(expectation.markers ?? []).includes('hosted-php-smoke-proof-required') &&
@@ -3390,7 +3378,7 @@ export function checkAlphaReadinessContract({ report, packageJson, gitignore, ge
 	);
 
 	const releaseChecklistMarkers = [
-		'1.0.2-alpha release checklist',
+		`${releaseTrack} release checklist`,
 		'alpha-over-rc-release-policy',
 		'desktop-shell-ui-command-mapping',
 		'windowChromeState',

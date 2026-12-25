@@ -31,21 +31,6 @@ const steps = [
 		args: ['run', 'verify:release-prep']
 	},
 	{
-		name: 'Build adapter artifact',
-		command: 'bun',
-		args: ['run', 'build:adapter']
-	},
-	{
-		name: 'Run unit tests',
-		command: 'bun',
-		args: ['run', 'test:unit']
-	},
-	{
-		name: 'Run PHP unit smoke',
-		command: 'bun',
-		args: ['run', 'test:php']
-	},
-	{
 		name: 'Run Svelte/TypeScript check',
 		command: 'bun',
 		args: ['run', 'check']
@@ -56,40 +41,9 @@ const steps = [
 		args: ['run', 'verify:artifacts', '--', '--strict']
 	},
 	{
-		name: 'Build php-static route artifacts',
+		name: 'Build the demo and run unit, PHP, HTTP and browser checks',
 		command: 'bun',
-		args: ['scripts/build-e2e.mjs', '--mode=php-static']
-	},
-	{
-		name: 'Verify php-static route behavior',
-		command: 'bun',
-		args: ['scripts/verify-all.mjs', '--mode=php-static', '--skipBuild', '--skipE2E']
-	},
-	{
-		name: 'Build js-ssr route artifacts',
-		command: 'bun',
-		args: ['scripts/build-e2e.mjs', '--mode=js-ssr']
-	},
-	{
-		name: 'Verify js-ssr route behavior',
-		command: 'bun',
-		args: ['scripts/verify-all.mjs', '--mode=js-ssr', '--skipBuild', '--skipE2E']
-	},
-	{
-		name: 'Run php-static browser E2E',
-		command: 'bun',
-		args: ['run', 'test:e2e', '--', '--project=php-static'],
-		env: {
-			ADAPTER_MODE: 'php-static'
-		}
-	},
-	{
-		name: 'Run js-ssr browser E2E',
-		command: 'bun',
-		args: ['run', 'test:e2e', '--', '--project=js-ssr-root'],
-		env: {
-			ADAPTER_MODE: 'js-ssr'
-		}
+		args: ['run', 'verify:all']
 	},
 	{
 		name: 'Smoke external consumer adapter import',
@@ -110,10 +64,6 @@ function runStep(step) {
 
 		const child = spawn(step.command, step.args, {
 			cwd: repoRoot,
-			env: {
-				...process.env,
-				...(step.env ?? {})
-			},
 			stdio: 'inherit',
 			shell: process.platform === 'win32'
 		});

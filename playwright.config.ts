@@ -1,88 +1,38 @@
 import { defineConfig, devices } from '@playwright/test';
-import { config as loadEnv } from 'dotenv';
-import { getBasePath, normalizeAdapterMode } from './scripts/utils/config.mjs';
 
-loadEnv();
-
-const maxFailures = process.env.PW_MAX_FAILURES
-	? Number(process.env.PW_MAX_FAILURES)
-	: process.env.CI
-		? 1
-		: 0;
-const adapterMode = process.env.ADAPTER_MODE
-	? normalizeAdapterMode(process.env.ADAPTER_MODE)
-	: undefined;
-const jsSsrSubdirBase = process.env.E2E_JS_SSR_SUBDIR_BASE || '/dev/sveltekit';
+/** From `bun run build:e2e`. Every worker serves the build of its project, see tests/e2e/site.ts. */
+const sites = [
+	{ name: 'php-static', outDir: 'build-e2e-php-static', ignore: ['js-ssr/*'] },
+	{
+		name: 'php-static-subdir',
+		outDir: 'build-e2e-php-static-fallback',
+		// The last one serves a build of its own.
+		ignore: ['js-ssr/*', 'base-mode.spec.ts']
+	},
+	{ name: 'js-ssr', outDir: 'build-e2e-js-ssr-root', ignore: ['php-static/*'] },
+	{ name: 'js-ssr-subdir', outDir: 'build-e2e-js-ssr-subdir', ignore: ['php-static/*'] }
+];
 
 export default defineConfig({
-	maxFailures,
-	testDir: './tests/e2e',
-	/* Run tests in parallel */
+	testDir: 'tests/e2e',
 	fullyParallel: true,
-	/* Fail the build on CI if you accidentally left test.only in the source code. */
 	forbidOnly: !!process.env.CI,
-	/* Retry on CI only */
-	retries: process.env.CI ? 2 : 0,
-	/* Opt out of parallel tests on CI. */
-	workers: process.env.CI ? 1 : undefined,
-	/* Reporter to use. See https://playwright.dev/docs/test-reporters */
-	reporter: 'html',
-
-	/* Shared settings */
-	use: {
-		trace: 'on-first-retry'
-	},
-
-	/* Configure projects for different environments */
-	projects: [
+	retries: process.env.CI ? 1 : 0,
+	workers: process.env.CI ? 2 : undefined,
+	reporter: [['list'], ['html', { open: 'never' }]],
+	use: { trace: 'on-first-retry' },
+	projects: sites.flatMap(({ name, outDir, ignore }) => [
 		{
-			name: 'php-static',
-			testDir: './tests/e2e/php-static',
-			use: {
-				...devices['Desktop Chrome'],
-				baseURL: 'http://127.0.0.1:8086'
-			}
+			name,
+			metadata: { outDir },
+			testIgnore: ignore.map((files) => `**/${files}`),
+			use: devices['Desktop Chrome']
 		},
 		{
-			name: 'js-ssr-root',
-			testDir: './tests/e2e/js-ssr',
-			use: {
-				...devices['Desktop Chrome'],
-				baseURL: 'http://127.0.0.1:8087'
-			},
-			metadata: {
-				basePath: ''
-			}
-		},
-		{
-			name: 'js-ssr-subdir',
-			testDir: './tests/e2e/js-ssr',
-			use: {
-				...devices['Desktop Chrome'],
-				baseURL: 'http://127.0.0.1:8088'
-			},
-			metadata: {
-				basePath: jsSsrSubdirBase
-			}
+			name: `${name}-mobile`,
+			metadata: { outDir },
+			testIgnore: ['**/php-static/*', '**/js-ssr/*'],
+			use: devices['Pixel 7']
 		}
-	],
-
-	/* Run local dev servers before starting the tests */
-	webServer: {
-		command: 'bun scripts/serve-e2e.mjs',
-		// Wait for the last port to be ready, but technically we wait for all.
-		// Playwright waits for the url to be available.
-		url:
-			adapterMode === 'php-static'
-				? 'http://127.0.0.1:8086'
-				: adapterMode === 'js-ssr'
-					? getBasePath() === '' || getBasePath() === '/'
-						? 'http://127.0.0.1:8087'
-						: `http://127.0.0.1:8088${getBasePath()}`
-					: `http://127.0.0.1:8088${jsSsrSubdirBase}`,
-		reuseExistingServer: !process.env.CI,
-		stdout: 'pipe',
-		stderr: 'pipe',
-		timeout: 60000 // Give time for 3 builds to verify/start
-	}
+	])
 });

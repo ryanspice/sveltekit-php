@@ -12,7 +12,7 @@
 <div class="container">
 	<h1>Form Actions</h1>
 
-	<form method="POST" use:enhance>
+	<form method="POST" {@attach enhance()}>
 		<label>
 			Enter Value:
 			<input name="val" placeholder="Type something..." />

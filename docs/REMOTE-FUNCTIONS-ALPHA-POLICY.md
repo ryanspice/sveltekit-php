@@ -1,32 +1,31 @@
-# Remote functions alpha policy
+# Remote functions
 
-Marker: `remote-functions-alpha-policy`
+The adapter does not support SvelteKit's [remote functions](https://svelte.dev/docs/kit/remote-functions), in both
+modes. The build stops when it finds them, so that no site goes online with calls that nothing answers.
 
-Status: unsupported for `1.0.2-alpha` PHP runtime output.
+Remote functions are server code that the browser can call. SvelteKit makes generated server HTTP endpoints for
+them, and those need three things that this adapter cannot promise yet: PHP has to know the addresses, check the
+requests, and pass them on.
 
-SvelteKit remote functions are a current experimental SvelteKit feature that create generated server HTTP endpoints from `.remote.js` and `.remote.ts` files. The PHP adapter does not yet have fixture proof that those generated endpoints are converted, routed, validated, and deployed safely through the PHP runtime.
+## What the build looks for
 
-## Current rule
+- The option `kit.experimental.remoteFunctions`, which has to stay off.
+- Files named `.remote.js`, `.remote.ts`, `.remote.mjs`, `.remote.mts`, `.remote.cjs` or `.remote.cts`, also with
+  `.svelte` in front of the last part.
 
-- `kit.experimental.remoteFunctions` must stay disabled for PHP adapter alpha builds.
-- `.remote.js`, `.remote.ts`, `.remote.mjs`, `.remote.mts`, `.remote.cjs`, and `.remote.cts` files are blocked by the adapter build guard.
-- `event.platform.php.remoteFunctions.supported` reports `false`.
-- The release-prep verifier requires this policy, the adapter guard, and the package evidence marker to remain in sync.
-- Package-contract proof marker: `remoteFunctionsAlphaPolicyProof`.
+`event.platform.php.remoteFunctions.supported` is `false`, for code that wants to know.
 
-## Why this is blocked
+Use a [PHP endpoint](PHP-ROUTES.md#endpoints), a [form](PHP-ROUTES.md#forms) or, in `js-ssr` mode, a `+server.js` in
+their place. An app that depends on remote functions needs another adapter, such as the one for Node.
 
-Remote functions always run on the server and expose generated HTTP endpoints. Until the PHP runtime has explicit route-manifest handling and hosted smoke proof for those endpoints, silently allowing the feature would imply server behavior that this adapter cannot currently prove.
+## What support would take
 
-## Promotion path
+- A test app with `kit.experimental.remoteFunctions = true`, that uses `query`, `form`, `command` and `prerender`, or a
+  documented choice of these.
+- Addresses for them in the router, with tests of the path and of requests that are refused.
+- A description of what works in `php-static` and in `js-ssr`.
+- Hosted PHP smoke proof: the same calls on a real host.
 
-Remote functions can move from unsupported to alpha-supported only after all of the following exist:
-
-- A fixture using `kit.experimental.remoteFunctions = true`.
-- Coverage for `query`, `form`, `command`, and `prerender` remote function modes, or a documented subset policy.
-- Generated PHP routing for the remote-function HTTP endpoints.
-- Path-safety and validation-error tests for the generated endpoints.
-- PHP-static and JS-SSR behavior documentation.
-- Hosted PHP smoke proof against a real deployment.
-
-Until then, users who need remote functions should use an official Node, edge, or serverless adapter for that app.
+The scripts of this repository know this decision as `remote-functions-alpha-policy`, and its evidence as
+`remoteFunctionsAlphaPolicyProof`. `bun run verify:remote-functions` checks that the adapter, this page and the package
+still agree.

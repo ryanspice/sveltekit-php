@@ -1,14 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { normalizeBuilder } from '../../adapter/src/utils/builder.js';
-import { getNodeHandlerMjs, getPhpProxy } from '../../adapter/src/runtime/js-ssr-templates.js';
+import { nodeHandler } from '../../adapter/src/build/sidecar.js';
 import { REMOTE_FUNCTION_FILE_RE } from '../../adapter/src/utils/guards.js';
 
 describe('Kit builder compatibility', () => {
-	it('strips a complete base segment for local prerender handling and proxies mutative requests', () => {
-		const proxy = getPhpProxy('http://127.0.0.1:3000', '/sites/cos');
-		expect(proxy).toContain("strpos($path, $base . '/') === 0");
-		expect(proxy).toContain("if (!$hasBody && ($localPath === '/'");
-	});
 	it('keeps Kit 3 remote runes modules inside the unsupported-feature guard', () => {
 		expect(REMOTE_FUNCTION_FILE_RE.test('query.remote.svelte.ts')).toBe(true);
 		expect(REMOTE_FUNCTION_FILE_RE.test('query.remote.js')).toBe(true);
@@ -46,10 +41,15 @@ describe('Kit builder compatibility', () => {
 		expect(normalized.config.kit).toBe(config);
 		expect(normalized.config.kit.paths.base).toBe('/base');
 	});
-	it('uses generated server instance on Kit 3 and retains Kit 2 bootstrap', () => {
-		expect(getNodeHandlerMjs('', true)).toContain("import { server } from './instance.js'");
-		expect(getNodeHandlerMjs('', true)).not.toContain('new Server');
-		expect(getNodeHandlerMjs()).toContain('new Server(manifest)');
-		expect(getNodeHandlerMjs('', true)).toContain('Readable.toWeb(createReadStream');
+	it('uses the server that Kit 3 generates, and creates one for Kit 2', async () => {
+		const kit3 = await nodeHandler({ base: '/base', origin: 'https://app.example' }, true);
+		expect(kit3.split('\n').slice(0, 3)).toEqual([
+			"import { server } from './instance.js';",
+			'const base = "/base";',
+			'const builtOrigin = "https://app.example";'
+		]);
+		expect(kit3).not.toContain('new Server');
+		const kit2 = await nodeHandler({ base: '', origin: '' }, false);
+		expect(kit2).toContain('const server = new Server(manifest);');
 	});
 });

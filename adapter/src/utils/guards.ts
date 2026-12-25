@@ -4,23 +4,14 @@ import { readdir, stat, readFile } from 'node:fs/promises';
 import type { AdapterOptions, Builder, BuildIdentityContract } from '../types.js';
 
 export const DEFAULT_BUILD_IDENTITY_EXTENSIONS = ['.php', '.html', '.json'];
-export const RESERVED_ROUTE_SEGMENTS = new Set([
-	'_app',
-	'_runtime',
-	'_protected',
-	'adapter',
-	'server'
-]);
-export const RESERVED_ROUTE_FILES = new Set([
-	'__data',
-	'__action',
-	'router',
-	'route-manifest',
-	'compat'
-]);
+/** Names that cannot start an address: the build has its own files there, or the server says no. */
+const RESERVED_START = /^(?:_app|_runtime|adapter|server|router\.php)$/i;
+/** The same for every part of an address. */
+const RESERVED_PART =
+	/^(?:_protected|_page\.php|index\.php|__data(?:\.\w+)?|\..*|.*\.server(?:\..*)?)$/i;
 export const REMOTE_FUNCTIONS_ALPHA_POLICY_MARKER = 'remote-functions-alpha-policy';
 export const REMOTE_FUNCTIONS_UNSUPPORTED_MESSAGE =
-	'sveltekit-php: SvelteKit remote functions are not supported by the PHP runtime in 1.0.2-alpha. Remote functions generate server HTTP endpoints that are not yet mapped through the PHP router. Disable kit.experimental.remoteFunctions and remove .remote.* files, or use a Node/edge adapter until remote-functions-alpha-policy has fixture proof.';
+	'sveltekit-php: SvelteKit remote functions are not supported by the PHP runtime. Remote functions generate server HTTP endpoints that are not mapped through the PHP router. Disable kit.experimental.remoteFunctions and remove .remote.* files, or use a Node/edge adapter until remote-functions-alpha-policy has fixture proof.';
 export const REMOTE_FUNCTION_FILE_RE = /\.remote(?:\.svelte)?\.(?:js|ts|mjs|mts|cjs|cts)$/i;
 
 export type ResolvedBuildIdentityContract = Required<
@@ -28,13 +19,17 @@ export type ResolvedBuildIdentityContract = Required<
 > &
 	Pick<BuildIdentityContract, 'name'>;
 
+const pathKey = (value: string) =>
+	process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value);
+
+/** Both can be relative to the working directory. */
 export function isInside(parent: string, child: string): boolean {
-	const rel = path.relative(parent, child);
+	const rel = path.relative(pathKey(parent), pathKey(child));
 	return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
 }
 
 export function isInsideOrSame(parent: string, child: string): boolean {
-	return path.resolve(parent) === path.resolve(child) || isInside(parent, child);
+	return pathKey(parent) === pathKey(child) || isInside(parent, child);
 }
 
 export async function collectRemoteFunctionFiles(root: string): Promise<string[]> {
@@ -255,7 +250,7 @@ export function isRouteParamSegment(segment: string): boolean {
 }
 
 export function validateReservedRouteIds(
-	routes: Builder['routes'],
+	routes: Array<{ id: string }>,
 	strict: boolean,
 	builder: Builder
 ) {
@@ -264,15 +259,12 @@ export function validateReservedRouteIds(
 		.filter(Boolean)
 		.filter((routeId) => {
 			const segments = normalizeRouteIdSegments(routeId);
-			if (segments.length === 0) return false;
-			const firstSegment = segments[0];
-			const lastSegment = segments[segments.length - 1] ?? '';
-			const lastBase = lastSegment.replace(/\.[^.]+$/, '');
-
-			return (
-				RESERVED_ROUTE_SEGMENTS.has(firstSegment) ||
-				RESERVED_ROUTE_FILES.has(lastBase) ||
-				segments.some((segment) => !isRouteParamSegment(segment) && segment.includes('..'))
+			return segments.some(
+				(segment, i) =>
+					!isRouteParamSegment(segment) &&
+					(segment.includes('..') ||
+						(i === 0 && RESERVED_START.test(segment)) ||
+						(RESERVED_PART.test(segment) && !(i === 0 && segment === '.well-known')))
 			);
 		});
 
@@ -280,7 +272,7 @@ export function validateReservedRouteIds(
 
 	const message = [
 		'sveltekit-php reserved route collision detected.',
-		'These route ids overlap adapter-generated runtime paths and can break static assets, data/action dispatch, or protected PHP handler output:',
+		'These route ids overlap files that the adapter writes, or names that its server rules keep private:',
 		...conflicts.map((routeId) => `- ${routeId}`),
 		'Rename these routes or move them under a non-reserved segment.'
 	].join('\n');
@@ -293,76 +285,58 @@ export function validateReservedRouteIds(
 }
 
 /**
- * Guard against build cleanup targeting unsafe paths.
- *
- * The adapter rimrafs the output/temp dirs it owns. This guard rejects fs roots,
- * the repo, home, source trees, and (hardening, audit P1-7) common user/system
- * directories even when they are configured through SVELTEKIT_PHP_SAFE_EXTERNAL_ROOTS.
+ * Every build empties its folders first. Stop one that would empty something else: a disk, the project or
+ * a folder around it, its sources, or a folder of the system or of the user. For the last ones, it makes
+ * no difference that SVELTEKIT_PHP_SAFE_EXTERNAL_ROOTS names them.
  */
-export function assertSafeBuildTarget(target: string, label: string, routesRoot: string) {
+export function assertSafeBuildTarget(target: string, label: string, sources: string[]) {
 	const resolved = path.resolve(target);
 	const cwd = path.resolve(process.cwd());
 	const home = path.resolve(os.homedir());
 	const temp = path.resolve(os.tmpdir());
-	const root = path.parse(resolved).root;
-	const sourceRoots = [
-		path.join(cwd, 'src'),
-		path.join(cwd, 'adapter', 'src'),
-		path.join(cwd, 'scripts'),
-		path.join(cwd, 'tests'),
-		path.resolve(routesRoot)
+	const kept = [
+		'src',
+		'static',
+		'node_modules',
+		'.git',
+		'adapter/src',
+		'scripts',
+		'tests',
+		...sources
 	];
-	const safeExternalRoots = normalizeSafeExternalRoots(
-		process.env.SVELTEKIT_PHP_SAFE_EXTERNAL_ROOTS
-	);
-
-	if (resolved === root || resolved === cwd || resolved === home) {
+	const isKept = (folder: string) =>
+		[path.parse(folder).root, cwd, home].map(pathKey).includes(pathKey(folder)) ||
+		kept.some((source) => isInsideOrSame(source, folder));
+	if (isKept(resolved) || [cwd, ...kept].some((folder) => isInside(resolved, folder))) {
 		throw new Error(`Unsafe build target for ${label}: ${resolved}`);
 	}
-	if (sourceRoots.some((source) => resolved === source || isInside(source, resolved))) {
-		throw new Error(`Unsafe build target for ${label}: ${resolved}`);
+	const external = normalizeSafeExternalRoots(process.env.SVELTEKIT_PHP_SAFE_EXTERNAL_ROOTS);
+	for (const folder of external) {
+		if (!isKept(folder)) continue;
+		throw new Error(`Unsafe configured external build root for ${label}: ${folder}`);
 	}
 
-	for (const safeRoot of safeExternalRoots) {
-		const safeRootFsRoot = path.parse(safeRoot).root;
-		if (
-			safeRoot === safeRootFsRoot ||
-			safeRoot === cwd ||
-			safeRoot === home ||
-			sourceRoots.some((source) => safeRoot === source || isInside(source, safeRoot))
-		) {
-			throw new Error(`Unsafe configured external build root for ${label}: ${safeRoot}`);
-		}
-	}
-
-	// Hardening: never rimraf these, even through SVELTEKIT_PHP_SAFE_EXTERNAL_ROOTS.
-	const exactDenyRoots = new Set([temp]);
-	const subtreeDenyRoots = [
-		// POSIX system roots only; on Windows path.resolve('/dev') maps to the
-		// current drive root and could swallow real trees like B:\Dev.
+	const denied = [
+		// On Windows, a path such as /dev is a folder on the current drive, and often one with projects.
 		...(process.platform === 'win32'
-			? [
-					path.resolve(process.env.SystemRoot || 'C:\\Windows'),
-					path.resolve(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32'))
-				]
+			? [process.env.SystemRoot || 'C:\\Windows']
 			: ['/etc', '/usr', '/var', '/opt', '/boot', '/dev', '/proc', '/sys']),
-		path.join(home, 'Documents'),
-		path.join(home, 'Downloads'),
-		path.join(home, 'Desktop'),
-		path.join(home, 'OneDrive')
-	].map((entry) => path.resolve(entry));
-
-	if (exactDenyRoots.has(resolved)) {
+		...['Documents', 'Downloads', 'Desktop', 'OneDrive'].map((name) => path.join(home, name))
+	];
+	/** `own` is a folder that a build may write to. It can itself be in one of these, such as /var/www. */
+	const isDenied = (own?: string) =>
+		denied.some(
+			(folder) =>
+				isInsideOrSame(folder, resolved) && (own === undefined || !isInsideOrSame(folder, own))
+		);
+	if (pathKey(resolved) === pathKey(temp)) {
 		throw new Error(`Unsafe build target for ${label}: ${resolved} (denied directory)`);
 	}
-	if (subtreeDenyRoots.some((deny) => resolved === deny || isInside(deny, resolved))) {
+	if ([cwd, temp].some((own) => isInside(own, resolved) && !isDenied(own))) return;
+	if (isDenied()) {
 		throw new Error(`Unsafe build target for ${label}: ${resolved} (denied directory)`);
 	}
-
-	const isConfiguredExternalTarget = safeExternalRoots.some((safeRoot) =>
-		isInsideOrSame(safeRoot, resolved)
-	);
-	if (!isInside(cwd, resolved) && !isInside(temp, resolved) && !isConfiguredExternalTarget) {
+	if (!external.some((folder) => isInsideOrSame(folder, resolved))) {
 		throw new Error(`Unsafe build target for ${label}: ${resolved}`);
 	}
 }
