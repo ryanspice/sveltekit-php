@@ -8,16 +8,18 @@ The project earns attention by making the difficult boundaries visible and verif
 
 ## Current limits
 
-Local package track is `1.1.0-alpha.7`. October 23 registry inspection found published `latest=1.0.1` and no alpha tag. Fresh packed Kit 2.70.3/3.1.0 fixtures passed both modes at root and `/sites/cos`; this establishes local compatibility, with hosted acceptance still open. Remote functions remain unsupported. Ordinary FPM-backed hosting is distinct from any proposed special PHP-FPM package mode.
+This checkout is `2.0.0-alpha.0`. It is not published: npm has `latest=1.0.1` and no alpha tag, as looked up on December 25, 2026. Its [changelog](CHANGELOG.md) says what changed since version 1, and the [migration notes](docs/MIGRATION-2.0.md) what a site has to do about it.
 
-The [modernization plan](docs/MODERNIZATION.md) owns the security queue and research inventory. A-01 through A-03 and compatible dependency patches are implemented locally; the [implementation receipt](docs/security/implementation-20261023.md) records that fix wave. The development-app working candidate uses Kit 3.1.0, Vite 8 and TypeScript 6; final multipart, generated-artifact and browser acceptance are pending. Its [migration receipt](docs/security/kit3-migration-20261025.md) separates application, adapter and agent evidence. Fresh host proof and publication remain open. Repository metadata does not replace the adapter's options, consumer API, or application data schema.
+Automatic checks cover both modes, at the root and in a folder, on PHP's own server, Apache and nginx, and packed consumers with the versions of SvelteKit in [this list](docs/SVELTEKIT-3-COMPATIBILITY.md). They do not cover a shared host with PHP-FPM behind HTTPS and a proxy; the hosted proof is open for version 2. `php-static` does not render Svelte in PHP. Remote functions remain unsupported.
+
+The [modernization plan](docs/MODERNIZATION.md) records the reviews and decisions of October and November 2026, with version 1 as their subject. Its security items A-01 to A-03 are part of version 2. The receipts of [October 23](docs/security/implementation-20261023.md) and [October 25](docs/security/kit3-migration-20261025.md) belong to the code of their time. Repository metadata does not replace the adapter's options, consumer API, or application data schema.
 
 ## Priorities
 
-1. Protect sidecar server output and enforce action-origin/proxy boundaries.
-2. Update affected locked dependencies and prove current Kit 2/3 compatibility.
-3. Bind release claims to the actual package/bundle/host receipt.
-4. Make agent ownership, useful commits, independent acceptance and handoff routine.
+1. Prove version 2 on a real host, then move the sites that use version 1 over to it one at a time.
+2. Keep server code private, and keep the checks of origins, proxies and body sizes strict.
+3. Follow SvelteKit 2 and 3 and the security releases of PHP, Svelte and Vite.
+4. Bind release claims to the actual package, bundle and host receipt.
 5. Show a simple deploy story and real evidence on GitHub.
 
 ## Repository metadata
@@ -29,11 +31,11 @@ This JSON block is the `intent` instance for `repo.schema.json`. The schema also
 	"schemaVersion": "1.0.0",
 	"kind": "intent",
 	"repository": "ryanspice/sveltekit-php",
-	"reviewedAt": "2026-10-25",
-	"baselineCommit": "dabdfd2972482f22d5a0110450fd60c5e2af8b5a",
+	"reviewedAt": "2026-12-25",
+	"baselineCommit": "c74bf9b88a040749cec8d561c07d7491d8e68f20",
 	"status": "alpha",
 	"purpose": "Deploy SvelteKit frontend output to PHP hosting with explicit PHP-static and JavaScript-sidecar modes.",
-	"entrypoints": ["README.md", "AGENTS.md", "docs/HOSTING-CONTRACT.md", "docs/MODERNIZATION.md"],
+	"entrypoints": ["README.md", "AGENTS.md", "docs/PHP-ROUTES.md", "docs/HOSTING-CONTRACT.md"],
 	"sourceRoots": ["adapter/src", "src", "scripts", "tests", "docs"],
 	"invariants": [
 		"Distinct php-static and js-ssr modes",
@@ -46,8 +48,8 @@ This JSON block is the `intent` instance for `repo.schema.json`. The schema also
 		"bun run test:unit",
 		"bun run build:adapter",
 		"bun run verify:artifacts -- --strict",
-		"bun run test:kit-compatibility",
-		"bun run v1:gate:local"
+		"bun run verify:all",
+		"bun run test:kit-compatibility"
 	],
 	"releaseGates": [
 		"Runtime security fixes",

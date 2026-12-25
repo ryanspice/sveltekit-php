@@ -454,37 +454,12 @@ import path4 from "node:path";
 
 // adapter/src/utils/fs.ts
 import { access } from "node:fs/promises";
-import { existsSync, rmSync } from "node:fs";
 async function exists(p) {
   try {
     await access(p);
     return true;
   } catch {
     return false;
-  }
-}
-async function cleanBuildDirectory(dir, {
-  strict,
-  warn,
-  remove = rmSync,
-  pathExists = existsSync,
-  wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds))
-}) {
-  if (!pathExists(dir))
-    return;
-  try {
-    remove(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
-    return;
-  } catch {
-    await wait(200);
-  }
-  try {
-    remove(dir, { recursive: true, force: true });
-  } catch (error) {
-    const message = `Failed to clean ${dir}: ${String(error)}`;
-    if (!strict)
-      warn(`${message} Refusing to build into stale output.`);
-    throw new Error(message, { cause: error });
   }
 }
 
@@ -1930,51 +1905,42 @@ function validateReservedRouteIds(routes, strict, builder) {
   }
   builder.log.warn(message);
 }
-function assertSafeBuildTarget(target, label, routesRoot) {
+function assertSafeBuildTarget(target, label, sources) {
   const resolved = path9.resolve(target);
   const cwd = path9.resolve(process.cwd());
   const home = path9.resolve(os.homedir());
   const temp = path9.resolve(os.tmpdir());
-  const root = path9.parse(resolved).root;
-  const sourceRoots = [
-    path9.join(cwd, "src"),
-    path9.join(cwd, "adapter", "src"),
-    path9.join(cwd, "scripts"),
-    path9.join(cwd, "tests"),
-    path9.resolve(routesRoot)
+  const kept = [
+    "src",
+    "static",
+    "node_modules",
+    ".git",
+    "adapter/src",
+    "scripts",
+    "tests",
+    ...sources
   ];
-  const safeExternalRoots = normalizeSafeExternalRoots(process.env.SVELTEKIT_PHP_SAFE_EXTERNAL_ROOTS);
-  if (resolved === root || resolved === cwd || resolved === home) {
+  const isKept = (folder) => [path9.parse(folder).root, cwd, home].includes(folder) || kept.some((source) => isInsideOrSame(source, folder));
+  if (isKept(resolved) || [cwd, ...kept].some((folder) => isInside(resolved, folder))) {
     throw new Error(`Unsafe build target for ${label}: ${resolved}`);
   }
-  if (sourceRoots.some((source) => resolved === source || isInside(source, resolved))) {
-    throw new Error(`Unsafe build target for ${label}: ${resolved}`);
+  const external = normalizeSafeExternalRoots(process.env.SVELTEKIT_PHP_SAFE_EXTERNAL_ROOTS);
+  for (const folder of external) {
+    if (!isKept(folder))
+      continue;
+    throw new Error(`Unsafe configured external build root for ${label}: ${folder}`);
   }
-  for (const safeRoot of safeExternalRoots) {
-    const safeRootFsRoot = path9.parse(safeRoot).root;
-    if (safeRoot === safeRootFsRoot || safeRoot === cwd || safeRoot === home || sourceRoots.some((source) => safeRoot === source || isInside(source, safeRoot))) {
-      throw new Error(`Unsafe configured external build root for ${label}: ${safeRoot}`);
-    }
-  }
-  const exactDenyRoots = new Set([temp]);
-  const subtreeDenyRoots = [
-    ...process.platform === "win32" ? [
-      path9.resolve(process.env.SystemRoot || "C:\\Windows"),
-      path9.resolve(path9.join(process.env.SystemRoot || "C:\\Windows", "System32"))
-    ] : ["/etc", "/usr", "/var", "/opt", "/boot", "/dev", "/proc", "/sys"],
-    path9.join(home, "Documents"),
-    path9.join(home, "Downloads"),
-    path9.join(home, "Desktop"),
-    path9.join(home, "OneDrive")
-  ].map((entry) => path9.resolve(entry));
-  if (exactDenyRoots.has(resolved)) {
+  const denied = [
+    ...process.platform === "win32" ? [process.env.SystemRoot || "C:\\Windows"] : ["/etc", "/usr", "/var", "/opt", "/boot", "/dev", "/proc", "/sys"],
+    ...["Documents", "Downloads", "Desktop", "OneDrive"].map((name) => path9.join(home, name))
+  ];
+  const isDenied = (own) => denied.some((folder) => isInsideOrSame(folder, resolved) && (own === undefined || !isInsideOrSame(folder, own)));
+  if ([cwd, temp].some((own) => isInside(own, resolved) && !isDenied(own)))
+    return;
+  if (resolved === temp || isDenied()) {
     throw new Error(`Unsafe build target for ${label}: ${resolved} (denied directory)`);
   }
-  if (subtreeDenyRoots.some((deny) => resolved === deny || isInside(deny, resolved))) {
-    throw new Error(`Unsafe build target for ${label}: ${resolved} (denied directory)`);
-  }
-  const isConfiguredExternalTarget = safeExternalRoots.some((safeRoot) => isInsideOrSame(safeRoot, resolved));
-  if (!isInside(cwd, resolved) && !isInside(temp, resolved) && !isConfiguredExternalTarget) {
+  if (!external.some((folder) => isInsideOrSame(folder, resolved))) {
     throw new Error(`Unsafe build target for ${label}: ${resolved}`);
   }
 }
@@ -2176,7 +2142,8 @@ function sveltekitPhpAdapter(options = {}) {
       const outDir = path11.resolve(out);
       const assetsDir = /^[a-z][a-z\d+.-]*:\/\//i.test(assets) ? outDir : path11.resolve(assets);
       const sidecarDir = mode === "js-ssr" ? `${outDir}-server` : null;
-      await prepareTargets({ outDir, assetsDir, sidecarDir, routesRoot, strict, warn });
+      const { routes, assets: staticFiles = "static", lib = "src/lib" } = kit.files;
+      await prepareTargets(outDir, assetsDir, sidecarDir, [routes, staticFiles, lib]);
       const builtBase = normalizeBasePathOption(kit.paths.base) ?? "";
       const relative = kit.paths.relative !== false;
       let base = baseMode === "auto" ? null : basePath ?? builtBase;
@@ -2262,18 +2229,11 @@ function sveltekitPhpAdapter(options = {}) {
   }
   return adapter;
 }
-async function prepareTargets({
-  outDir,
-  assetsDir,
-  sidecarDir,
-  routesRoot,
-  strict,
-  warn
-}) {
-  assertSafeBuildTarget(outDir, "out", routesRoot);
-  assertSafeBuildTarget(assetsDir, "assets", routesRoot);
+async function prepareTargets(outDir, assetsDir, sidecarDir, sources) {
+  assertSafeBuildTarget(outDir, "out", sources);
+  assertSafeBuildTarget(assetsDir, "assets", sources);
   if (sidecarDir) {
-    assertSafeBuildTarget(sidecarDir, "private server", routesRoot);
+    assertSafeBuildTarget(sidecarDir, "private server", sources);
     if (isInsideOrSame(assetsDir, sidecarDir) || isInsideOrSame(sidecarDir, assetsDir)) {
       throw new Error("sveltekit-php: private server output must not overlap public assets");
     }
@@ -2283,7 +2243,7 @@ async function prepareTargets({
     }
   }
   for (const dir of new Set([outDir, assetsDir, ...sidecarDir ? [sidecarDir] : []])) {
-    await cleanBuildDirectory(dir, { strict, warn });
+    await rm3(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
 async function writeShell(site, builder, fallback) {

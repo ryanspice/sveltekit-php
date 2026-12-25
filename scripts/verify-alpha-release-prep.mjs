@@ -343,16 +343,16 @@ async function verifyPackageMetadata() {
 	for (const fileName of [
 		'adapter/index.js',
 		'adapter/declarations',
+		'adapter/src/runtime/node',
+		'adapter/src/runtime/php',
 		'LICENSE',
 		'README.md',
-		'docs/ADAPTER-FEATURE-CATALOG.md',
-		'docs/ADAPTER-LANDSCAPE.md',
+		'CHANGELOG.md',
 		'docs/ALPHA-LATEST-SVELTEKIT-AUDIT.md',
-		'docs/ALPHA-READINESS.md',
 		'docs/ALPHA-RELEASE-CHECKLIST.md',
-		'docs/DEV-ADAPTER-BOUNDARY.md',
 		'docs/HOSTING-CONTRACT.md',
-		'docs/RC-CONSUMER-PROOF.md',
+		'docs/MIGRATION-2.0.md',
+		'docs/PHP-ROUTES.md',
 		'docs/REMOTE-FUNCTIONS-ALPHA-POLICY.md',
 		'docs/recipes/composer-bootstrap.md',
 		'docs/recipes/wordpress.md'
@@ -422,49 +422,23 @@ async function verifyAlphaReleaseChecklistDoc() {
 	const requiredMarkers = [
 		`${RELEASE_TRACK} release checklist`,
 		'alpha-over-rc-release-policy',
-		'desktop-shell-ui-command-mapping',
-		'data-window-chrome-state',
-		'transparent-webview-material-boundary',
-		'csr-disabled-prerender-contract',
-		'community-analytics-csv-linkage',
-		'result-total-field-contract',
-		'top-result-field-contract',
-		'sample-review-rule',
-		'result_total_field',
-		'top_result_fields',
-		'sample_review_rule',
-		'router-path-safety-artifact-sync',
-		'adapter-platform-emulation',
-		'latest-sveltekit-compatibility-audit',
 		'remote-functions-alpha-policy',
-		'deploy-env-preflight-safety',
 		'hardProofBlockers',
-		'hard-proof-blocker-ledger',
-		'stablePromotionBlockers',
-		'packed-consumer-install-import-proof',
-		'npm-publish-auth-proof',
-		'source-to-generated-bundle-check',
-		'real-native-host-wrapper-smoke-required',
-		'needs-current-run-proof',
-		'needs-real-host-proof',
-		'stable-native-claim',
-		'fresh-community-claim',
-		'event.platform.php',
+		'report/alpha-release-checklist.md',
+		'npm publish --tag alpha',
+		'bun run lint',
+		'bun run check',
+		'bun run build:adapter',
+		'bun run verify:all',
+		'bun run verify:servers',
+		'bun run test:kit-compatibility',
+		'bun run verify:root-router-parity',
+		'bun run verify:release-prep',
 		'bun run alpha:gate',
 		'bun run alpha:gate:hosted',
-		'getDesktopShellUiCommandMapping',
-		'toDesktopShellUiTaskbarProgressState',
-		'native-host-wrapper-smoke',
-		'deterministic-host-wrapper-handoff',
-		'noNativeApiBoundary',
-		'TaskbarProgressState',
-		'saveInFlight',
-		'hasQueuedSave',
-		'no-hydration-fixture',
-		'theme-stable-ssr-html',
-		'data-sveltekit-hydrate',
-		'sourceToKeywordEdge',
-		'weighted_demand_score',
+		'bun run alpha:consumer:smoke',
+		'bun run alpha:published:smoke',
+		'bun run release:npm-state:strict',
 		'ALPHA_SMOKE_BASE_URL'
 	];
 	const missingMarkers = requiredMarkers.filter((marker) => !checklist.includes(marker));
@@ -476,7 +450,7 @@ async function verifyAlphaReleaseChecklistDoc() {
 	}
 
 	console.log(
-		'PASS alpha-release-checklist: human alpha release checklist covers policy, native mapping, CSV linkage, runtime safety, and hosted proof.'
+		'PASS alpha-release-checklist: the human checklist has the policy, the checks, the real host and the publication.'
 	);
 }
 
@@ -1293,7 +1267,7 @@ async function verifyRootRouterParityContract() {
 		checklist,
 		releasePlan,
 		alphaReleaseChecklist,
-		hostingContract
+		operations
 	] = await Promise.all([
 		readFile(path.join(repoRoot, 'router.php'), 'utf8'),
 		readFile(path.join(repoRoot, 'scripts', 'verify-root-router-parity.mjs'), 'utf8'),
@@ -1301,7 +1275,7 @@ async function verifyRootRouterParityContract() {
 		readFile(path.join(repoRoot, 'checklist.md'), 'utf8'),
 		readFile(path.join(repoRoot, 'plan', 'process-alpha-to-1x-rc-1.md'), 'utf8'),
 		readFile(path.join(repoRoot, 'docs', 'ALPHA-RELEASE-CHECKLIST.md'), 'utf8'),
-		readFile(path.join(repoRoot, 'docs', 'HOSTING-CONTRACT.md'), 'utf8')
+		readFile(path.join(repoRoot, 'OPERATIONS.md'), 'utf8')
 	]);
 	const packageJson = JSON.parse(packageJsonText);
 	const requiredMarkers = [
@@ -1341,13 +1315,12 @@ async function verifyRootRouterParityContract() {
 		!checklist.includes('bun run verify:root-router-parity') ||
 		!releasePlan.includes('TASK-014') ||
 		!releasePlan.includes('verify-root-router-parity.mjs') ||
-		!alphaReleaseChecklist.includes('root-router-parity-contract') ||
 		!alphaReleaseChecklist.includes('bun run verify:root-router-parity') ||
-		!hostingContract.includes('Root compatibility router') ||
-		!hostingContract.includes('return require $router_real')
+		!operations.includes('Root compatibility router') ||
+		!operations.includes('return require $router_real')
 	) {
 		throw new Error(
-			'Checklist, packaged docs, and release plan must document root/generated router parity proof.'
+			'Checklists, OPERATIONS.md and release plan must document root/generated router parity proof.'
 		);
 	}
 
@@ -1357,35 +1330,12 @@ async function verifyRootRouterParityContract() {
 }
 
 async function verifyPublicContractDocs() {
-	const [readme, hostingContract, alphaReadiness] = await Promise.all([
+	const [readme, hostingContract] = await Promise.all([
 		readFile(path.join(repoRoot, 'README.md'), 'utf8'),
-		readFile(path.join(repoRoot, 'docs', 'HOSTING-CONTRACT.md'), 'utf8'),
-		readFile(path.join(repoRoot, 'docs', 'ALPHA-READINESS.md'), 'utf8')
+		readFile(path.join(repoRoot, 'docs', 'HOSTING-CONTRACT.md'), 'utf8')
 	]);
-	const requiredHostingMarkers = [
-		'## Public adapter options',
-		'`mode`',
-		'`ssr`',
-		'`out`',
-		'`assets`',
-		'`precompress`',
-		'`fallback`',
-		'`strict`',
-		'`basePath`',
-		'`baseMode`',
-		'`buildIdentity`',
-		'## Package exports and packed files',
-		'`sveltekit-php/adapter`',
-		'docs/REMOTE-FUNCTIONS-ALPHA-POLICY.md',
-		'## Base, deploy, and smoke environment names',
-		'SK_BASE_PATH',
-		'DEPLOY_BASE',
-		'DEPLOY_REMOTE',
-		'ALPHA_SMOKE_BASE_URL',
-		'Adapter-emitted diagnostic headers',
-		'X-SvelteKit-PHP-Page-Mode',
-		'X-SvelteKit-PHP-SSR'
-	];
+	// tests/unit/documentation.test.ts compares the options and settings with the source.
+	const requiredHostingMarkers = ['## All settings', 'SK_ORIGIN', 'SK_BASE_PATH', '_protected'];
 	const requiredReadmeMarkers = [
 		'Mode choice:',
 		'Choose `php-static`',
@@ -1393,32 +1343,12 @@ async function verifyPublicContractDocs() {
 		'remote functions',
 		'docs/REMOTE-FUNCTIONS-ALPHA-POLICY.md'
 	];
-	const requiredAlphaReadinessMarkers = [
-		`Stable ${PACKAGE_VERSION.replace(/-.*/, '')} gate`,
-		`## Support lanes for ${RELEASE_TRACK}`,
-		'`php-static`',
-		'`js-ssr`',
-		'Vite 8',
-		'`@sveltejs/vite-plugin-svelte` 7',
-		'remote functions',
-		'streaming-deferred parity',
-		'WordPress plugin mode',
-		'PHP-FPM package mode',
-		'adapter-owned auth/roles'
-	];
 	const missingHostingMarkers = requiredHostingMarkers.filter(
 		(marker) => !hostingContract.includes(marker)
 	);
 	const missingReadmeMarkers = requiredReadmeMarkers.filter((marker) => !readme.includes(marker));
-	const missingAlphaMarkers = requiredAlphaReadinessMarkers.filter(
-		(marker) => !alphaReadiness.includes(marker)
-	);
 
-	if (
-		missingHostingMarkers.length > 0 ||
-		missingReadmeMarkers.length > 0 ||
-		missingAlphaMarkers.length > 0
-	) {
+	if (missingHostingMarkers.length > 0 || missingReadmeMarkers.length > 0) {
 		throw new Error(
 			[
 				missingHostingMarkers.length > 0
@@ -1426,9 +1356,6 @@ async function verifyPublicContractDocs() {
 					: null,
 				missingReadmeMarkers.length > 0
 					? `README missing: ${missingReadmeMarkers.join(', ')}`
-					: null,
-				missingAlphaMarkers.length > 0
-					? `ALPHA-READINESS missing: ${missingAlphaMarkers.join(', ')}`
 					: null
 			]
 				.filter(Boolean)
@@ -1437,7 +1364,7 @@ async function verifyPublicContractDocs() {
 	}
 
 	console.log(
-		'PASS public-contract-docs: README and hosting/readiness docs freeze options, exports, env names, headers, modes, and unsupported remote functions.'
+		'PASS public-contract-docs: README and hosting guide have the modes, the settings and the unsupported remote functions.'
 	);
 }
 

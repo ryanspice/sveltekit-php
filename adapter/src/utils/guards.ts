@@ -19,6 +19,7 @@ export type ResolvedBuildIdentityContract = Required<
 > &
 	Pick<BuildIdentityContract, 'name'>;
 
+/** Both can be relative to the working directory. */
 export function isInside(parent: string, child: string): boolean {
 	const rel = path.relative(parent, child);
 	return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
@@ -281,76 +282,55 @@ export function validateReservedRouteIds(
 }
 
 /**
- * Guard against build cleanup targeting unsafe paths.
- *
- * The adapter rimrafs the output/temp dirs it owns. This guard rejects fs roots,
- * the repo, home, source trees, and (hardening, audit P1-7) common user/system
- * directories even when they are configured through SVELTEKIT_PHP_SAFE_EXTERNAL_ROOTS.
+ * Every build empties its folders first. Stop one that would empty something else: a disk, the project or
+ * a folder around it, its sources, or a folder of the system or of the user. For the last ones, it makes
+ * no difference that SVELTEKIT_PHP_SAFE_EXTERNAL_ROOTS names them.
  */
-export function assertSafeBuildTarget(target: string, label: string, routesRoot: string) {
+export function assertSafeBuildTarget(target: string, label: string, sources: string[]) {
 	const resolved = path.resolve(target);
 	const cwd = path.resolve(process.cwd());
 	const home = path.resolve(os.homedir());
 	const temp = path.resolve(os.tmpdir());
-	const root = path.parse(resolved).root;
-	const sourceRoots = [
-		path.join(cwd, 'src'),
-		path.join(cwd, 'adapter', 'src'),
-		path.join(cwd, 'scripts'),
-		path.join(cwd, 'tests'),
-		path.resolve(routesRoot)
+	const kept = [
+		'src',
+		'static',
+		'node_modules',
+		'.git',
+		'adapter/src',
+		'scripts',
+		'tests',
+		...sources
 	];
-	const safeExternalRoots = normalizeSafeExternalRoots(
-		process.env.SVELTEKIT_PHP_SAFE_EXTERNAL_ROOTS
-	);
-
-	if (resolved === root || resolved === cwd || resolved === home) {
+	const isKept = (folder: string) =>
+		[path.parse(folder).root, cwd, home].includes(folder) ||
+		kept.some((source) => isInsideOrSame(source, folder));
+	if (isKept(resolved) || [cwd, ...kept].some((folder) => isInside(resolved, folder))) {
 		throw new Error(`Unsafe build target for ${label}: ${resolved}`);
 	}
-	if (sourceRoots.some((source) => resolved === source || isInside(source, resolved))) {
-		throw new Error(`Unsafe build target for ${label}: ${resolved}`);
+	const external = normalizeSafeExternalRoots(process.env.SVELTEKIT_PHP_SAFE_EXTERNAL_ROOTS);
+	for (const folder of external) {
+		if (!isKept(folder)) continue;
+		throw new Error(`Unsafe configured external build root for ${label}: ${folder}`);
 	}
 
-	for (const safeRoot of safeExternalRoots) {
-		const safeRootFsRoot = path.parse(safeRoot).root;
-		if (
-			safeRoot === safeRootFsRoot ||
-			safeRoot === cwd ||
-			safeRoot === home ||
-			sourceRoots.some((source) => safeRoot === source || isInside(source, safeRoot))
-		) {
-			throw new Error(`Unsafe configured external build root for ${label}: ${safeRoot}`);
-		}
-	}
-
-	// Hardening: never rimraf these, even through SVELTEKIT_PHP_SAFE_EXTERNAL_ROOTS.
-	const exactDenyRoots = new Set([temp]);
-	const subtreeDenyRoots = [
-		// POSIX system roots only; on Windows path.resolve('/dev') maps to the
-		// current drive root and could swallow real trees like B:\Dev.
+	const denied = [
+		// On Windows, a path such as /dev is a folder on the current drive, and often one with projects.
 		...(process.platform === 'win32'
-			? [
-					path.resolve(process.env.SystemRoot || 'C:\\Windows'),
-					path.resolve(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32'))
-				]
+			? [process.env.SystemRoot || 'C:\\Windows']
 			: ['/etc', '/usr', '/var', '/opt', '/boot', '/dev', '/proc', '/sys']),
-		path.join(home, 'Documents'),
-		path.join(home, 'Downloads'),
-		path.join(home, 'Desktop'),
-		path.join(home, 'OneDrive')
-	].map((entry) => path.resolve(entry));
-
-	if (exactDenyRoots.has(resolved)) {
+		...['Documents', 'Downloads', 'Desktop', 'OneDrive'].map((name) => path.join(home, name))
+	];
+	/** `own` is a folder that a build may write to. It can itself be in one of these, such as /var/www. */
+	const isDenied = (own?: string) =>
+		denied.some(
+			(folder) =>
+				isInsideOrSame(folder, resolved) && (own === undefined || !isInsideOrSame(folder, own))
+		);
+	if ([cwd, temp].some((own) => isInside(own, resolved) && !isDenied(own))) return;
+	if (resolved === temp || isDenied()) {
 		throw new Error(`Unsafe build target for ${label}: ${resolved} (denied directory)`);
 	}
-	if (subtreeDenyRoots.some((deny) => resolved === deny || isInside(deny, resolved))) {
-		throw new Error(`Unsafe build target for ${label}: ${resolved} (denied directory)`);
-	}
-
-	const isConfiguredExternalTarget = safeExternalRoots.some((safeRoot) =>
-		isInsideOrSame(safeRoot, resolved)
-	);
-	if (!isInside(cwd, resolved) && !isInside(temp, resolved) && !isConfiguredExternalTarget) {
+	if (!external.some((folder) => isInsideOrSame(folder, resolved))) {
 		throw new Error(`Unsafe build target for ${label}: ${resolved}`);
 	}
 }

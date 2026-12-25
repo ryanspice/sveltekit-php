@@ -14,4 +14,4 @@ Covered surfaces:
 - localized action route at `/fr/action-test`
 - localized JSON endpoint at `/fr/api/locale`
 - base-path expectation such as `/blog/fr/...`
-- SvelteKit data/action companion paths such as `/blog/fr/demo/__data.json` and `/blog/fr/action-test/__action`
+- data addresses such as `/blog/fr/demo/__data.json`; actions are sent to the page itself, `/blog/fr/action-test`

@@ -12,7 +12,7 @@ import { isMoved, writeOutput, type Site } from './build/site.js';
 import { clientKnowsPhp, phpLoads } from './build/vite.js';
 import type { AdapterOptions, Builder } from './types.js';
 import { normalizeBuilder } from './utils/builder.js';
-import { cleanBuildDirectory, exists } from './utils/fs.js';
+import { exists } from './utils/fs.js';
 import {
 	REMOTE_FUNCTIONS_ALPHA_POLICY_MARKER,
 	assertRemoteFunctionsUnsupported,
@@ -133,7 +133,8 @@ export default function sveltekitPhpAdapter(options: AdapterOptions = {}): Adapt
 			// The option can also name the server that the app loads its files from.
 			const assetsDir = /^[a-z][a-z\d+.-]*:\/\//i.test(assets) ? outDir : path.resolve(assets);
 			const sidecarDir = mode === 'js-ssr' ? `${outDir}-server` : null;
-			await prepareTargets({ outDir, assetsDir, sidecarDir, routesRoot, strict, warn });
+			const { routes, assets: staticFiles = 'static', lib = 'src/lib' } = kit.files;
+			await prepareTargets(outDir, assetsDir, sidecarDir, [routes, staticFiles, lib]);
 
 			const builtBase = normalizeBasePathOption(kit.paths.base) ?? '';
 			const relative = kit.paths.relative !== false;
@@ -229,25 +230,16 @@ export default function sveltekitPhpAdapter(options: AdapterOptions = {}): Adapt
 }
 
 /** Check and empty the directories that the build writes to. */
-async function prepareTargets({
-	outDir,
-	assetsDir,
-	sidecarDir,
-	routesRoot,
-	strict,
-	warn
-}: {
-	outDir: string;
-	assetsDir: string;
-	sidecarDir: string | null;
-	routesRoot: string;
-	strict: boolean;
-	warn: (message: string) => void;
-}) {
-	assertSafeBuildTarget(outDir, 'out', routesRoot);
-	assertSafeBuildTarget(assetsDir, 'assets', routesRoot);
+async function prepareTargets(
+	outDir: string,
+	assetsDir: string,
+	sidecarDir: string | null,
+	sources: string[]
+) {
+	assertSafeBuildTarget(outDir, 'out', sources);
+	assertSafeBuildTarget(assetsDir, 'assets', sources);
 	if (sidecarDir) {
-		assertSafeBuildTarget(sidecarDir, 'private server', routesRoot);
+		assertSafeBuildTarget(sidecarDir, 'private server', sources);
 		if (isInsideOrSame(assetsDir, sidecarDir) || isInsideOrSame(sidecarDir, assetsDir)) {
 			throw new Error('sveltekit-php: private server output must not overlap public assets');
 		}
@@ -257,7 +249,8 @@ async function prepareTargets({
 		}
 	}
 	for (const dir of new Set([outDir, assetsDir, ...(sidecarDir ? [sidecarDir] : [])])) {
-		await cleanBuildDirectory(dir, { strict, warn });
+		// Windows refuses for a moment while another program looks at the files.
+		await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 	}
 }
 

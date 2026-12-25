@@ -21,6 +21,10 @@ process.env.DEPLOY_BASE = devBasePath;
 process.env.ADAPTER_MODE = process.env.ADAPTER_MODE || 'php-static';
 process.env.DEPLOY_LOCAL = process.env.DEPLOY_LOCAL || 'build';
 process.env.DEPLOY_PROFILE = process.env.DEPLOY_PROFILE || 'alpha-dev-sveltekitphp';
+// The demo has forms, which need the address of the site.
+if (URL.canParse(process.env.ALPHA_SMOKE_BASE_URL ?? '')) {
+	process.env.SK_ORIGIN ||= new URL(process.env.ALPHA_SMOKE_BASE_URL).origin;
+}
 
 function fail(message) {
 	console.error(message);

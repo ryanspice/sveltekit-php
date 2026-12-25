@@ -55,6 +55,8 @@ export function createAppConfig(env = process.env) {
 		outDir: env.SVELTEKIT_OUTDIR ?? '.svelte-kit',
 		paths: {
 			base,
+			// PHP compares forms with it. A setting on the host wins.
+			origin: env.SK_ORIGIN || undefined,
 			// The client's files can only move to another base when they do not name one.
 			relative: baseMode === 'auto',
 			assets

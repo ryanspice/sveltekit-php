@@ -1,15 +1,45 @@
 # Changelog
 
-## Unreleased
+## 2.0.0-alpha.0 — 2026-12-25 (unpublished)
 
-- Keep trailing-slash redirects on the site.
-- Rename only a PHP file's own handlers. Calls such as `$document->load()`, methods, strings and comments keep their text, in `js-ssr` as well.
-- Run `+server.php` endpoints in folders with parameters or groups in `php-static`. A parameter matcher on such an endpoint stops a strict build.
-- Serve page data and form actions for pages with parameters, with their parameters.
-- Follow SvelteKit's route order in `router.php`. A prerendered or client-only page is no longer replaced by a page with parameters.
-- Open pages that are not prerendered with the configured fallback instead of the home page, and answer `SK_Redirect` and `SK_Error` from their loads.
-- Give layout data the position SvelteKit uses. A `+layout.server.php` in a folder without a SvelteKit layout always runs.
-- Correct the README's endpoint example.
+The build and the PHP runtime are new. Route files stay as they are in most projects. The
+[migration notes](docs/MIGRATION-2.0.md) say what to change around them.
+
+New:
+
+- Pages get their data from PHP also when a visitor comes by a link in the app, without a JavaScript file next to
+  the PHP one. SvelteKit 3 does this by itself. SvelteKit 2 needs the plugin `phpLoads()`.
+- A PHP load runs again only when something changed that it depends on, as in SvelteKit. `depends()` works.
+- Guards in `+layout.server.php`, or in code at the top of a file, count for pages, data, forms and links.
+- The event of loads, actions and endpoints is the same, and has `setHeaders` and `getClientAddress` as well.
+- An app's own `static/.htaccess` goes in front of the generated rules.
+- `paths.origin` and `csrf.trustedOrigins` in the config of SvelteKit also apply to PHP.
+- `+error.svelte` shows errors from PHP, and `src/error.html` where there is no client.
+- `baseMode: 'auto'` works for whole sites: one build runs in any folder.
+- There are rules for nginx. Every build of the demo runs on Apache and nginx in the tests.
+- `vite build --watch` builds again after a change to PHP.
+
+Better:
+
+- A site has fewer files and answers with less PHP. The demo went from 333 to 243 files, and the adapter from 256 to
+  90 KB.
+- Pages have an `ETag`, and addresses need no redirect to a slash.
+- The PHP and Node servers pass on parts of an answer when they come, and stop when the visitor leaves.
+- The build names route files that nothing runs, values that cannot reach a page, and names that would collide.
+- A project may be in a folder such as `/var/www` or `Documents`. The adapter refused to build there.
+
+Fixed since 1.1.0-alpha.0:
+
+- Trailing-slash redirects stay on the site.
+- Only a PHP file's own handlers are renamed. Calls such as `$document->load()`, methods, strings and comments keep
+  their text, in `js-ssr` as well.
+- `+server.php` works in folders with parameters or groups. A parameter matcher on such an endpoint stops the build.
+- Data and form actions work on pages with parameters.
+- `router.php` follows SvelteKit's order of routes. A prerendered page is not replaced by one with parameters.
+- The data of a layout is in the position that SvelteKit gives it.
+
+Gone: the options `ssr`, `omitUnusedBridges` and `precomputeHydration`, the address `/__action`, and the headers
+`X-SvelteKit-PHP-Page-Mode` and `X-SvelteKit-PHP-SSR`.
 
 ## 1.1.0-alpha.0 — 2026-10-06 (unpublished)
 

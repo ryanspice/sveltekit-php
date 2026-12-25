@@ -44,23 +44,27 @@ Do not install a new formatter or run repository-wide rewriting just for a prose
 
 ```powershell
 bun run build:e2e
-bun run test:e2e -- --project=php-static
-bun run test:e2e -- --project=js-ssr-root
-bun run test:e2e -- --project=js-ssr-subdir
-bun run test:e2e:kit3
+bun run verify:build
+bun run test:e2e
+bun run test:e2e -- --project=php-static --project=js-ssr-subdir
 ```
 
-The main [Playwright config](playwright.config.ts) defines the first three projects. The separate
-[Kit 3 config](playwright.kit3.config.ts) covers both modes at root and subdirectory paths with
-desktop and mobile viewports. Its command is not included by invoking the main Playwright config alone. The build
-driver produces four PHP/static variants and two JS SSR variants; Playwright's server driver
-checks their stamps and starts PHP/sidecar processes. Ports 8086, 8087, and 8088 are the project
-entrypoints. Do not assume an already-running unrelated server proves the current build.
+`build:e2e` makes the five builds of the demo that the other commands use: `php-static` at the
+root, in a folder with a fallback page, and in a folder with `base.mode = 'auto'`; `js-ssr` at the
+root and in a folder. They are listed in [e2e-builds.mjs](scripts/utils/e2e-builds.mjs).
 
-`bun run verify:php-static` and `bun run verify:js-ssr` combine builds, unit/PHP, HTTP/output and
-browser checks for a mode. `bun run test` is the full verification driver, not just Playwright.
-After a matching build, `bun scripts/verify-all.mjs --mode=all --skipBuild` reuses artifacts.
-Use `--basePath=/dev/sveltekit` for explicit subdirectory verification when the change needs it.
+`verify:build` asks each of them for its pages, data, endpoints, files and private files over HTTP.
+Without options it uses PHP's own server. `verify:servers` repeats the same requests on Apache and
+nginx with `php-cgi`, which needs Linux.
+
+The [Playwright config](playwright.config.ts) has the projects `php-static`, `php-static-subdir`,
+`js-ssr` and `js-ssr-subdir`, and each of them once more with the ending `-mobile`. Every worker
+starts the build of its project itself, on a free port, so nothing has to run beforehand and a server
+that happens to run elsewhere is not mistaken for the current build.
+
+`bun run test` does all of it in this order: `build:e2e`, unit tests, PHP syntax, HTTP requests,
+browser tests. `bun run verify:php-static` and `bun run verify:js-ssr` do the same for one mode.
+After a build, `bun run verify:all -- --skipBuild` uses what is there.
 
 Builds rewrite the tracked adapter bundle, declarations and disposable output. Review `git status --short`
 afterward. A skipped PHP or browser phase is a coverage gap, not a successful result for that phase.
@@ -73,12 +77,11 @@ The source job runs lint, builds the adapter bundle and declarations, checks str
 and committed-artifact parity, then runs typecheck, unit regressions, remote-function policy
 and local release-prep checks.
 
-The runtime job uses a PHP 8.3/8.5 matrix. Each job builds E2E output once, verifies output and
-root/subdirectory HTTP behavior using `--skipBuild --skipUnit --skipE2E`, checks root-router parity
-against `build-e2e-php-static`, and runs the main and Kit 3 Playwright suites separately. A separate
-consumer job builds the package and runs `test:kit-compatibility` for pinned Kit 2/3 consumers,
-package types and local HTTP behavior. These jobs retain logs and reports under `.ai/evidence/ci/`;
-they do not deploy or prove a production host.
+The runtime job uses a PHP 8.3/8.5 matrix. Each job makes the five builds once and then runs
+`test:php`, `verify:build`, `verify:servers` (Apache and nginx), root-router parity against
+`build-e2e-php-static`, and the browser tests. A separate consumer job builds the package and runs
+`test:kit-compatibility` for pinned Kit 2/3 consumers, package types and local HTTP behavior. These
+jobs retain logs and reports under `.ai/evidence/ci/`; they do not deploy or prove a production host.
 
 [Manual Alpha Gate](.github/workflows/alpha-gate.yml) runs only by explicit dispatch. It runs
 the local alpha sequence and, when supplied an authorized base URL, hosted probes with
@@ -97,7 +100,7 @@ native wrapper result cannot satisfy a real-host claim. Use the
 
 Security regression checks need denied cases and proof rejected requests do not invoke handlers.
 Check Apache, Nginx and built-in PHP delivery separately before claiming all three hosts.
-For PHP-FPM acceptance, inventory the actual serving binary/configuration and restarted worker
+`verify:servers` covers the first two with `php-cgi`. For PHP-FPM acceptance, inventory the actual serving binary/configuration and restarted worker
 pool; the CLI security-version check and local PHP server do not establish the deployed runtime.
 
 Record the branch/commit, changed inputs, exact commands, exit results, and generated files.

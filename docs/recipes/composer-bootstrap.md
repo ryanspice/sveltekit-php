@@ -1,58 +1,71 @@
-# Composer bootstrap recipe
+# Composer packages
 
-Last updated: 2026-06-17
+PHP files in your routes can use packages from [Composer](https://getcomposer.org), and classes of your own. The
+adapter needs no option for that: the packages have to be on the host, beside the site.
 
-This is a design stub for PHP projects that want to reuse existing Composer libraries inside `+page.server.php` and `+server.php` handlers.
+## On your computer
 
-The adapter does not currently implement a first-class Composer bootstrap option. This recipe documents the intended safe shape so future work has a clear boundary.
+Install packages in the folder of your project:
 
-## Future option shape
-
-```js
-// svelte.config.js
-import adapter from 'sveltekit-php/adapter';
-
-export default {
-  kit: {
-    adapter: adapter({
-      mode: 'php-static',
-      phpBootstrap: './vendor/autoload.php'
-    })
-  }
-};
+```sh
+composer require nesbot/carbon
 ```
 
-## Required safety rules
-
-- `phpBootstrap` must be relative to the project root.
-- Absolute paths must be rejected.
-- Parent traversal such as `../vendor/autoload.php` must be rejected.
-- The resolved path must stay inside the project root.
-- Missing files must fail the build in strict mode.
-- The bootstrap must be included before route handlers.
-- The bootstrap path must not be printed with secrets or private host paths in public reports.
-
-## Current manual workaround
-
-If you control the deployed PHP host, include Composer autoload from your route handler:
+Load them in the route files that use them:
 
 ```php
-<?php
-require_once __DIR__ . '/../../vendor/autoload.php';
+<?php // src/routes/news/+page.server.php
+require_once dirname(__DIR__, 2) . '/vendor/autoload.php';
+
+use Carbon\Carbon;
 
 function load($event) {
-    return [
-        'composer' => 'loaded'
-    ];
+	return ['published' => Carbon::parse('2026-12-24')->diffForHumans()];
 }
 ```
 
-Use this only when the relative path is stable in generated output. A first-class adapter option is safer because it can validate and generate the include path consistently.
+The build puts a copy of this file into `_protected/` in the site. From there, `dirname(__DIR__, 2)` is the folder
+that has the site in it. While you develop, that is your project, because the site is in `build/`.
 
-## Acceptance gate for implementation
+For classes of your own, tell Composer in `composer.json` where they are, and run `composer dump-autoload`:
 
-- [ ] Unit fixture with a fake Composer autoload file.
-- [ ] Path safety tests for absolute paths and `..` traversal.
-- [ ] PHP smoke proving route handler can call a class/function from bootstrap.
-- [ ] Documentation for shared-host upload layout.
-- [ ] No new hard dependency on Composer for users who do not need it.
+```json
+{
+	"autoload": { "psr-4": { "App\\": "php/" } }
+}
+```
+
+`App\Orders` is then in `php/Orders.php`, and the line above loads it as well.
+
+## On the host
+
+Keep the same places: `vendor/` and `php/` are next to the folder that your domain shows, where visitors cannot
+reach them.
+
+```text
+/home/you/
+	composer.json
+	composer.lock
+	php/
+	vendor/           made by: composer install --no-dev --optimize-autoloader
+	public_html/      everything that is in build/
+```
+
+Without a shell on the host, run that command on your computer, with the same version of PHP, and upload the result.
+
+If the site is in a folder of the domain, such as `public_html/shop/`, visitors can reach the folder around it. Leave
+the packages where they are, and write `dirname(__DIR__, 3)`.
+
+## In one place
+
+- **For all pages:** the line can be in `src/routes/+layout.server.php`, which runs before the files of every page.
+  But then every page asks PHP each time someone comes by a link, also those that have no data from it. Endpoints do
+  not run layouts and need a line of their own.
+- **For everything:** PHP can load a file before any other. On most hosts, that is a line in `static/.user.ini`:
+
+  ```ini
+  auto_prepend_file=/home/you/vendor/autoload.php
+  ```
+
+  PHP's own server does not read this file. Start it with
+  `php -d auto_prepend_file=vendor/autoload.php -S 127.0.0.1:8080 -t build build/router.php`.

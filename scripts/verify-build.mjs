@@ -66,6 +66,9 @@ const everywhere = [
 		type: JSON_TYPE,
 		has: '{"folder":"legacy","authorized":true}'
 	},
+	// Not every server knows these types by itself.
+	{ at: '/legacy/site.webmanifest', type: 'application/manifest+json' },
+	{ at: '/legacy/notes.md', type: 'text/markdown' },
 	// The app answers for this one. On the Node server, its hook sends visitors to the home page.
 	{ at: '/legacy/hello/more', send: HTML, status: [200, 307, 404], type: 'text/html' }
 ];

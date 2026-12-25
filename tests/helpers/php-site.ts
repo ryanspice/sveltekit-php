@@ -11,7 +11,7 @@ import { pathToFileURL } from 'node:url';
 import vm from 'node:vm';
 import { stringify, uneval, unflatten } from 'devalue';
 import type { Builder } from '@sveltejs/kit';
-import adapter, { type AdapterOptions } from '../../adapter/src/index.ts';
+import adapter, { type AdapterOptions, type PhpLoadsPlugin } from '../../adapter/src/index.ts';
 import { fixture, port, start } from './runtime-security.ts';
 
 const kit = (file: string) =>
@@ -220,16 +220,13 @@ ${page?.csr === false || !data.scripts ? '' : '\n' + data.scripts}`;
 
 /** Run the adapter's Vite plugin on the client, as SvelteKit 3 does. */
 async function buildClient(instance: unknown, routes: string, ids: string[]) {
-	const { vite } = instance as {
-		vite?: (context: unknown) => {
-			plugins: Array<{ transform(code: string, id: string): Promise<string | undefined> }>;
-		};
-	};
+	const { vite } = instance as { vite?: (context: unknown) => { plugins: PhpLoadsPlugin[] } };
 	const { plugins } = vite?.({ config: { files: { routes } } }) ?? { plugins: [] };
 	const dictionary = Object.fromEntries(ids.map((id, i) => [id, [i + 2]]));
 	const code = `export const server_loads = [];\nexport const dictionary = ${JSON.stringify(dictionary)};\n`;
-	for (const { transform } of plugins) {
-		await transform(code, '/app/.svelte-kit/generated/client-optimized/app.js');
+	for (const plugin of plugins) {
+		await plugin.buildStart.call({ addWatchFile() {} });
+		plugin.transform(code, '/app/.svelte-kit/generated/client-optimized/app.js');
 	}
 }
 

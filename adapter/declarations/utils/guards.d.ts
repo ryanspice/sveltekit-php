@@ -4,6 +4,7 @@ export declare const REMOTE_FUNCTIONS_ALPHA_POLICY_MARKER = "remote-functions-al
 export declare const REMOTE_FUNCTIONS_UNSUPPORTED_MESSAGE = "sveltekit-php: SvelteKit remote functions are not supported by the PHP runtime. Remote functions generate server HTTP endpoints that are not mapped through the PHP router. Disable kit.experimental.remoteFunctions and remove .remote.* files, or use a Node/edge adapter until remote-functions-alpha-policy has fixture proof.";
 export declare const REMOTE_FUNCTION_FILE_RE: RegExp;
 export type ResolvedBuildIdentityContract = Required<Pick<BuildIdentityContract, 'required' | 'forbidden' | 'extensions'>> & Pick<BuildIdentityContract, 'name'>;
+/** Both can be relative to the working directory. */
 export declare function isInside(parent: string, child: string): boolean;
 export declare function isInsideOrSame(parent: string, child: string): boolean;
 export declare function collectRemoteFunctionFiles(root: string): Promise<string[]>;
@@ -18,10 +19,8 @@ export declare function validateReservedRouteIds(routes: Array<{
     id: string;
 }>, strict: boolean, builder: Builder): void;
 /**
- * Guard against build cleanup targeting unsafe paths.
- *
- * The adapter rimrafs the output/temp dirs it owns. This guard rejects fs roots,
- * the repo, home, source trees, and (hardening, audit P1-7) common user/system
- * directories even when they are configured through SVELTEKIT_PHP_SAFE_EXTERNAL_ROOTS.
+ * Every build empties its folders first. Stop one that would empty something else: a disk, the project or
+ * a folder around it, its sources, or a folder of the system or of the user. For the last ones, it makes
+ * no difference that SVELTEKIT_PHP_SAFE_EXTERNAL_ROOTS names them.
  */
-export declare function assertSafeBuildTarget(target: string, label: string, routesRoot: string): void;
+export declare function assertSafeBuildTarget(target: string, label: string, sources: string[]): void;

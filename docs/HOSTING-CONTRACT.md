@@ -1,348 +1,383 @@
-# PHP hosting contract
+# Hosting
 
-Last updated: 2026-10-23
+What a host needs, what to upload, and every setting that a finished site reads.
 
-This document defines the production hosting assumptions for `sveltekit-php`. It borrows the useful parts of `adapter-node`, `adapter-static`, and Azure Static Web Apps configuration without pretending PHP shared hosting has the same platform features.
+- [What the host needs](#what-the-host-needs)
+- [Upload a site](#upload-a-site)
+- [Apache](#apache)
+- [nginx](#nginx)
+- [Other servers](#other-servers)
+- [The address of your site](#the-address-of-your-site)
+- [Behind a proxy](#behind-a-proxy)
+- [Size of requests](#size-of-requests)
+- [All settings](#all-settings)
+- [Headers and caches](#headers-and-caches)
+- [Addresses](#addresses)
+- [Streaming](#streaming)
+- [PHP files of your own](#php-files-of-your-own)
+- [A site in another folder](#a-site-in-another-folder)
+- [`js-ssr`: PHP and Node](#js-ssr-php-and-node)
+- [Builds for several sites](#builds-for-several-sites)
+- [When something does not work](#when-something-does-not-work)
 
-## PHP version floor
+## What the host needs
 
-The runtime compat layer retains its PHP **8.1+ syntax floor** (`SK_PHP_MIN_VERSION=80100`). Production requires a supported branch with current security fixes: the October 21 baseline is 8.2.35 / 8.3.36 / 8.4.27 / 8.5.12. Prefer a patched 8.4/8.5 host after acceptance. `bun run check:runtime` checks the selected CLI binary; it does not attest a remote FPM pool or vendor backport. See the [local runtime receipt](security/runtime-20261023.md) and [PHP advisory](https://www.php.net/archive/2026.php#2026-10-21-5).
+- **PHP 8.1 or newer.** Use a version that still gets security fixes. No extension is required. With
+  `curl`, or with `openssl` and `allow_url_fopen`, your PHP files can also ask HTTPS servers with
+  `sk_fetch()`.
+- **Apache 2.4** with `mod_rewrite`, where `.htaccess` files may use `Options`, `Indexes` and `FileInfo`
+  rules, as shared hosting usually lets them. LiteSpeed reads the same files, but is not tested here.
+  With **nginx**, you add the rules [below](#nginx) once.
+- For `js-ssr`, a Node process that keeps running next to PHP.
 
-## Support levels
+Set `display_errors=0` in PHP's settings on the host. The site turns it off by itself, but PHP can have
+something to say about a request before the site starts.
 
-| Level | Meaning |
-| --- | --- |
-| Supported | The adapter currently generates or documents this behavior as part of the release contract. |
-| Partial | The behavior exists in some modes or hosts, but needs stronger fixture coverage. |
-| Not claimed | The adapter does not implement this and should not imply support. |
+## Upload a site
 
-## Deployment modes
+Upload everything that is in `build`, and make sure that your program also sends names that start with a
+dot: `.htaccess` is one of them. Put it into an empty folder, or in place of the whole last version. Files
+of an older build that stay behind would still answer.
 
-| Mode | Support | Contract |
-| --- | --- | --- |
-| `php-static` | Supported | Prerendered pages plus PHP data/action/endpoint helpers for shared hosting. Non-prerendered document routes are explicit client fallback pages, not PHP-side Svelte document SSR. |
-| `js-ssr` | Partial | PHP entrypoint/proxy plus JavaScript SSR sidecar for real dynamic Svelte document SSR. This needs a deploy target that can run the sidecar process. |
-| PHP-native Svelte document SSR | Not claimed | PHP cannot execute Svelte's generated JavaScript SSR module. Use `js-ssr` if request-time document SSR is required. |
+With a shell on the host, visitors do not see a half-finished upload:
 
-## Public adapter options
-
-These option names are the 1.x public adapter surface. New options can be added in minor releases, but removing or changing these names requires a breaking-change release.
-
-| Option | Accepted values | Contract |
-| --- | --- | --- |
-| `mode` | `'php-static'` or `'js-ssr'` | Selects generated runtime mode. |
-| `omitUnusedBridges` | `boolean` or `auto`, default `auto` | Automatic omission for proven no-CSR static pages in `php-static` with fixed base and adapter SSR enabled. Server modules, loads, unknown/computed options, resets, endpoint overlaps, Kit data/bootstrap output and other modes retain existing generation. See [eligibility and deployment requirements](../README.md#automatic-page-bridge-omission). Eligible documents allow GET/HEAD and reject other methods with 405 and `Allow: GET, HEAD`. |
-| `ssr` | `boolean` | Legacy/compatibility SSR toggle; prefer explicit `mode` for release claims. |
-| `out` | `string` | Output directory for generated PHP/static build files. |
-| `assets` | `string` | Asset output path when separate from `out`. |
-| `precompress` | `boolean` | Enables generated precompressed assets where the host can serve them. |
-| `fallback` | `boolean` or `string` | Enables app fallback; a string value sets a custom fallback filename (e.g. `custom-fallback.html`). Asset-like paths must still be excluded from HTML fallback. |
-| `strict` | `boolean` | Keeps release and source-shape guards fail-fast. |
-| `basePath` | `string` | Explicit deployment base path for subdirectory hosting. |
-| `baseMode` | `'fixed'` or `'auto'` | Controls whether base behavior is fixed by config or inferred for supported flows. |
-| `buildIdentity` | object or `false` | Optional required/forbidden marker contract for tenant/theme/static-shell validation. |
-
-## Shared page runtime
-
-From alpha.3 onward, keep `_runtime/api.php` with generated PHP endpoints.
-Hydrated pages also require the generated `_runtime/bootstrap.php` and
-`_runtime/footer.php`. Protect these modules under the same private runtime
-rules as the other handlers. No external template JSON is needed.
-
-From alpha.4, hydrated prerendered documents and their public data wrappers
-each require a protected, content-addressed `_runtime/page-<hash>.php` module.
-Ship these modules before activating new entry points. Keep the previous
-generation available for cached workers and rollback. A release-directory
-swap remains preferable when the host supports it. The content hash pins
-page metadata only. Shared runtime and application code still need a
-compatible deployment order.
-
-For fixed-base, unambiguous prerenders with no PHP dependencies, the adapter
-can precompute small JSON hydration arrays for GET and HEAD. Navigation and
-actions retain their public handlers. Debug requests, dynamic base paths,
-unsupported data types, streaming and oversized payloads keep runtime
-hydration. Setting `omitUnusedBridges: false` also disables this shortcut.
-
-When parameter matchers create overlapping routes, the adapter can confirm the
-selected page by comparing the literal hydration node IDs with the ordered
-layouts and page in Kit's full server manifest. The manifest stays on the
-build machine. A missing manifest, an unknown format or a conflicting page
-keeps runtime hydration. This check neither runs application matchers again
-nor changes PHP dispatch or the rules for omitting bridges.
-
-`precomputeHydration` defaults to `true`. Set it to `false` to retain runtime
-hydration, or pass a synchronous predicate such as
-`precomputeHydration: (pathname) => !pathname.startsWith('/briefs/')`.
-Eligible paths start with `/`, exclude the configured base and preserve the
-prerendered trailing slash. This is a build optimization only. It never
-disables a route, changes navigation data, or enforces access control.
-
-For groups of at least three eligible pages, the adapter can factor the
-identical layout prefix of the serialized data and any precomputed inline
-values into a private `_runtime/layout-<hash>.php` file. The compiler requires
-at least 1 KiB of net savings, counting the extra module and includes.
-The shared file adds a PHP include to affected requests. Deploy immutable
-layout modules first, then page modules, then the corresponding public
-entry points. Keep all referenced generations through rollback and OPcache
-expiry. A predicate returning false skips the inline copy while keeping
-the existing PHP data and action handlers.
-
-Where a PHP page bridge is needed, ship `_runtime/request.php`, `_runtime/data.php`
-and `_runtime/action.php` alongside `_runtime/compat.php`. The tiny per-route PHP
-entry points resolve these modules relative to their own directory. No user
-input chooses the include path. Keep direct requests to these paths blocked.
-Both prerendered and dynamic handlers use the same modules. Omitted routes
-have no public data or action target, so replace the complete release directory
-to avoid exposing handlers left over from earlier builds. A site that expects
-every handler to exist can use `omitUnusedBridges: false`.
-
-## Package exports and packed files
-
-The npm package export contract is:
-
-| Export | Target |
-| --- | --- |
-| `sveltekit-php` | `./adapter/index.js` |
-| `sveltekit-php/adapter` | `./adapter/index.js` |
-
-The package allowlist intentionally contains only runtime adapter code plus release/user documentation: `adapter/index.js`, `adapter/src/runtime/php-compat.php`, `LICENSE`, `README.md`, `package.json`, `docs/ADAPTER-FEATURE-CATALOG.md`, `docs/ADAPTER-LANDSCAPE.md`, `docs/ALPHA-LATEST-SVELTEKIT-AUDIT.md`, `docs/ALPHA-READINESS.md`, `docs/ALPHA-RELEASE-CHECKLIST.md`, `docs/DEV-ADAPTER-BOUNDARY.md`, `docs/HOSTING-CONTRACT.md`, `docs/REMOTE-FUNCTIONS-ALPHA-POLICY.md`, `docs/recipes/composer-bootstrap.md`, and `docs/recipes/wordpress.md`.
-
-## PHP page data
-
-From Alpha.7, the shared data runtime parses standard Kit page templates once.
-It keeps the wire tables typed so that empty objects, empty lists and numeric
-property names survive navigation. It converts envelope and node metadata
-to PHP arrays as before. Keys starting with a NUL byte require PHP's
-associative decoder. The serializer and hydration decoder release their
-recursive closures after each conversion, including failed conversions.
-No new host setting, cache or PHP extension is required.
-
-## Inline hydration data selection
-
-In `php-static`, PHP data embedding targets the array/object literal supplied to
-SvelteKit's inline `.start(..., options)` call with `node_ids` and `data` fields.
-Mode detection and replacement use the same selected bootstrap. Visible code
-samples, unrelated data variables, fetched JSON scripts, comments, raw-text
-elements, external scripts and inert templates are not replacement targets.
-Unrecognized or ambiguous bootstraps are left unchanged rather than guessing.
-
-This is a build-time correctness boundary, not a general HTML or JavaScript
-sanitizer. It does not change `__data.json`, action envelopes, bridge-omission
-eligibility or `js-ssr` delivery. Kit's split, single and inline start-call forms
-are covered by focused fixtures; actual browser and host acceptance remain
-separate checks. The primary contracts are [Kit loading data](https://svelte.dev/docs/kit/load)
-and [writing adapters](https://svelte.dev/docs/kit/writing-adapters).
-
-## Streaming and deferred data boundary
-
-`php-static` does not claim exact SvelteKit/devalue streaming-deferred parity for request-time Svelte documents. Treat `php-static` as the shared-hosting mode for prerendered documents plus PHP data/action/endpoint helpers. If a route requires exact streamed Svelte document output, deferred chunk semantics, or request-time SSR parity, deploy it through `js-ssr` so the PHP entrypoint can proxy to the JavaScript SSR sidecar.
-
-This boundary is intentional for 1.x stability. A future PHP-native streaming/deferred feature would need dedicated fixtures that compare emitted chunks, devalue serialization, hydration behavior, and hosted output against SvelteKit's JavaScript SSR behavior before it can be promoted.
-
-## Origin and proxy headers
-
-Set the same explicit `SK_ORIGIN` in **both PHP and Node** for `js-ssr` deployments. It is the public scheme, hostname and optional port, without a base-path suffix. Without it, the sidecar sees its private hostname/port; browser actions through a different public PHP origin can fail SvelteKit's origin check. Set it for PHP behind a proxy/CDN too.
-
-Recommended environment contract:
-
-```powershell
-$env:SK_ORIGIN = 'https://example.com'
-$env:SK_TRUSTED_PROXY_HEADERS = 'false'
+```sh
+rsync -a build/ user@host:site-new/
+ssh user@host 'mv site site-old && mv site-new site'
 ```
 
-The current source candidate implements these controls:
+Other software and files that visitors sent, such as a WordPress in `blog/` or an `uploads/` folder, are
+not part of the build. Keep them out of the way when you replace it.
 
-| Variable | Purpose | Default posture |
-| --- | --- | --- |
-| `SK_ORIGIN` | Canonical public origin used for requests and PHP action checks. | Required deployment configuration for proxied sidecar actions. Invalid values fail closed. |
-| `SK_SIDECAR_HOST` | Node listener address. | `127.0.0.1`; non-loopback binding additionally requires `SK_ORIGIN`. |
-| `SK_TRUSTED_PROXY_HEADERS` | Trust `X-Forwarded-Proto`, `X-Forwarded-Host`, and `X-Forwarded-For` from an allowed peer. | Disabled; only exact `true` opts in. |
-| `SK_TRUSTED_PROXY_IPS` | Comma-separated exact immediate-peer addresses. | `127.0.0.1,::1`; no CIDR expansion. Still requires the opt-in above. |
-| `SK_XFF_DEPTH` | Select client address from the right of a trusted `X-Forwarded-For` chain. | `1`; configure for the real trusted chain. |
-| `SK_BODY_SIZE_LIMIT` | Maximum buffered request body bytes for PHP actions, PHP API endpoints and non-read Node sidecar requests. | `10485760` (10 MiB), positive integer. Configure separately in each process. |
-| `MAX_BODY_BYTES` | Existing PHP-to-Node proxy request limit. | `10485760` (10 MiB). Separate from `SK_BODY_SIZE_LIMIT`; set both deliberately when changing the proxy/sidecar cap. |
-| `SK_ALLOW_MISSING_ORIGIN` | Permit a PHP action request with no Origin header (POST, PUT, PATCH or DELETE) for an explicitly reviewed machine client. | Disabled; only `1` permits absent Origin. Null or mismatched origins still fail. |
-| `SK_DEBUG_PAYLOAD_FILE` | Opt-in file that receives the hydration payload dump when `SK_DEBUG` is enabled. | Unset by default, so nothing is written. Set an absolute path outside every document root; the runtime no longer writes `debug_payload.json` into the request directory. |
+| In the build              | What it is                                                                             |
+| ------------------------- | -------------------------------------------------------------------------------------- |
+| `index.php`, `about/index.php` | Pages and PHP endpoints, each in the folder of its address                        |
+| `__data.php`, `__data.json`    | The data of a page, for visitors who come by a link in the app                    |
+| `_page.php`               | A page that shares its address with an endpoint. Private                               |
+| `_app/`                   | JavaScript, styles and images of the app                                               |
+| `_protected/`             | Copies of your PHP route files. Private                                                |
+| `_runtime/`               | The PHP code of the adapter. Private, except for `build-stamp.json`                    |
+| `router.php`              | Finds what answers when no file has the address: parameters, special names, errors     |
+| `.htaccess`               | The rules for Apache                                                                   |
 
-PHP action checks run before user handler includes for ordinary, named, enhanced and direct shim POSTs. Missing, literal `null`, malformed and cross-origin headers are rejected by default. This is a CSRF boundary; consumers still own authentication, authorization and input validation. The PHP proxy replaces inbound forwarding headers, validates a loopback sidecar URL, and preserves the configured public origin. The Node listener discards untrusted forwarding headers. Arbitrary protocol/host/address header-name overrides are not implemented.
+Private files are refused, but it is better to have nothing secret in them: keep passwords and libraries
+[beside the site](PHP-ROUTES.md#shared-code), not in it.
 
-Do not trust forwarded headers on public shared hosting unless the host/CDN boundary is known. Spoofable proxy headers can cause bad redirects, bad form-action origin checks, and misleading client-address data.
+The first part of an address cannot be `_app`, `_runtime`, `adapter`, `server` or `router.php`. No part can be
+`_protected`, `index.php`, `_page.php` or `__data`, contain `.server`, or start with a dot, except for
+`/.well-known`. The build stops if a route has such a name, and the server refuses files in `static/` that do.
 
-## Base, deploy, and smoke environment names
+## Apache
 
-These environment names are part of the release-prep/deploy contract. Committed examples must keep deployment secrets empty or placeholder-only.
-
-| Variable | Owner | Purpose |
-| --- | --- | --- |
-| `SK_BASE_PATH` | Runtime/build verification | Base path used by PHP routing in subdirectory deployments. |
-| `DEPLOY_BASE` | Deploy scripts | Public base path for guarded dev-host deployment. |
-| `ADAPTER_MODE` | Build/deploy scripts | Selects `php-static` or `js-ssr` for scripted builds. |
-| `ADAPTER_OUT` | Build/deploy scripts | Output directory override. |
-| `ADAPTER_ASSETS` | Build/deploy scripts | Asset output override. |
-| `SVELTEKIT_PHP_SAFE_EXTERNAL_ROOTS` | Build scripts | Semicolon-separated trusted parent roots for adapter output outside the project or OS temp directory. **WARNING:** these directories are passed to `fs.rmSync(..., { recursive: true })` during cleanup; a misconfigured value can delete unintended directory trees. Restrict this to adapter-output-specific paths and never point it at Documents/Desktop/Downloads/OneDrive/system roots. |
-| `ADAPTER_BASE_MODE` | Build/deploy scripts | `fixed` or `auto` base handling. |
-| `ADAPTER_FALLBACK` | Build/deploy scripts | Fallback behavior toggle. |
-| `PRECOMPRESS` | Build/deploy scripts | Precompression toggle. |
-| `DEPLOY_PROFILE` | Deploy scripts | Human label for deployment target. |
-| `DEPLOY_HOST` | Deploy scripts | SSH/SFTP host. |
-| `DEPLOY_USER` | Deploy scripts | SSH/SFTP user. |
-| `DEPLOY_PORT` | Deploy scripts | SSH/SFTP port. |
-| `DEPLOY_REMOTE` | Deploy scripts | Remote deployment directory. |
-| `DEPLOY_LOCAL` | Deploy scripts | Local build directory to upload. |
-| `DEPLOY_IDENTITY_FILE` | Deploy scripts | Optional SSH identity file. |
-| `DEPLOY_THRESHOLD_FILES` | Deploy scripts | Safety threshold for file-count changes. |
-| `DEPLOY_THRESHOLD_BYTES` | Deploy scripts | Safety threshold for byte-size changes. |
-| `ALPHA_SMOKE_BASE_URL` | Hosted smoke | Real HTTP(S) deployment URL for hosted alpha/v1 gates. |
-| `ALPHA_SMOKE_EXPECTED_VERSION` | Hosted smoke | Expected package/version marker. |
-| `ALPHA_SMOKE_TIMEOUT_MS` | Hosted smoke | Request timeout override. |
-| `ALPHA_SMOKE_REPORT_PATH` | Hosted smoke | Output path for smoke proof JSON. |
-
-## Body size contract
-
-PHP request body limits are controlled partly outside the adapter.
-
-| Setting | Owner | Notes |
-| --- | --- | --- |
-| `post_max_size` | PHP config | Caps aggregate POST body size before application code receives it. |
-| `upload_max_filesize` | PHP config | Caps individual uploaded files. |
-| `max_input_vars` | PHP config | Caps parsed form variables. |
-| `memory_limit` | PHP config | Caps memory available while parsing/serializing. |
-| `SK_BODY_SIZE_LIMIT` | PHP actions / PHP API endpoints / Node sidecar | Bounds declared and readable raw action, endpoint and non-read sidecar bodies; rejects oversize requests with 413 before dispatch. Multipart uploads are additionally capped by PHP's `post_max_size`, so keep `post_max_size` at or below the body limit you intend to allow. |
-
-Set conservative web-server and PHP limits as well. PHP may parse multipart uploads before application code runs; these adapter limits do not replace ingress, `post_max_size`, `upload_max_filesize`, execution-time or memory limits. Standalone `+server.php` endpoint wrappers do not apply `SK_BODY_SIZE_LIMIT`; their consumers and ingress must enforce appropriate limits. The PHP proxy uses its existing `MAX_BODY_BYTES` setting; `SK_BODY_SIZE_LIMIT` does not configure that layer. Sidecar request bodies are buffered within the cap; response streaming remains supported.
-
-## Private server output
-
-For `out: 'build'`, `js-ssr` writes the JavaScript server and `handler.mjs` into the sibling **`build-server/`** directory. Keep that directory outside every document root and upload it separately to the sidecar host. Start Node with `node build-server/handler.mjs` and supply the same `SK_ORIGIN` to PHP and Node. `PHP_SIDECAR_URL` identifies the loopback Node upstream, for example `http://127.0.0.1:3000`.
-
-The adapter refuses overlapping public/private output and refuses to clean a nonempty unowned sibling directory. Its `.sveltekit-php-server` marker identifies owned private output. Generated PHP routing and Apache rules deny legacy server/runtime source before existing-file delegation; configure equivalent Nginx denies. `_runtime/build-stamp.json` is intentionally public diagnostic metadata. A PHP router test cannot prove Apache/Nginx rules or filesystem permissions on a host.
-
-## Static assets versus PHP responses
-
-Static asset headers are normally web-server owned. PHP response headers are application/runtime owned.
-
-| Concern | Static files | PHP responses |
-| --- | --- | --- |
-| MIME types | Apache/Nginx config or host control panel. | `router_mime_type()` fallback when PHP serves the file. |
-| Cache control | Apache/Nginx config preferred. | PHP endpoint/action/page code. |
-| Security headers | Apache/Nginx/global host config preferred. | PHP endpoint/action/page code or generated router where safe. |
-| Redirects | Apache/Nginx config preferred. | PHP router or endpoint responses. |
-| Fallback routing | Apache/Nginx rewrite rules or generated `router.php`. | PHP router must not return route fallback HTML for asset-like paths. |
-
-Adapter-emitted diagnostic headers:
-
-| Header | Values | Meaning |
-| --- | --- | --- |
-| `X-SvelteKit-PHP-Page-Mode` | `client-fallback` | A non-prerendered `php-static` page is a client fallback shell, not PHP-side Svelte document SSR. |
-| `X-SvelteKit-PHP-SSR` | `unsupported-in-php-static` | Use `js-ssr` when request-time Svelte document SSR is required. |
-
-## Root compatibility router
-
-The generated `build/router.php` owns runtime routing, path-safety checks, and fallback behavior. The repository root `router.php` is only a compatibility shim for PHP built-in server runs such as:
-
-```powershell
-php -S 127.0.0.1:8080 -t build router.php
-```
-
-The root shim must delegate with `return require $router_real;`, not a bare `require`. That return value matters because the generated router can return `false` to let PHP's built-in server serve an exact static file from the document root. If the shim swallows that value, manual root-router runs and direct generated-router runs can diverge.
-
-Run `bun run verify:root-router-parity` after router changes. The verifier starts one PHP built-in server through the root shim and one through the generated router, then compares representative page, data, negotiation, missing-route, asset, protected-path, base-path, and encoded-traversal requests.
-
-## MIME types to pin on weak hosts
-
-Some shared hosts serve uncommon assets as `text/plain` or `application/octet-stream`. Pin these when the host allows it:
+There is nothing to set up: the rules are in the `.htaccess` of the build. For rules of your own, make a
+file `static/.htaccess` in your project. The build puts them in front of its rules:
 
 ```apacheconf
-AddType application/javascript .js .mjs
-AddType text/css .css
-AddType application/json .json .map
-AddType application/manifest+json .webmanifest
-AddType image/svg+xml .svg
-AddType application/wasm .wasm
-AddType font/woff2 .woff2
+# static/.htaccess
+SetEnv SK_ORIGIN https://example.com
+
+Redirect 301 /old-page /new-page
+
+<IfModule mod_headers.c>
+	Header always set Referrer-Policy "strict-origin-when-cross-origin"
+	Header always set X-Frame-Options "SAMEORIGIN"
+</IfModule>
 ```
 
-Nginx equivalents:
+Leave out rules that send every address to one file, as other frameworks have them: they would take the
+requests away from the site.
+
+For PHP's own settings, such as the size of uploads, most hosts read a file `static/.user.ini`.
+
+An address and the file behind it are the same thing to the rules here: `/legacy/tool` runs
+`legacy/tool.php`, and a `<Files "tool.php">` rule counts for both.
+
+## nginx
+
+Put this into the `server` block of the site. The path to `root` and the last line depend on your host:
 
 ```nginx
+root /var/www/example.com;
+
+charset utf-8;
+include /etc/nginx/mime.types;
 types {
-  application/javascript js mjs;
-  text/css css;
-  application/json json map;
-  application/manifest+json webmanifest;
-  image/svg+xml svg;
-  application/wasm wasm;
-  font/woff2 woff2;
+	application/manifest+json webmanifest;
+	text/javascript mjs;
+	text/markdown md;
+}
+
+location / {
+	try_files $uri /router.php$is_args$args;
+
+	# The router knows which PHP files are pages, and refuses private ones.
+	location ~* \.php$|/\.|/_(?:protected|runtime)(?:/|$) {
+		rewrite ^ /router.php last;
+	}
+}
+location /_app/immutable/ {
+	add_header Cache-Control "public, max-age=31536000, immutable";
+	try_files $uri =404;
+}
+location = /router.php {
+	include /etc/nginx/fastcgi_params;
+	fastcgi_param SCRIPT_FILENAME $document_root/router.php;
+	fastcgi_buffering off;
+	fastcgi_pass unix:/run/php/php-fpm.sock;
 }
 ```
 
-## Fallback exclusions
+- [Settings](#all-settings) go into the last block: `fastcgi_param SK_ORIGIN https://example.com;`
+- For a site at `/shop`, write `/shop/`, `/shop/_app/immutable/` and `/shop/router.php` in place of `/`,
+  `/_app/immutable/` and `/router.php`.
+- With the option `precompress`, add `gzip_static on;` to send the `.gz` copies. The `.br` copies need a
+  module that nginx does not come with.
+- `/legacy/tool` and `/legacy/tool.php` run the same file. A rule that protects one address has to name the
+  other one too.
 
-Azure Static Web Apps has `navigationFallback.exclude`; PHP hosts need the same idea in router behavior.
+## Other servers
 
-Asset-like paths must either serve the real file or return a missing-file response. They must not receive the HTML route fallback.
+A server fits if it serves the files that exist, and runs `router.php` for every other request and for every
+`.php` file. The router finds the page, the endpoint or the file, and refuses private ones. It must not
+serve `_protected/`, `_runtime/` and names that start with a dot by itself.
 
-Minimum excluded patterns:
+PHP's own server does that. It is meant for a look at the build, not for visitors:
+
+```sh
+SK_ORIGIN=http://127.0.0.1:8080 php -S 127.0.0.1:8080 -t build build/router.php
+```
+
+It answers one request at a time. Outside of Windows, `PHP_CLI_SERVER_WORKERS=4` lets it answer four.
+
+## The address of your site
+
+Set `SK_ORIGIN` to the part of the address that all pages have in common, without a path:
+`https://example.com`. SvelteKit 3 can also have it in its config, as `paths.origin`. The build takes that
+over, and the setting on the host wins.
+
+The site needs it to tell its own forms from those of other sites. PHP could read the address from the
+request, but there it is whatever the sender claims. Without the setting,
+
+- form actions answer 400, in `js-ssr` mode every request that is not a `GET`, `HEAD` or `OPTIONS`,
+- `sk_fetch('/path')` does not work, and
+- `$event['url']` has the host that the request named.
+
+A site has one address. If it answers at several, such as with and without `www`, redirect the others.
+
+Another site that may send forms to yours belongs into the list `csrf.trustedOrigins` in the config of
+SvelteKit. Programs and webhooks send no `Origin` header at all. PHP endpoints accept that. Page actions
+do not, and neither does anything in JavaScript in `js-ssr` mode, unless you set `SK_ALLOW_MISSING_ORIGIN=1`.
+
+## Behind a proxy
+
+This is for sites whose visitors reach another server first, such as a load balancer, which passes the
+requests on. PHP then sees its address in place of the visitor's.
+
+```sh
+SK_TRUSTED_PROXY_HEADERS=true
+SK_TRUSTED_PROXY_IPS=10.0.0.5,10.0.0.6
+```
+
+Now requests from these addresses may name the visitor in `X-Forwarded-For`, and without `SK_ORIGIN` also
+the address of the site in `X-Forwarded-Proto` and `X-Forwarded-Host`. The list has single addresses, no
+ranges. If there are several proxies in a row, `SK_XFF_DEPTH` is their number.
+
+Leave this off if visitors can also reach the host directly from an address in the list. They could then
+claim to be anyone.
+
+## Size of requests
+
+A request can have 10 MiB. Another limit goes into `SK_BODY_SIZE_LIMIT`, in bytes. Larger ones get the
+status 413. It counts for form actions and for endpoints that read the body with `sk_request_body()` or
+`sk_json_body()`. An endpoint that uses `$_POST` or `php://input` has to look for itself.
+
+PHP and the web server have limits of their own, and the smallest one counts. For uploads, set PHP's
+`post_max_size` and `upload_max_filesize` as well, for example in `static/.user.ini`.
+
+## All settings
+
+These are environment variables of PHP. Set them with `SetEnv` in `static/.htaccess`, with `fastcgi_param`
+in nginx, with `env[NAME]` in the configuration of PHP-FPM, or in the panel of your host.
+
+| Name                       | Default          | What it is                                                                                    |
+| -------------------------- | ---------------- | --------------------------------------------------------------------------------------------- |
+| `SK_ORIGIN`                | `paths.origin`   | [The address of your site](#the-address-of-your-site)                                         |
+| `SK_ALLOW_MISSING_ORIGIN`  |                  | `1` accepts forms without an `Origin` header                                                  |
+| `SK_BASE_PATH`             | from the build   | The path of the site, see [a site in another folder](#a-site-in-another-folder)               |
+| `SK_BODY_SIZE_LIMIT`       | `10485760`       | [Size of requests](#size-of-requests), in bytes                                               |
+| `SK_FETCH_TIMEOUT_MS`      | `10000`          | How long `sk_fetch()` waits, in milliseconds                                                  |
+| `SK_TRUSTED_PROXY_HEADERS` |                  | `true` for a site [behind a proxy](#behind-a-proxy)                                           |
+| `SK_TRUSTED_PROXY_IPS`     | `127.0.0.1,::1`  | The addresses of the proxies                                                                  |
+| `SK_XFF_DEPTH`             | `1`              | The number of proxies in a row                                                                |
+| `SK_DEBUG`                 |                  | `1` writes more to PHP's error log. `ADAPTER_DEBUG` does the same                             |
+
+In `js-ssr` mode, PHP also reads these:
+
+| Name                       | Default                 | What it is                                                                      |
+| -------------------------- | ----------------------- | ------------------------------------------------------------------------------- |
+| `PHP_SIDECAR_URL`          | `http://127.0.0.1:3000` | Where Node listens. `SIDECAR_HOST` and `SIDECAR_PORT` can set the parts         |
+| `ALLOW_NONLOCAL_SIDECAR`   |                         | `1` lets that be another machine. Nothing encrypts the way there, unless it is `https` |
+| `PROXY_CONNECT_TIMEOUT_MS` | `500`                   | How long PHP waits for the connection to Node                                   |
+| `PROXY_TIMEOUT_MS`         | `10000`                 | How long it waits for the next part of an answer                                |
+| `MAX_BODY_BYTES`           | `SK_BODY_SIZE_LIMIT`    | A limit of its own for requests that go to Node                                 |
+
+And Node reads `SK_ORIGIN`, `SK_BODY_SIZE_LIMIT`, `SK_TRUSTED_PROXY_HEADERS`, `SK_TRUSTED_PROXY_IPS`,
+`SK_XFF_DEPTH` and `SK_DEBUG` from the environment it is started in, and two of its own: `PORT`, which is `3000`,
+and `SK_SIDECAR_HOST`, which is `127.0.0.1`.
+
+## Headers and caches
+
+- Files in `_app/immutable/` may stay in browsers for a year: other content gets another name.
+- Pages have an `ETag`. A browser that still has the page only hears that it is the same.
+- Data from PHP is never stored: `Cache-Control: private, no-store`. A page with data from PHP has no such
+  header. If a cache in front of the site keeps pages, call `$event['setHeaders'](['cache-control' =>
+  'private, no-store'])` in the load of pages that are different for every visitor. PHP does that by itself
+  where it starts a session.
+- `precompress` makes smaller copies of files. For pages, that is up to the server.
+- Apache gets `X-Content-Type-Options: nosniff`. Other security headers depend on your site.
+- SvelteKit's [`csp`](https://svelte.dev/docs/kit/configuration#csp) works. Under such a policy, slow values
+  arrive with the page and not after it.
+
+## Addresses
+
+SvelteKit's [`trailingSlash`](https://svelte.dev/docs/kit/page-options#trailingSlash) decides whether a page
+is at `/about` or `/about/`. For the first, which is the default, `/about/` shows the page too, with a
+`Link` header that names the right address to search engines. For the second, `/about` redirects.
+
+An address that is no page gets the status 404 and your `src/error.html`. With the option `fallback`, it
+gets the start page of the client with the status 200, and the client shows the page or your
+`+error.svelte`. An address that looks like a file, such as `/missing.png`, is always a 404.
+
+## Streaming
+
+[Slow values](PHP-ROUTES.md#slow-values), and pages that stream in `js-ssr` mode, need a server that passes
+on each part of an answer when it comes. The rules for nginx above do that. Apache holds small parts back when
+it compresses pages, and with PHP-FPM until its buffer is full, unless the host sets `flushpackets=on`.
+
+If parts are held back, nothing breaks. The page arrives a little later, and complete.
+
+## PHP files of your own
+
+The build copies `static/` as it is, with PHP files in it. `static/legacy/tool.php` runs at `/legacy/tool.php`
+and at `/legacy/tool`, like on a host without SvelteKit: in its own folder, without `$event` or the `sk_`
+functions, and with the `Authorization` header.
+
+Such files are public. For PHP that belongs to the app, use [endpoints](PHP-ROUTES.md#endpoints).
+
+## A site in another folder
+
+A site is built for one address. If it is not at the root of a domain, tell SvelteKit with `paths.base`, and
+upload the site to the folder with that name.
+
+If only the host knows the place, or if one build goes to several, the adapter has two options:
+
+- `basePath: '/preview'` is the path on the host, when it is different from `paths.base`.
+- `baseMode: 'auto'` finds out for every request where the site is. PHP's own server cannot tell: set
+  `SK_BASE_PATH` for it, to `/` at the root.
+
+Both need SvelteKit's relative paths, which are the default: do not set `paths.relative` to `false`. In your
+own links, use `resolve()` from `$app/paths` and in PHP `sk_base_path()`.
+
+`SK_BASE_PATH` on the host is stronger than both options. Use it when a proxy shows the site at another path
+than the one it has on the host.
+
+## `js-ssr`: PHP and Node
+
+```js
+adapter({ mode: 'js-ssr' });
+```
+
+PHP gets every request. It answers with files, prerendered pages and PHP endpoints, and passes everything else
+to a Node server that runs SvelteKit. The build makes two folders:
+
+- `build/` is the public one. Upload it [as described above](#upload-a-site).
+- `build-server/` is the Node server. Keep it where visitors cannot reach it.
+
+`build-server/` has the code of your app and not its packages, so it has to be next to a `package.json` and a
+`node_modules` folder:
 
 ```text
-/_app/*
-/*.js
-/*.mjs
-/*.css
-/*.map
-/*.json
-/*.webmanifest
-/*.svg
-/*.wasm
-/*.png
-/*.jpg
-/*.jpeg
-/*.gif
-/*.webp
-/*.ico
-/*.woff
-/*.woff2
+/srv/my-app/
+	package.json
+	node_modules/
+	build/           the folder that the domain shows
+	build-server/    only for Node
 ```
 
-The hosted smoke script now probes missing asset-like paths and fails if they receive route fallback HTML.
+The app's server code imports `@sveltejs/kit` and `svelte`, which new projects have in `devDependencies`. Move
+them to `dependencies` before you install with `npm ci --omit=dev`, together with what else runs on the server.
 
-## Security headers
+Start it with `node build-server/handler.mjs`, and let the system keep it running, for example with systemd:
 
-Safe default guidance:
+```ini
+[Unit]
+Description=My app
+After=network.target
 
-```apacheconf
-Header set X-Content-Type-Options \"nosniff\"
-Header set Referrer-Policy \"strict-origin-when-cross-origin\"
-Header set X-Frame-Options \"SAMEORIGIN\"
+[Service]
+User=www-data
+WorkingDirectory=/srv/my-app
+Environment=SK_ORIGIN=https://example.com
+Environment=SK_TRUSTED_PROXY_HEADERS=true
+ExecStart=/usr/bin/node build-server/handler.mjs
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
 ```
 
-Do not generate a default Content Security Policy in the adapter. CSP is app-specific and can break inline styles/scripts, analytics, CMS embeds, and SvelteKit runtime chunks if guessed.
+- Set the same `SK_ORIGIN` for PHP and for Node.
+- `SK_TRUSTED_PROXY_HEADERS` lets Node believe PHP, which tells it the address of the visitor. Without it,
+  `getClientAddress()` is `127.0.0.1`. PHP sends one address, so do not set `SK_XFF_DEPTH` for Node.
+- Node only listens on `127.0.0.1`, so that nobody gets around PHP. Another `SK_SIDECAR_HOST` needs a firewall.
+- After an update, upload both folders and restart Node.
+- `/__health` and `/__ready` answer 200 as soon as Node takes requests.
+- When Node does not answer, visitors get the status 502, and 504 when it takes too long.
 
-## Trailing slash guidance
+It needs the version of Node that your SvelteKit asks for: at least 18.17 for SvelteKit 2, and 22.17 for 3.
 
-Use SvelteKit's `trailingSlash` option to match host behavior.
+## Builds for several sites
 
-| Host behavior | Recommended SvelteKit option |
-| --- | --- |
-| Host serves `/about/index.html` for `/about/` | `trailingSlash = 'always'` |
-| Host serves `/about.html` for `/about` | default or `trailingSlash = 'never'` |
-| Mixed or unknown | Prefer explicit testing and avoid `ignore` for public SEO routes. |
+If one project makes several sites, let the build check that it made the right one. It stops when a text is
+missing, or when one is there that belongs to another site:
 
-## Stable-release host proof
-
-Stable release proof must include:
-
-```powershell
-$env:ALPHA_SMOKE_BASE_URL = 'https://example.com/'
-bun run v1:gate:hosted
+```js
+adapter({
+	buildIdentity: {
+		name: 'shop',
+		required: ['shop.example.com'],
+		forbidden: ['staging.example.com']
+	}
+});
 ```
 
-That hosted target must prove:
+It looks into the `.php`, `.html` and `.json` files of the build, or those with the endings in `extensions`.
+The variables `SVELTEKIT_PHP_BUILD_IDENTITY`, `SVELTEKIT_PHP_BUILD_REQUIRED_MARKERS` and
+`SVELTEKIT_PHP_BUILD_FORBIDDEN_MARKERS` do the same. The last two are lists in JSON, or texts with `;;`
+between them.
 
-- home page loads as HTML
-- alpha readiness endpoints load with expected content types
-- `csr=false` no-hydration fixture has `csr-disabled-prerender-contract` / `theme-stable-ssr-html` markers and no client hydration markers (`<script`, `sveltekit:start`, or `data-sveltekit-hydrate`)
-- `/form-basic` POST action works
-- `php-static` client-fallback headers are present where expected
-- traversal probes do not expose source/env/package files
-- missing asset-like paths do not receive route fallback HTML
+`/_runtime/build-stamp.json` says which build is online: its mode, path, time, version of the adapter, these
+texts, and what the variables `PUBLIC_SITE_ID` and `PUBLIC_SITE_URL` had when it was made. Everyone can
+read it.
+
+Every build deletes what is in `out`, so it only writes to folders in your project, or in the one that the system
+has for temporary files. To build into another folder, name one above it in `SVELTEKIT_PHP_SAFE_EXTERNAL_ROOTS`,
+a list with `;` between the names. Folders such as `/var` or `Documents` are refused all the same.
+
+## When something does not work
+
+PHP's error log has the reason for most problems, on lines with `[sveltekit-php]`.
+
+| What you see                                                  | What to look at                                                                                  |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| 500 at every address, on Apache                               | The host does not allow a rule in `.htaccess`. Apache's error log names it.                      |
+| Addresses with parameters are not found, on Apache            | `.htaccess` was not uploaded, or the host does not read it. Private files are open then, too.    |
+| The browser shows PHP code or saves it                        | The host does not run PHP in this folder.                                                        |
+| "Invalid request origin configuration"                        | [`SK_ORIGIN`](#the-address-of-your-site) is missing, or is not an address.                       |
+| "Cross-site form submissions are forbidden"                   | `SK_ORIGIN` is another address than the one in the browser: `http`, `https` and `www` count.     |
+| Data is there after a reload, but not after a click on a link | On SvelteKit 2, the plugin `phpLoads()` is missing in `vite.config.js`.                          |
+| Data shows up late, or images from PHP do not                 | See [data](PHP-ROUTES.md#data): the page itself is made without PHP.                             |
+| "Internal Error"                                              | Something in your PHP failed. The error log says what.                                           |
+| 413                                                           | See [size of requests](#size-of-requests).                                                       |
+| 502 or 504                                                    | [Node](#js-ssr-php-and-node) does not run, or needs more time than `PROXY_TIMEOUT_MS`.           |
+| The site is still the old one                                 | PHP keeps compiled files. If `opcache.validate_timestamps` is off, restart PHP after an upload.  |

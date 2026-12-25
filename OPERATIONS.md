@@ -22,10 +22,13 @@ The expected repository is `ryanspice/sveltekit-php`. Verify the actual remote b
 ## Setup and development
 
 Install Bun, Node.js 22.17 or later, and PHP on PATH. The package's `devEngines` enforces the
-Node minimum; CI selects Node 24 and Bun 1.2.23. The PHP compatibility floor and the security
-acceptance baseline are different: [scripts/check-php-runtime.php](scripts/check-php-runtime.php)
-requires a supported patched branch before `test:php`. npm is needed for package and registry
-smoke checks. Do not change toolchains or credentials merely to satisfy an unrelated documentation check.
+Node minimum; CI uses Node 24 and Bun 1.2.23. Another version of Bun writes a different
+`adapter/index.js`, which then fails the check of generated files.
+
+Sites need PHP 8.1. Working here needs a PHP branch that still gets security fixes:
+[scripts/check-php-runtime.php](scripts/check-php-runtime.php) looks at that before `test:php`.
+npm is needed for package and registry checks. Do not change toolchains or credentials merely to
+satisfy an unrelated documentation check.
 
 ```powershell
 bun install --frozen-lockfile
@@ -35,14 +38,14 @@ bun run dev
 Installation runs the `prepare` lifecycle hook (`svelte-kit sync`) and creates local dependencies/generated
 SvelteKit state. A sync failure fails the hook; there is no masking fallback. The Kit 3 application
 configuration lives in [app.config.mjs](app.config.mjs), shared by the Vite/config entry points.
-`dev` builds the tracked adapter bundle and declarations plus app output, starts Vite and PHP, and watches source
-changes. Defaults are Vite port 5173 and PHP `127.0.0.1:8080`. The PHP server serves `build/`
-through the root compatibility router. Stop the command to stop its child servers.
 
-After editing `adapter/src/`, run `bun run build:adapter` explicitly before rebuilding the app;
-the running watch loop invokes only `bun run build`. A failed rebuild can leave the last good
-output in service, so check the command result before attributing a browser response to a change.
-The [development boundary](docs/DEV-ADAPTER-BOUNDARY.md) keeps development adapters local.
+`dev` builds the adapter and the demo app, then starts Vite on port 5173 and PHP on `127.0.0.1:8080`,
+which serves `build/`. When a source file changes, of the adapter or the app, it builds both again.
+If that fails, the last good build stays in service, so look at the output of the command before you
+trust a page on port 8080. `PHP_HOST` and `PHP_PORT` change the address. Stop the command to stop its servers.
+
+On Vite's port, the demo gets data from PHP as well: `server.proxy` in `vite.config.ts` sends `/api` to
+PHP, and [php-dev.ts](src/lib/server/php-dev.ts) asks it for the data of pages.
 
 ## Build and generated output
 
@@ -56,8 +59,8 @@ bun run serve:php
 The authored adapter lives in `adapter/src/`; `adapter/index.js` and `adapter/declarations/` are
 tracked distribution artifacts. `build:adapter` runs both the JavaScript bundle build and the declaration
 build, which recreates the declaration directory. Review regenerated artifacts with the source change. Normal app output is
-`build/`; E2E variants use `build-e2e-*` and `.svelte-kit-*`. These are disposable generated
-directories, separate from private site data. Builds can delete and recreate their output.
+`build/`, in `js-ssr` mode also `build-server/`; E2E variants use `build-e2e-*` and `.svelte-kit-*`. These are
+disposable generated directories, separate from private site data. Builds delete and recreate their output.
 
 Keep task captures, preimages, reports and handoffs under the owning repository's `.ai/` tree.
 For commands that create OS temporary consumers, set process-local `TEMP`, `TMP` and `TMPDIR`
@@ -65,8 +68,43 @@ to a task directory under `.ai/evidence/` before running them. Existing build/te
 their documented generated directories; inspect their outputs and preserve any needed evidence.
 
 `php-static` is the default. Set `ADAPTER_MODE` to `js-ssr` only for a target that can run the
-JavaScript sidecar. `SK_BASE_PATH` takes priority over `DEPLOY_BASE`; an empty value means the
-root deployment. See [the hosting contract](docs/HOSTING-CONTRACT.md) for routing and host behavior.
+JavaScript sidecar. See [Hosting](docs/HOSTING-CONTRACT.md) for routing and host behavior.
+
+## Root compatibility router
+
+A build brings its own `router.php`. The one in the root of this repository only hands over to it, so that
+PHP's server can start before the first build is there, and stays the same one afterwards:
+
+```powershell
+php -S 127.0.0.1:8080 -t build router.php
+```
+
+It has to end with `return require $router_real;`. The router of a build returns `false` for files that PHP's
+server sends by itself, and that has to arrive. Run `bun run verify:root-router-parity` after changes to one of
+the two. It starts a server with each and compares their answers.
+
+## Variables of the scripts
+
+A finished site reads the [settings in the hosting guide](docs/HOSTING-CONTRACT.md#all-settings). These are for the
+demo and the scripts here. Copy [.env.example](.env.example) for the common ones.
+
+| Variable                                            | What it is for                                                                   |
+| --------------------------------------------------- | -------------------------------------------------------------------------------- |
+| `SK_BASE_PATH`, `DEPLOY_BASE`                       | The path of the demo on its host. The first one wins; an empty value is the root |
+| `SK_ORIGIN`                                         | The address of the demo, for its forms                                           |
+| `ADAPTER_MODE`                                      | `php-static` or `js-ssr`                                                         |
+| `ADAPTER_OUT`, `ADAPTER_ASSETS`                     | The option `out`, and `assets` or the address of a server for them               |
+| `ADAPTER_BASE_MODE`, `ADAPTER_FALLBACK`             | The options `baseMode` and `fallback`                                            |
+| `PRECOMPRESS`                                       | The option `precompress`                                                         |
+| `SVELTEKIT_OUTDIR`                                  | SvelteKit's `outDir`, so that several builds do not get into each other's way    |
+| `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_PORT`         | Where to upload to over SSH                                                      |
+| `DEPLOY_IDENTITY_FILE`                              | The private key for that                                                         |
+| `DEPLOY_LOCAL`, `DEPLOY_REMOTE`                     | The folder to upload, and the one to replace                                     |
+| `DEPLOY_PROFILE`                                    | A name for the target, in the output                                             |
+| `DEPLOY_THRESHOLD_FILES`, `DEPLOY_THRESHOLD_BYTES`  | How much of a site may change before the upload uses an archive                  |
+| `ALPHA_SMOKE_BASE_URL`                              | The deployed demo that `alpha:remote:smoke` asks. No password, no query          |
+| `ALPHA_SMOKE_EXPECTED_VERSION`                      | The version that it has to have                                                  |
+| `ALPHA_SMOKE_TIMEOUT_MS`, `ALPHA_SMOKE_REPORT_PATH` | How long to wait for an answer, and where the result goes                        |
 
 ## Private runtime state
 
@@ -83,25 +121,13 @@ narrow trusted output root. Allowlisting a parent does not make everything below
 
 ## Release and hosted work
 
-Use the current [alpha release checklist](docs/ALPHA-RELEASE-CHECKLIST.md) and
-[hosting contract](docs/HOSTING-CONTRACT.md) for an authorized release. Local gates produce
-evidence; they do not publish the package or accept a release. `alpha:report:full` contacts public
+Use the current [alpha release checklist](docs/ALPHA-RELEASE-CHECKLIST.md) for an authorized release. Local
+gates produce evidence; they do not publish the package or accept a release. `alpha:report:full` contacts public
 APIs and writes a skipped hosted-smoke record. Preserve any existing real-host proof before
 regenerating a report with that placeholder step.
 
 `precheck:deploy` checks required deployment variable presence, not host readiness or authority.
 Hosted smoke sends requests, including form POSTs, to `ALPHA_SMOKE_BASE_URL`; use an approved
-fixture target. The dev-host wrapper's `--apply` uploads and cleans remote files. Verify the
-target, source build, rollback copy, and established authorization before using it.
-
-## Build aliases and deployment prerequisites
-
-`build:php` and `build:apache` are aliases for one regular `vite build`, using the configured
-adapter. The adapter already emits PHP routing and mode-specific Apache rules, including
-`.htaccess`; the aliases do not run an additional post-build adapter or a second Vite build.
-The dev-host wrapper uses `build:apache` by default. A successful build does not establish
-deployment configuration, host behavior or permission to upload.
-
-The checked-in `.env.example` includes the `DEPLOY_IDENTITY_FILE` placeholder required by
-`bun run verify:release-prep`. Its presence resolves the older template omission; it does not
-establish a configured deployment identity or a passing release-prep result for a changed candidate.
+fixture target. The [dev-host wrapper](docs/ALPHA-HOSTED-DEV-PROOF.md) uploads with `--apply` and replaces the
+remote files. Verify the target, source build, rollback copy, and established authorization before using it.
+A successful build does not establish deployment configuration, host behavior or permission to upload.

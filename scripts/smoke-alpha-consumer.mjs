@@ -14,7 +14,9 @@ const requiredPackFiles = [
 	'adapter/src/runtime/node/handler.mjs',
 	'adapter/src/runtime/php/compat.php',
 	'adapter/src/runtime/php/router.php',
-	'docs/ALPHA-READINESS.md'
+	'docs/HOSTING-CONTRACT.md',
+	'docs/PHP-ROUTES.md',
+	'docs/MIGRATION-2.0.md'
 ];
 const forbiddenPackExactFiles = new Set(['.env', 'bun.lock', 'package-lock.json']);
 const forbiddenPackPrefixes = [

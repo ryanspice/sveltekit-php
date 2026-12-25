@@ -1,66 +1,88 @@
-# WordPress and CMS embedding recipe
+# WordPress as a source of content
 
-Last updated: 2026-06-17
+WordPress can keep your posts while SvelteKit shows them. It stays a site of its own, for example at
+`cms.example.com`, and your app asks its [REST API](https://developer.wordpress.org/rest-api/), which every
+WordPress has.
 
-This repo does not currently generate a WordPress plugin, shortcode, or admin page adapter. The supported core lane is generic PHP/shared-hosting output.
+## Posts in the build
 
-Use this recipe to decide whether `sveltekit-php` is the right tool for a WordPress/CMS deployment.
-
-## Current support
-
-| Need | Current status |
-| --- | --- |
-| Upload prerendered/static PHP output to a PHP-capable host | Supported |
-| Serve SvelteKit assets from a subdirectory | Partial, use `kit.paths.base` / `kit.paths.assets` carefully |
-| Embed generated app inside an existing CMS theme shell | Not first-class |
-| Generate WordPress shortcode | Not supported |
-| Generate WordPress admin plugin | Not supported |
-| Shadow DOM or CSS isolation for CMS themes | Not supported in core |
-| `renderHead` / `renderBody` hooks | Not supported in core |
-
-## Recommended current approach
-
-For a standalone SvelteKit app hosted alongside WordPress:
+SvelteKit can load the posts while it renders the site. Search engines then find the text in the HTML, and
+WordPress does not have to answer when visitors come:
 
 ```js
-// svelte.config.js
-import adapter from 'sveltekit-php/adapter';
+// src/routes/blog/[slug]/+page.server.js
+import { error } from '@sveltejs/kit';
 
-export default {
-  kit: {
-    paths: {
-      base: '/my-svelte-app',
-      assets: '/my-svelte-app'
-    },
-    adapter: adapter({
-      mode: 'php-static',
-      basePath: '/my-svelte-app'
-    })
-  }
-};
+const POSTS = 'https://cms.example.com/wp-json/wp/v2/posts';
+
+export async function entries() {
+	const response = await fetch(`${POSTS}?per_page=100&_fields=slug`);
+	return await response.json();
+}
+
+export async function load({ params, fetch }) {
+	const response = await fetch(`${POSTS}?slug=${params.slug}&_fields=title,content`);
+	const [post] = await response.json();
+	if (!post) error(404, 'There is no such post');
+	return { title: post.title.rendered, html: post.content.rendered };
+}
 ```
 
-Deploy the generated output to the matching subdirectory, then link to it from WordPress navigation.
+```svelte
+<!-- src/routes/blog/[slug]/+page.svelte -->
+<script>
+	import Html from '#lib/Html.svelte'; // in SvelteKit 2: '$lib/Html.svelte'
 
-## Avoid for now
+	let { data } = $props();
+</script>
 
-- Do not copy generated chunks into a theme by hand without preserving `_app` paths.
-- Do not rely on WordPress rewrite rules to fix a wrong SvelteKit base path.
-- Do not embed a hydrated SvelteKit app into arbitrary post content unless CSS and script loading are controlled.
-- Do not claim server-side Svelte document rendering from PHP alone. Use `js-ssr` if request-time Svelte SSR is required.
+<h1><Html html={data.title} /></h1>
+<Html html={data.html} />
+```
 
-## Future profile candidates
+`Html.svelte` is the component from [the guide](../PHP-ROUTES.md#images-and-html). It shows whatever WordPress sends, so
+only do this with a WordPress whose authors you trust.
 
-- `wordpress-shortcode` profile for shortcode output.
-- `wordpress-admin` profile for admin page output.
-- `renderHead` and `renderBody` hooks for theme integration.
-- Optional style-isolation guidance for theme conflicts.
-- Upload-layout examples for `wp-content/uploads` or plugin directories.
+New posts and changes need a new build. WordPress sends at most 100 posts at a time; more are at `&page=2` and so on.
 
-## Acceptance gate for a WordPress profile
+## Changes without a new build
 
-- [ ] Fixture WordPress-like base path.
-- [ ] CSS/JS asset path smoke.
-- [ ] `renderHead` / `renderBody` deterministic output.
-- [ ] Clear limitation docs for hydration, forms, auth, and WordPress rewrite rules.
-- [ ] No core adapter behavior changes for non-WordPress users.
+Add a PHP file that loads the same post for every visitor:
+
+```php
+<?php // src/routes/blog/[slug]/+page.server.php
+function load($event) {
+	$query = ['slug' => $event['params']['slug'], '_fields' => 'title,content'];
+	$response = sk_fetch('https://cms.example.com/wp-json/wp/v2/posts?' . http_build_query($query));
+	if (!$response->ok()) sk_error(502, 'The blog does not answer');
+	$posts = $response->json();
+	if (!$posts) sk_error(404, 'There is no such post');
+	return [
+		'title' => $posts[0]['title']['rendered'],
+		'html' => $posts[0]['content']['rendered']
+	];
+}
+```
+
+SvelteKit still uses the JavaScript file for the HTML of the build, and the host uses this one. For posts that did
+not exist when you built the site, add this line to the JavaScript file:
+
+```js
+export const prerender = 'auto';
+```
+
+Their pages have no text in the HTML until the next build: the browser renders them.
+
+WordPress now has to answer for every visitor. If that is too slow, leave the PHP file out, and let WordPress start a
+new build when a post changes.
+
+## An app beside WordPress
+
+If WordPress has the domain, the app can have a folder in it. Set SvelteKit's `paths.base` to `/shop`, and upload the
+build as the folder `shop/` next to `wp-admin/`. There, only the rules of the app count, on Apache by themselves. On
+nginx, add [the rules for a site at `/shop`](../HOSTING-CONTRACT.md#nginx) to those that WordPress has.
+
+If the app has the domain, give WordPress another one, such as `cms.example.com`. A WordPress in a folder of the app
+would be gone after the next upload.
+
+A Svelte app inside a WordPress post, or in its admin area, needs [another adapter](../ADAPTER-LANDSCAPE.md).

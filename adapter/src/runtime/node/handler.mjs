@@ -15,7 +15,7 @@ const PROXIES = (process.env.SK_TRUSTED_PROXY_IPS || '127.0.0.1,::1')
 	.split(',')
 	.map((ip) => ip.trim());
 const ORIGIN = normalizeOrigin(process.env.SK_ORIGIN || builtOrigin);
-const DEBUG = process.env.SK_DEBUG === 'true' || process.env.ADAPTER_DEBUG === 'true';
+const DEBUG = /^(?:1|true|yes|on)$/i.test(process.env.SK_DEBUG ?? process.env.ADAPTER_DEBUG ?? '');
 
 if (!Number.isInteger(PORT) || PORT < 0 || PORT > 65535) throw new Error('Invalid PORT');
 if (!Number.isSafeInteger(BODY_SIZE_LIMIT) || BODY_SIZE_LIMIT < 1)

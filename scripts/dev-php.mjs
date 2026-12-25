@@ -80,7 +80,8 @@ await build();
 console.log(`[dev-php] PHP server: http://${HOST}:${PORT}`);
 servers.push(
 	start('php', ['-S', `${HOST}:${PORT}`, '-t', 'build', ROUTER], {
-		env: { ...process.env, APP_ENV: 'dev' }
+		// Forms only count if PHP knows the address of the site.
+		env: { SK_ORIGIN: `http://${HOST}:${PORT}`, ...process.env, APP_ENV: 'dev' }
 	}),
 	start('bun', ['run', 'dev:vite'])
 );

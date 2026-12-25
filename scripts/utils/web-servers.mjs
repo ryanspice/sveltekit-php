@@ -68,16 +68,25 @@ ProxyFCGIBackendType GENERIC
  * @param {string} base The address of the folder that has the site, or an empty text.
  * @param {string} php Where PHP listens.
  */
-export const nginxRules = (base, php) => `location ${base}/ {
+export const nginxRules = (base, php) => `charset utf-8;
+include /etc/nginx/mime.types;
+types {
+	application/manifest+json webmanifest;
+	text/javascript mjs;
+	text/markdown md;
+}
+
+location ${base}/ {
 	try_files $uri ${base}/router.php$is_args$args;
+
+	# The router knows which PHP files are pages, and refuses private ones.
+	location ~* \\.php$|/\\.|/_(?:protected|runtime)(?:/|$) {
+		rewrite ^ ${base}/router.php last;
+	}
 }
 location ${base}/_app/immutable/ {
 	add_header Cache-Control "public, max-age=31536000, immutable";
 	try_files $uri =404;
-}
-# The router knows which PHP files are pages, and refuses private ones.
-location ~* \\.php$|/\\.|/_(?:protected|runtime)(?:/|$) {
-	rewrite ^ ${base}/router.php last;
 }
 location = ${base}/router.php {
 	include /etc/nginx/fastcgi_params;
@@ -97,7 +106,6 @@ pid ${dir}/server.pid;
 error_log ${dir}/error.log;
 events {}
 http {
-	include /etc/nginx/mime.types;
 	access_log off;
 	${temporary.map((name) => `${name}_temp_path ${dir}/${name};`).join('\n\t')}
 	server {

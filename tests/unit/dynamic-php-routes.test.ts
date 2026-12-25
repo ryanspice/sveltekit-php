@@ -315,39 +315,6 @@ function POST($event) { return ['body' => 'function']; }
 	});
 });
 
-describe('documentation', () => {
-	it('has PHP examples that work', async () => {
-		const readme = fs.readFileSync('README.md', 'utf8');
-		const files: Record<string, string> = {};
-		for (const [source] of readme.matchAll(/(?<=```php\n)[\s\S]*?(?=```)/g)) {
-			const before = readme.slice(0, readme.indexOf(source)).split('\n').slice(-4).join('\n');
-			const name = /src\/routes\/([\w/]+\+[\w.]+\.php)/.exec(before + source.split('\n')[0]);
-			if (name) files[name[1]] = source;
-		}
-		expect(Object.keys(files).sort()).toEqual([
-			'about/+page.server.php',
-			'api/health/+server.php',
-			'api/hello/+server.php',
-			'contact/+page.server.php'
-		]);
-		const svelte = { 'about/+page.svelte': '', 'contact/+page.svelte': '' };
-		const { json, inline } = await serve(
-			{ ...files, ...svelte },
-			{
-				'/about': { prerendered: ['/about'] },
-				'/contact': { prerendered: ['/contact'] }
-			}
-		);
-		expect(await json('/api/health/')).toEqual({ ok: true });
-		expect(await json('/api/hello/')).toEqual({ msg: 'Hello from PHP' });
-		expect(await inline('/about')).toEqual([
-			null,
-			{ title: 'About Us', server_time: expect.any(Number) }
-		]);
-		expect(await inline('/contact')).toEqual([null, { title: 'Contact' }]);
-	});
-});
-
 describe('route list', () => {
 	it('stops at a PHP endpoint whose parameter needs a JavaScript matcher', async () => {
 		const files = {

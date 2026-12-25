@@ -1,3 +1,4 @@
+import { files } from '../../package.json';
 import { alphaTrack, npmVersions } from './alpha-version';
 import type { AlphaReadinessReport } from './alpha-readiness';
 import { buildAlphaHardProofBlockers } from './alpha-hard-proof-blockers';
@@ -40,15 +41,7 @@ export function buildAlphaPackageContract(report: AlphaReadinessReport) {
 					default: './adapter/index.js'
 				}
 			},
-			files: [
-				'adapter/index.js',
-				'adapter/declarations',
-				'README.md',
-				'docs/ALPHA-LATEST-SVELTEKIT-AUDIT.md',
-				'docs/ALPHA-READINESS.md',
-				'docs/ALPHA-RELEASE-CHECKLIST.md',
-				'docs/REMOTE-FUNCTIONS-ALPHA-POLICY.md'
-			]
+			files
 		},
 		consumerProof: {
 			command: 'bun run alpha:consumer:smoke',
@@ -66,7 +59,7 @@ export function buildAlphaPackageContract(report: AlphaReadinessReport) {
 			proofStage: 'package-safety-proof',
 			trustLevel: 'deterministic-local-check',
 			proves: [
-				'docs/ALPHA-RELEASE-CHECKLIST.md records the human alpha release checklist for policy, native mapping, CSV linkage, router safety, artifact sync, deploy preflight, and hosted proof',
+				'docs/ALPHA-RELEASE-CHECKLIST.md records the human alpha release checklist for policy, checks, package, hosted proof and publication',
 				`package metadata remains on the ${alphaTrack} track`,
 				'publishConfig.tag remains alpha and never latest, rc, or stable',
 				'package-level release policy records alpha-over-rc-release-policy with rank above-rc',
