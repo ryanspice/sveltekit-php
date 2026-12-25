@@ -80,6 +80,35 @@ jobs:
           retention-days: 7
           include-hidden-files: true
 
+  oldest-php:
+    name: Unit tests on the oldest PHP for sites
+    needs: source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare project-local evidence
+        run: mkdir -p "$TMPDIR"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.2.23'
+      - uses: shivammathur/setup-php@v2
+        env:
+          fail-fast: 'true'
+        with:
+          php-version: '8.1'
+          coverage: none
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
+      # PHP itself gets no fixes for this version any more, so nothing checks for one here.
+      - name: Unit tests
+        run: bun run test:unit
+
   runtime:
     name: PHP ${{ matrix.php }} HTTP and browser contracts
     needs: source

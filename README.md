@@ -212,7 +212,7 @@ what to look at when something does not work.
 ## Tested with
 
 Every change runs against SvelteKit 2 and 3 with the packed adapter, on PHP 8.3 and 8.5, with PHP's own
-server, Apache and nginx. The versions are in
+server, Apache and nginx. On PHP 8.1, the smaller tests run. The versions of SvelteKit are in
 [`docs/SVELTEKIT-3-COMPATIBILITY.md`](docs/SVELTEKIT-3-COMPATIBILITY.md). LiteSpeed reads the same
 `.htaccess` files, but is not part of these tests.
 

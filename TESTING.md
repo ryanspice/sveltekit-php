@@ -77,6 +77,9 @@ The source job runs lint, builds the adapter bundle and declarations, checks str
 and committed-artifact parity, then runs typecheck, unit regressions, remote-function policy
 and local release-prep checks.
 
+Another job repeats the unit tests on PHP 8.1, the oldest version that a site may have. It does not
+look for security fixes, which that version no longer gets.
+
 The runtime job uses a PHP 8.3/8.5 matrix. Each job makes the five builds once and then runs
 `test:php`, `verify:build`, `verify:servers` (Apache and nginx), root-router parity against
 `build-e2e-php-static`, and the browser tests. A separate consumer job builds the package and runs
