@@ -84,7 +84,7 @@ export async function start(
 			);
 		}
 	});
-	for (let attempt = 0; attempt < 80; attempt++) {
+	for (const end = Date.now() + 30_000; Date.now() < end; ) {
 		if (child.exitCode !== null) throw new Error(`Owned server ${child.pid} exited: ${logs}`);
 		try {
 			await fetch(origin + '/__health');

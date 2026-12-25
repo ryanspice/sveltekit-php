@@ -83,7 +83,7 @@ export async function serveBuild(outDir, { basePath, port, env = {}, server = 'p
 		for (const stream of [child.stdout, child.stderr]) {
 			stream.on('data', (data) => (log += data));
 		}
-		for (let attempt = 0; attempt < 100 && child.exitCode === null; attempt++) {
+		for (const end = Date.now() + 30_000; Date.now() < end && child.exitCode === null; ) {
 			const answer = address.includes(':')
 				? await fetch(address, { redirect: 'manual' }).catch(() => null)
 				: await isOpen(address);

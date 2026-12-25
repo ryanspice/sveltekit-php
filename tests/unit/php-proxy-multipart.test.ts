@@ -178,7 +178,7 @@ describe('PHP multipart proxy forwarding', () => {
 					'empty',
 					{ filename: '', type: 'application/octet-stream', size: 0, base64: '' }
 				]);
-			}, 15000);
+			});
 		}
 	}
 	it('forwards available raw multipart bytes unchanged when PHP parsing is disabled', async () => {
@@ -193,13 +193,13 @@ describe('PHP multipart proxy forwarding', () => {
 		expect(data.body.raw).toBe(body.toString('base64'));
 		expect(data.contentType).toBe('multipart/form-data; boundary=test-boundary');
 		expect(Number(data.contentLength)).toBe(body.length);
-	}, 15000);
+	});
 	it('keeps ordinary binary raw bodies byte exact', async () => {
 		const f = await proxyFixture();
 		const body = Buffer.from([0, 255, 1, 13, 10]);
 		const response = await post(f, body, 'application/octet-stream', '/raw');
 		expect((await response.json()).body.raw).toBe(body.toString('base64'));
-	}, 15000);
+	});
 	it('parses supported INI size quantities without PHP 8.2 helpers', async () => {
 		const f = await proxyFixture(
 			'',
@@ -217,7 +217,7 @@ describe('PHP multipart proxy forwarding', () => {
 			3221225472,
 			Number('9223372036854775807')
 		]);
-	}, 15000);
+	});
 	it('escapes parsed field and filename header parameters without changing file bytes', async () => {
 		const before = `if (isset($_FILES['file'])) { $_POST["field\\"\\\\\\r\\nInjected"] = 'literal'; $_FILES['file']['name'] = "quote\\"slash\\\\\\r\\n.bin"; }`;
 		const f = await proxyFixture('', 'stream', [], {}, before);
@@ -242,7 +242,7 @@ describe('PHP multipart proxy forwarding', () => {
 				base64: Buffer.from('bytes').toString('base64')
 			})
 		]);
-	}, 15000);
+	});
 	for (const size of [8, 64]) {
 		it(`bounds a ${size}-byte chunked body without Content-Length before upstream dispatch`, async () => {
 			const f = await proxyFixture('', 'stream', [], { MAX_BODY_BYTES: '32' });
@@ -271,20 +271,20 @@ describe('PHP multipart proxy forwarding', () => {
 			expect(response.status, response.body).toBe(size <= 32 ? 200 : 413);
 			expect(existsSync(path.join(f.root, 'dispatched.marker'))).toBe(size <= 32);
 			if (size <= 32) expect(JSON.parse(response.body).body.raw).toBe(bytes.toString('base64'));
-		}, 15000);
+		});
 	}
 	it('rejects an empty raw multipart request when PHP parsing is disabled', async () => {
 		const f = await proxyFixture('', 'stream', ['enable_post_data_reading=0']);
 		const response = await post(f, Buffer.alloc(0));
 		expect(response.status).toBe(400);
 		expect(existsSync(path.join(f.root, 'dispatched.marker'))).toBe(false);
-	}, 15000);
+	});
 	it('rejects an empty multipart POST instead of synthesizing a valid form', async () => {
 		const f = await proxyFixture();
 		const response = await post(f, Buffer.alloc(0));
 		expect(response.status).toBe(400);
 		expect(existsSync(path.join(f.root, 'dispatched.marker'))).toBe(false);
-	}, 15000);
+	});
 	it('rejects an empty non-POST multipart request before upstream dispatch', async () => {
 		const f = await proxyFixture();
 		const response = await fetch(f.origin + '/upload', {
@@ -294,21 +294,21 @@ describe('PHP multipart proxy forwarding', () => {
 		});
 		expect(response.status).toBe(400);
 		expect(existsSync(path.join(f.root, 'dispatched.marker'))).toBe(false);
-	}, 15000);
+	});
 	it('rejects a parsed file whose temporary path is not an actual uploaded file', async () => {
 		const before = `if ($_SERVER['REQUEST_METHOD'] === 'POST') $_FILES = ['file' => ['name' => 'unsafe.txt', 'type' => 'text/plain', 'tmp_name' => __FILE__, 'error' => UPLOAD_ERR_OK, 'size' => 123]];`;
 		const f = await proxyFixture('', 'stream', [], {}, before);
 		const response = await post(f, multipart([{ name: 'field', value: 'one' }]));
 		expect(response.status).toBe(400);
 		expect(existsSync(path.join(f.root, 'dispatched.marker'))).toBe(false);
-	}, 15000);
+	});
 	it('rejects an explicit zero proxy limit instead of using the default', async () => {
 		const f = await proxyFixture('', 'stream', [], { MAX_BODY_BYTES: '0' });
 		const response = await post(f, multipart([{ name: 'field', value: 'one' }]));
 		expect(response.status).toBe(500);
 		expect(await response.text()).toBe('Invalid MAX_BODY_BYTES');
 		expect(existsSync(path.join(f.root, 'dispatched.marker'))).toBe(false);
-	}, 15000);
+	});
 	for (const scenario of [
 		'proxy-limit',
 		'rebuilt-limit',
@@ -360,6 +360,6 @@ describe('PHP multipart proxy forwarding', () => {
 					: 400
 			);
 			expect(existsSync(path.join(f.root, 'dispatched.marker'))).toBe(false);
-		}, 15000);
+		});
 	}
 });

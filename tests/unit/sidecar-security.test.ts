@@ -41,7 +41,7 @@ return Response.json({ url: request.url, address: options.getClientAddress(), bo
 		await expect(sidecarFixture({ SK_SIDECAR_HOST: '0.0.0.0' })).rejects.toThrow(
 			'SK_ORIGIN is required'
 		);
-	}, 15000);
+	});
 	it('ignores spoofed forwarding by default and uses a configured public origin', async () => {
 		const f = await sidecarFixture({ SK_ORIGIN: 'https://app.example' });
 		const response = await fetch(f.origin + '/route', {
@@ -55,7 +55,7 @@ return Response.json({ url: request.url, address: options.getClientAddress(), bo
 		expect(data.url).toBe('https://app.example/route');
 		expect(data.address).toBe('127.0.0.1');
 		expect(data.forwarded).toBe(null);
-	}, 15000);
+	});
 	it('requires both opt-in and an allowed proxy address, parsing client IPs from the trusted depth', async () => {
 		const f = await sidecarFixture({ SK_TRUSTED_PROXY_HEADERS: 'true', SK_XFF_DEPTH: '2' });
 		const response = await fetch(f.origin + '/route', {
@@ -68,7 +68,7 @@ return Response.json({ url: request.url, address: options.getClientAddress(), bo
 		const data = await response.json();
 		expect(data.url).toBe('https://app.example/route');
 		expect(data.address).toBe('198.51.100.2');
-	}, 15000);
+	});
 	it('ignores forwarding from an address absent from the explicit proxy allowlist', async () => {
 		const f = await sidecarFixture({
 			SK_TRUSTED_PROXY_HEADERS: 'true',
@@ -78,7 +78,7 @@ return Response.json({ url: request.url, address: options.getClientAddress(), bo
 			headers: { 'X-Forwarded-Host': 'attacker.example', 'X-Forwarded-Proto': 'https' }
 		});
 		expect((await response.json()).url).toBe(f.origin + '/route');
-	}, 15000);
+	});
 	it('preserves the configured public origin through PHP while replacing spoofed forwarding', async () => {
 		const f = await sidecarFixture({ SK_ORIGIN: 'https://public.example' });
 		const publicRoot = path.join(f.root, 'public');
@@ -112,7 +112,7 @@ return Response.json({ url: request.url, address: options.getClientAddress(), bo
 			'1',
 			null
 		]);
-	}, 15000);
+	});
 	it('only passes requests on to this machine, unless that is allowed', async () => {
 		const f = fixture();
 		const publicRoot = path.join(f.root, 'public');
@@ -130,7 +130,7 @@ return Response.json({ url: request.url, address: options.getClientAddress(), bo
 			500,
 			'Configuration Error: Invalid sidecar origin'
 		]);
-	}, 15000);
+	});
 	it('refuses Host-only origin on the PHP proxy when SK_ORIGIN is unset', async () => {
 		const f = await sidecarFixture({ SK_ORIGIN: 'https://public.example' });
 		const publicRoot = path.join(f.root, 'public');
@@ -150,7 +150,7 @@ return Response.json({ url: request.url, address: options.getClientAddress(), bo
 		});
 		expect(rejected.status).toBe(400);
 		expect(existsSync(path.join(f.root, 'dispatched.marker'))).toBe(false);
-	}, 15000);
+	});
 	it('rejects cross-site state-changing origins on the PHP proxy before forwarding', async () => {
 		const f = await sidecarFixture({ SK_ORIGIN: 'https://public.example' });
 		const publicRoot = path.join(f.root, 'public');
@@ -174,7 +174,7 @@ return Response.json({ url: request.url, address: options.getClientAddress(), bo
 		expect(existsSync(path.join(f.root, 'dispatched.marker'))).toBe(false);
 		const getResponse = await fetch(phpOrigin + '/live');
 		expect(getResponse.status).toBe(200);
-	}, 15000);
+	});
 	it('rejects oversized declared and streamed bodies before dispatch', async () => {
 		const f = await sidecarFixture({ SK_BODY_SIZE_LIMIT: '4' });
 		const declared = await fetch(f.origin + '/route', { method: 'POST', body: '12345' });
@@ -194,5 +194,5 @@ return Response.json({ url: request.url, address: options.getClientAddress(), bo
 		const accepted = await fetch(f.origin + '/route', { method: 'POST', body: '1234' });
 		expect(accepted.status).toBe(200);
 		expect((await accepted.json()).body).toBe('1234');
-	}, 15000);
+	});
 });

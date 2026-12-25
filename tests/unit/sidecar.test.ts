@@ -122,7 +122,7 @@ describe('the settings of the Node server', () => {
 				cwd: root,
 				env: { ...process.env, PORT: '0', SK_ORIGIN: '', SK_SIDECAR_HOST: '', [name]: value },
 				encoding: 'utf8',
-				timeout: 5000
+				timeout: 30_000
 			});
 			expect([status, stderr.includes(`Invalid ${name}`)], value).toEqual([1, true]);
 		}
@@ -264,7 +264,7 @@ describe('a request to the Node server', () => {
 		expect(slow.seconds).toBeGreaterThan(5.5);
 		expect((await json('/', { method: 'POST', body: '1' })).body).toBe('1');
 		expect(log()).toBe('');
-	}, 20_000);
+	});
 
 	it('does not reach the app when its body breaks off', async () => {
 		const { origin, marker, json, log } = await run();
