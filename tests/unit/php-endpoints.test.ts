@@ -184,7 +184,8 @@ describe('requests to a PHP endpoint from other sites', () => {
 		const { request, origin } = await serve(files);
 		const send = async (headers: Record<string, string>, method = 'POST') =>
 			(await request('/hook', { method, headers, body: 'a=1' })).status;
-		for (const type of [form, 'multipart/form-data; boundary=x', 'text/plain', 'TEXT/Plain;x=1']) {
+		const types = [form, 'multipart/form-data; boundary=x', 'text/plain', 'TEXT/Plain;x=1'];
+		for (const type of [...types, 'text/ping']) {
 			expect(await send({ origin: 'https://other.example', 'content-type': type }), type).toBe(403);
 			expect(await send({ origin: 'null', 'content-type': type }), type).toBe(403);
 			expect(await send({ origin, 'content-type': type }), type).toBe(200);
@@ -272,6 +273,20 @@ describe('an endpoint at the address of a page', () => {
 			headers: { accept: 'application/json' }
 		});
 		expect([head.status, head.headers.get('content-type')]).toEqual([200, 'application/json']);
+	});
+
+	it('still depends on the Accept header when it names others', async () => {
+		const { ask } = await serve(
+			{
+				'about/+page.svelte': '',
+				'about/+server.php': handlers(
+					"function GET() { return ['body' => [], 'headers' => ['Vary' => 'Accept-Language']]; }"
+				)
+			},
+			{ '/about': { prerendered: ['/about'] } }
+		);
+		const { headers } = await ask('/about', { headers: { accept: 'application/json' } });
+		expect(headers.get('vary')).toBe('Accept, Accept-Language');
 	});
 
 	it('shares POST with the actions of the page', async () => {

@@ -248,7 +248,7 @@ function sk_check_action_origin(): void {
 function sk_is_foreign_form(): bool {
 	$sent = $_SERVER['HTTP_ORIGIN'] ?? null;
 	// Browsers ask first (CORS) before a page may use another method or type on a foreign site.
-	$types = ['', 'application/x-www-form-urlencoded', 'multipart/form-data', 'text/plain'];
+	$types = ['', 'application/x-www-form-urlencoded', 'multipart/form-data', 'text/plain', 'text/ping'];
 	if ($sent === null || ($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST' || !in_array(sk_content_type(), $types, true)) return false;
 	$origin = sk_normalize_origin($sent);
 	$own = sk_request_origin();
@@ -579,8 +579,8 @@ function &sk_locals(): array {
 
 function sk_set_headers(array $headers): void {
 	foreach ($headers as $name => $value) {
-		// Replacing Set-Cookie would drop the cookies that were set before.
-		$replace = strcasecmp((string)$name, 'set-cookie') !== 0;
+		// These add to what was set before: other cookies, and that the answer depends on Accept.
+		$replace = !in_array(strtolower((string)$name), ['set-cookie', 'vary'], true);
 		foreach (is_array($value) ? $value : [$value] as $item) {
 			header($name . ': ' . $item, $replace);
 			$replace = false;

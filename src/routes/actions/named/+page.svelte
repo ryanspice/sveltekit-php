@@ -54,19 +54,19 @@
 		<div class="action-buttons">
 			<button
 				onclick={selectProcess}
-				class:active={activeAction === 'process'}
+				class={{ active: activeAction === 'process' }}
 				formaction="?/process"
 			>
 				Process Data
 			</button>
 			<button
 				onclick={selectValidate}
-				class:active={activeAction === 'validate'}
+				class={{ active: activeAction === 'validate' }}
 				formaction="?/validate"
 			>
 				Validate Only
 			</button>
-			<button onclick={selectSave} class:active={activeAction === 'save'} formaction="?/save">
+			<button onclick={selectSave} class={{ active: activeAction === 'save' }} formaction="?/save">
 				Save Data
 			</button>
 		</div>
@@ -74,7 +74,7 @@
 
 	<div class="form-section">
 		<h2>Form with Named Action: {activeAction}</h2>
-		<form method="POST" action="?/{activeAction}" use:enhance={handleSubmit}>
+		<form method="POST" action="?/{activeAction}" {@attach enhance(handleSubmit)}>
 			<div class="form-group">
 				<label for="data">Data Input:</label>
 				<textarea id="data" name="data" rows="4" placeholder="Enter some data to process..."

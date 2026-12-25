@@ -52,7 +52,10 @@ export interface SiteOptions extends AdapterOptions {
 	relative?: boolean;
 	/** Whether pages have a content security policy that only allows scripts by their hash. */
 	csp?: boolean;
-	/** With 2, routes come without the kinds of their files, as from its older versions. */
+	/**
+	 * With 2, routes come without the kinds of their files, and pages name a deferred value without
+	 * `globalThis`. SvelteKit 3 did the same in its first versions.
+	 */
 	kitVersion?: 2 | 3;
 	/** Whether the app's client is built with the adapter's plugin, as SvelteKit 3 does. */
 	plugin?: boolean;
@@ -80,15 +83,18 @@ export function put(root: string, name: string, text: string) {
 }
 
 /** A page's data as it is in the HTML and in `__data.json`, with the values that follow it. */
-function serialize(nodes: NonNullable<Page['nodes']>) {
+function serialize(nodes: NonNullable<Page['nodes']>, kitVersion: SiteOptions['kitVersion']) {
 	const scripts: string[] = [];
 	const lines: string[] = [];
 	const encode = (value: unknown) => {
 		const own: Later[] = [];
-		const source = uneval(value, (thing) => {
+		const source = uneval(value, (thing, js) => {
 			if (!(thing instanceof Later)) return;
 			own.push(thing);
-			return `${GLOBAL}.defer(${scripts.length + own.length})`;
+			const id = scripts.length + own.length;
+			return kitVersion === 2
+				? js`__sveltekit_test.defer(${id})`
+				: js`globalThis[${GLOBAL}].defer(${id})`;
 		});
 		const first = scripts.length + 1;
 		let id = first;
@@ -123,7 +129,7 @@ function renderPage(
 	id: string,
 	address: string,
 	page: Page | null,
-	{ base = '', relative = false, csp = false, template = '' }: SiteOptions
+	{ base = '', relative = false, csp = false, template = '', kitVersion }: SiteOptions
 ) {
 	// Like SvelteKit: the last part of the address does not count as a folder.
 	const up =
@@ -138,7 +144,7 @@ function renderPage(
 		? `new URL(${JSON.stringify(up)}, location).pathname.slice(0, -1)`
 		: JSON.stringify(base);
 	const nodes = page?.nodes ?? [null, null];
-	const data = serialize(nodes);
+	const data = serialize(nodes, kitVersion);
 	const ids = page?.ids ?? data.html.map((_, i) => i && i + 1);
 	const options = `, {
 							node_ids: [${ids.join(', ')}],
@@ -149,9 +155,13 @@ function renderPage(
 	// SvelteKit writes these parts only into pages with values that follow later.
 	const properties = data.scripts
 		? `,
-						defer: (id) => new Promise((fulfil, reject) => {
-							deferred.set(id, { fulfil, reject });
-						}),
+						defer: (id) => {
+							const promise = new Promise((fulfil, reject) => {
+								deferred.set(id, { fulfil, reject });
+							});
+							promise.catch(() => {});
+							return promise;
+						},
 						resolve: async (id, fn) => {
 							const [data, error] = fn();
 
@@ -302,7 +312,7 @@ export async function build(
 					renderPage(id, address, page, { base, relative, csp, template })
 				);
 				if (page.nodes?.some((node) => node && node !== 'empty')) {
-					put(dest, add_data_suffix(address), serialize(page.nodes).json);
+					put(dest, add_data_suffix(address), serialize(page.nodes, options.kitVersion).json);
 				}
 			}
 			for (const [address, text] of Object.entries(answers)) put(dest, address, text);

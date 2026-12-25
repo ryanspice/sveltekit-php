@@ -13,8 +13,9 @@ const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const scratch = await mkdtemp(path.join(os.tmpdir(), 'sveltekit-php-kit-compat-'));
 const keep = process.argv.includes('--keep');
 const lanes = [
+	{ kit: '3.7.0', svelte: '5.63.0', vite: '8.4.6', plugin: '7.4.0', typescript: '6.0.3' },
 	{ kit: '3.1.0', svelte: '5.57.2', vite: '8.3.5', plugin: '7.3.1', typescript: '6.0.3' },
-	{ kit: '2.70.3', svelte: '5.57.2', vite: '7.3.7', plugin: '6.2.1', typescript: '5.9.3' }
+	{ kit: '2.70.4', svelte: '5.57.2', vite: '7.3.7', plugin: '6.2.1', typescript: '5.9.3' }
 ];
 const results = [];
 const adapterSha256 = createHash('sha256')

@@ -133,7 +133,7 @@
 	</div>
 
 	<div class="status-grid">
-		<article class:native-host-online={nativeHostAvailable}>
+		<article class={{ 'native-host-online': nativeHostAvailable }}>
 			<span>controller</span>
 			<strong>{nativeHostAvailable ? 'native host registered' : 'browser fallback active'}</strong>
 			<p>
@@ -149,9 +149,9 @@
 
 		<article>
 			<span>history</span>
-			<strong
-				>{commandHistory.length} recorded command{commandHistory.length === 1 ? '' : 's'}</strong
-			>
+			<strong>
+				{commandHistory.length} recorded command{commandHistory.length === 1 ? '' : 's'}
+			</strong>
 			<p>
 				Recent host bridge results are stored in a bounded browser history for screenshots, hosted
 				smoke review, and wrapper debugging.

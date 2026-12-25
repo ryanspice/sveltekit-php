@@ -293,6 +293,19 @@ final class SK_Document {
 	}
 }
 
+/** Give a page whose HTML follows a tag, and spare the browser one that it still has. */
+function sk_tag_page(): void {
+	ob_start(static function (string $html): string {
+		$headers = strtolower(implode("\n", headers_list()));
+		if (http_response_code() !== 200 || preg_match('/^(?:etag:|cache-control:.*no-store)/m', $headers)) return $html;
+		$hash = hash('xxh128', $html);
+		header('ETag: "' . $hash . '"');
+		if (!str_contains($_SERVER['HTTP_IF_NONE_MATCH'] ?? '', $hash)) return $html;
+		http_response_code(304);
+		return '';
+	});
+}
+
 /** Run a page's action, for a POST, and its loads. Only returns when the page is to be shown. */
 function sk_document(array $page): SK_Document {
 	$method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
@@ -325,6 +338,8 @@ function sk_document(array $page): SK_Document {
 		sk_start_stream();
 		// A value can arrive before the page's script asks for it, so either side may come first.
 		$document->script = 'globalThis.__sk_php={jobs:{},job(id){return this.jobs[id]??=(()=>{const job={};job.promise=new Promise((fulfil,reject)=>Object.assign(job,{fulfil,reject}));job.promise.catch(()=>{});return job})()}};';
+	} elseif ($method !== 'POST') {
+		sk_tag_page();
 	}
 	return $document;
 }

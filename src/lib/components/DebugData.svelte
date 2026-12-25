@@ -230,11 +230,11 @@
 
 <!-- SNIPPETS -->
 {#snippet treeNode(key: string, value: any, path: string, level: number)}
-	{@const isObject = value !== null && typeof value === 'object'}
-	{@const isExpanded = expandedPaths.has(path)}
-	{@const hasChildren = isObject && Object.keys(value).length > 0}
+	{const isObject = $derived(value !== null && typeof value === 'object')}
+	{const isExpanded = $derived(expandedPaths.has(path))}
+	{const hasChildren = $derived(isObject && Object.keys(value).length > 0)}
 
-	<div class="tree-row" class:active={false} style="padding-left: {level * 14}px">
+	<div class="tree-row" style="padding-left: {level * 14}px">
 		<div
 			class="tree-content"
 			onclick={() => hasChildren && toggleTreePath(path)}
@@ -243,33 +243,35 @@
 			onkeydown={(e) => e.key === 'Enter' && hasChildren && toggleTreePath(path)}
 		>
 			{#if hasChildren}
-				<span class="caret" class:rotated={isExpanded}>▶</span>
+				<span class={['caret', { rotated: isExpanded }]}>▶</span>
 			{:else}
 				<span class="caret-placeholder"></span>
 			{/if}
 
 			<span class="key-name">{key}</span>
 			{#if isObject}
-				<span class="meta-type"
-					>{Array.isArray(value)
+				<span class="meta-type">
+					{Array.isArray(value)
 						? `array (${value.length})`
-						: `object (${Object.keys(value).length})`}</span
-				>
+						: `object (${Object.keys(value).length})`}
+				</span>
 				{#if !isExpanded}
-					<span class="preview-dim"
-						>{JSON.stringify(value).slice(0, 40)}{JSON.stringify(value).length > 40
-							? '...'
-							: ''}</span
-					>
+					<span class="preview-dim">
+						{JSON.stringify(value).slice(0, 40)}{JSON.stringify(value).length > 40 ? '...' : ''}
+					</span>
 				{/if}
 			{:else}
 				<span class="separator">:</span>
 				<span
-					class="value-primitive"
-					class:string={typeof value === 'string'}
-					class:number={typeof value === 'number'}
-					class:bool={typeof value === 'boolean'}
-					class:null={value === null}
+					class={[
+						'value-primitive',
+						{
+							string: typeof value === 'string',
+							number: typeof value === 'number',
+							bool: typeof value === 'boolean',
+							null: value === null
+						}
+					]}
 				>
 					{JSON.stringify(value)}
 				</span>
@@ -291,14 +293,12 @@
 			onclick={toggleVisibility}
 			aria-label="Open SvelteKit PHP DevTools"
 		>
-			<span class="status-dot" class:loaded={!!currentSnapshot} class:error={!currentSnapshot}
-			></span>
+			<span class={['status-dot', currentSnapshot ? 'loaded' : 'error']}></span>
 			PHP DevTools
 		</button>
 	{:else}
 		<div
-			class="devtools-panel"
-			class:light-theme={settings.theme === 'light'}
+			class={['devtools-panel', { 'light-theme': settings.theme === 'light' }]}
 			style="height: {settings.height}px;"
 		>
 			<!-- Header / Top Bar -->
@@ -323,8 +323,7 @@
 					<nav class="tabs-nav">
 						{#each ['overview', 'structured', 'raw', 'paths', 'diff'] as tab (tab)}
 							<button
-								class="tab-btn"
-								class:active={settings.activeTab === tab}
+								class={['tab-btn', { active: settings.activeTab === tab }]}
 								onclick={() => {
 									settings.activeTab = tab as any;
 									saveSettings();
@@ -444,21 +443,21 @@
 									<div class="info-list">
 										<div class="info-row">
 											<span class="label">Name:</span>
-											<span class="value accent"
-												>{currentSnapshot.structured?.app?.app_name ?? 'N/A'}</span
-											>
+											<span class="value accent">
+												{currentSnapshot.structured?.app?.app_name ?? 'N/A'}
+											</span>
 										</div>
 										<div class="info-row">
 											<span class="label">Version:</span>
-											<span class="value"
-												>{currentSnapshot.structured?.app?.app_version ?? 'N/A'}</span
-											>
+											<span class="value">
+												{currentSnapshot.structured?.app?.app_version ?? 'N/A'}
+											</span>
 										</div>
 										<div class="info-row">
 											<span class="label">Engine:</span>
-											<span class="value"
-												>{currentSnapshot.structured?.runtime?.php_engine ?? 'Unknown'}</span
-											>
+											<span class="value">
+												{currentSnapshot.structured?.runtime?.php_engine ?? 'Unknown'}
+											</span>
 										</div>
 									</div>
 								</div>
@@ -473,15 +472,15 @@
 										</div>
 										<div class="info-row">
 											<span class="label">Message:</span>
-											<span class="value"
-												>{currentSnapshot.structured?.message?.message ?? '-'}</span
-											>
+											<span class="value">
+												{currentSnapshot.structured?.message?.message ?? '-'}
+											</span>
 										</div>
 										<div class="info-row">
 											<span class="label">Timestamp:</span>
-											<span class="value"
-												>{currentSnapshot.structured?.timing?.timestamp_iso ?? '-'}</span
-											>
+											<span class="value">
+												{currentSnapshot.structured?.timing?.timestamp_iso ?? '-'}
+											</span>
 										</div>
 										<div class="info-row">
 											<span class="label">Memory:</span>
@@ -500,13 +499,15 @@
 									<div class="history-list">
 										{#each snapshots as snap, i (snap.id)}
 											<div
-												class="history-row"
-												class:selected={JSON.stringify(snap.data) === JSON.stringify(rawData)}
+												class={[
+													'history-row',
+													{ selected: JSON.stringify(snap.data) === JSON.stringify(rawData) }
+												]}
 											>
 												<div class="truncate">
-													<span class="history-time"
-														>{new Date(snap.timestamp).toLocaleTimeString()}</span
-													>
+													<span class="history-time">
+														{new Date(snap.timestamp).toLocaleTimeString()}
+													</span>
 													<span class="history-url">{new URL(snap.url).pathname}</span>
 												</div>
 											</div>
@@ -541,13 +542,15 @@
 					{:else if settings.activeTab === 'raw'}
 						<div class="tab-pane flex-col bg-darker">
 							<div class="toolbar-sub">
-								<span class="label"
-									>Raw JSON Payload ({currentSnapshot.meta.estimatedSize} bytes)</span
-								>
+								<span class="label">
+									Raw JSON Payload ({currentSnapshot.meta.estimatedSize} bytes)
+								</span>
 								<button
 									class="text-btn"
-									onclick={() => copyToClipboard(JSON.stringify(rawData, null, 2))}>Copy</button
+									onclick={() => copyToClipboard(JSON.stringify(rawData, null, 2))}
 								>
+									Copy
+								</button>
 							</div>
 							<div class="code-viewer">
 								<pre>{JSON.stringify(rawData, null, 2)}</pre>
@@ -569,7 +572,7 @@
 									</thead>
 									<tbody>
 										{#each filteredPaths as path (path)}
-											{@const val = getValueByPath(currentSnapshot.structured, path)}
+											{const val = $derived(getValueByPath(currentSnapshot.structured, path))}
 											<tr class="path-row">
 												<td class="path-cell text-accent" title={path}>{path}</td>
 												<td class="value-cell text-dim">{formatValuePreview(val)}</td>
@@ -599,11 +602,11 @@
 											</tr>
 										{/each}
 										{#if filteredPaths.length === 0}
-											<tr
-												><td colspan="4" class="p-4 text-center text-dim"
-													>No matching paths found</td
-												></tr
-											>
+											<tr>
+												<td colspan="4" class="p-4 text-center text-dim">
+													No matching paths found
+												</td>
+											</tr>
 										{/if}
 									</tbody>
 								</table>

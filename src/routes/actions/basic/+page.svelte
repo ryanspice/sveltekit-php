@@ -14,7 +14,7 @@
 
 	<div class="form-section">
 		<h2>Simple Form Action</h2>
-		<form method="POST" action="?/process" use:enhance>
+		<form method="POST" action="?/process" {@attach enhance()}>
 			<div class="form-group">
 				<label for="name">Name:</label>
 				<input type="text" id="name" name="name" required />

@@ -332,6 +332,42 @@ describe('a page with PHP files', () => {
 		}
 	});
 
+	it('is not sent again to a browser that still has it', async () => {
+		const { request, submit } = await serve(
+			{
+				...page("return ['n' => $event['url']->searchParams->get('n')];"),
+				'private/+page.svelte': '',
+				'private/+page.server.php': load("header('Cache-Control: private, no-store'); return [];"),
+				'later/+page.svelte': '',
+				'later/+page.server.php': load("return ['later' => sk_defer(fn() => 1)];"),
+				'form/+page.svelte': '',
+				'form/+page.server.php': '<?php function action_default() { return []; }'
+			},
+			{
+				...home,
+				'/private': { prerendered: ['/private'] },
+				'/later': { prerendered: ['/later'] },
+				'/form': { prerendered: ['/form'] }
+			}
+		);
+		const tag = (await request('/')).headers.get('etag')!;
+		const again = async (address: string, tag: string) => {
+			const response = await request(address, { headers: { 'if-none-match': tag } });
+			return [response.status, (await response.text()).length > 0, response.headers.get('etag')];
+		};
+		// Servers that compress a page change its tag.
+		for (const known of [tag, `W/${tag}`, tag.replace(/"$/, '-gzip"')]) {
+			expect(await again('/', known), known).toEqual([304, false, tag]);
+		}
+		const other = await again('/?n=1', tag);
+		expect(other.slice(0, 2)).toEqual([200, true]);
+		expect(other[2]).not.toBe(tag);
+		// Nobody may keep the first, the second comes in parts, and the third answers a form.
+		expect((await request('/private')).headers.get('etag')).toBe(null);
+		expect((await request('/later')).headers.get('etag')).toBe(null);
+		expect((await submit('/form', {})).headers.get('etag')).toBe(null);
+	});
+
 	it('does not compute deferred values for HEAD', async () => {
 		const { request, has } = await serve(
 			page("return ['later' => sk_defer(function () { touch(__DIR__ . '/ran'); return 1; })];"),
@@ -414,30 +450,34 @@ describe('values that follow the page', () => {
 		expect(html.match(/<script/g)).toHaveLength(1);
 	});
 
-	it('keeps those of SvelteKit, except for the parts that PHP replaces', async () => {
-		const { inline, data, ask } = await serve(
-			{
-				'+layout.svelte': '',
-				'+layout.server.js': '',
-				'+page.svelte': '',
-				'+page.server.php': load("return ['own' => sk_defer(fn() => 'php')];")
-			},
-			{
-				'/': {
-					prerendered: ['/'],
-					nodes: [{ kept: new Later({ from: 'node' }) }, { gone: new Later('replaced') }]
-				}
-			}
-		);
-		const check = async ([layout, own]: Array<Record<string, unknown> | null>) => {
-			expect(await layout?.kept).toEqual({ from: 'node' });
-			expect(await own?.own).toBe('php');
-		};
-		await check(await inline('/'));
-		await check(await data('/'));
-		expect((await ask('/')).text).not.toContain('replaced');
-		expect((await ask('/__data.json')).text).not.toContain('replaced');
-	});
+	it.each([2, 3] as const)(
+		'keeps those of SvelteKit %i that PHP does not replace',
+		async (kitVersion) => {
+			const { inline, data, ask } = await serve(
+				{
+					'+layout.svelte': '',
+					'+layout.server.js': '',
+					'+page.svelte': '',
+					'+page.server.php': load("return ['own' => sk_defer(fn() => 'php')];")
+				},
+				{
+					'/': {
+						prerendered: ['/'],
+						nodes: [{ kept: new Later({ from: 'node' }) }, { gone: new Later('replaced') }]
+					}
+				},
+				{ kitVersion }
+			);
+			const check = async ([layout, own]: Array<Record<string, unknown> | null>) => {
+				expect(await layout?.kept).toEqual({ from: 'node' });
+				expect(await own?.own).toBe('php');
+			};
+			await check(await inline('/'));
+			await check(await data('/'));
+			expect((await ask('/')).text).not.toContain('replaced');
+			expect((await ask('/__data.json')).text).not.toContain('replaced');
+		}
+	);
 });
 
 describe('a content security policy with hashes', () => {

@@ -66,7 +66,7 @@
 		</div>
 	{/if}
 
-	<form method="POST" enctype="multipart/form-data" use:enhance={handleSubmit}>
+	<form method="POST" enctype="multipart/form-data" {@attach enhance(handleSubmit)}>
 		<div class="form-group">
 			<label for="title">Title</label>
 			<input

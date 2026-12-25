@@ -15,7 +15,7 @@
 <div class="container">
 	<h1>File Upload</h1>
 
-	<form method="POST" enctype="multipart/form-data" use:enhance>
+	<form method="POST" enctype="multipart/form-data" {@attach enhance()}>
 		<label>
 			Select File:
 			<input type="file" name="file" />
