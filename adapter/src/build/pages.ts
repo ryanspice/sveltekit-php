@@ -42,6 +42,7 @@ const warnedLayouts = new WeakMap<RouteFiles, Set<string>>();
 
 function planPage(site: Site, id: string): PhpPage {
 	const files = phpFilesOf(site.php, id);
+	if (!files.length) return { files, loads: [], comesFirst: false, positions: [] };
 	const declared = new Map<string, string>();
 	for (const { rel, helpers } of files) {
 		for (const name of helpers) {

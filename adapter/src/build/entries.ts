@@ -1,13 +1,14 @@
 import { readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import type { Builder, Route } from '../types.js';
+import { mapFiles } from '../utils/fs.js';
 import { findBoot } from '../utils/html.js';
 import {
 	addressParts,
 	foldersUp,
 	hasMatcher,
-	matchingRoutes,
 	readTrailingSlash,
+	routeMatcher,
 	routeHasPage
 } from '../utils/routing.js';
 import {
@@ -30,21 +31,45 @@ const list = (items: Iterable<string>) => [...items].map((item) => `- ${item}`).
 function findEndpoints(site: Site): Map<string, PhpFile> {
 	const all = [...site.php.values()].filter(({ kind }) => kind === 'endpoint');
 	const idOf = ({ folder }: PhpFile) => '/' + folder;
-	const unreachable = all.filter((file) => hasMatcher(idOf(file)));
-	if (unreachable.length) {
+	const unreachable = new Set(all.filter((file) => hasMatcher(idOf(file))));
+	if (unreachable.size) {
 		site.problem(
-			`Parameter matchers are JavaScript and cannot run in PHP, so these endpoints would never answer: ${unreachable.map(idOf).join(', ')}. Use a plain [parameter] and check its value in PHP.`
+			`Parameter matchers are JavaScript and cannot run in PHP, so these endpoints would never answer: ${[...unreachable].map(idOf).join(', ')}. Use a plain [parameter] and check its value in PHP.`
 		);
 	}
 	const endpoints = new Map<string, PhpFile>();
 	for (const file of all) {
-		if (unreachable.includes(file)) continue;
+		if (unreachable.has(file)) continue;
 		const folder = folderOfRoute(idOf(file));
 		const other = endpoints.get(folder);
 		if (other) site.problem(`${other.rel} and ${file.rel} have the same address, /${folder}.`);
 		else endpoints.set(folder, file);
 	}
 	return endpoints;
+}
+
+/** Only independent entries can write at the same time. Filesystems can fold case and accents. */
+async function writeFolders<T>(
+	folders: Map<string, T>,
+	independent: boolean,
+	write: (folder: string, value: T) => Promise<void>
+) {
+	if (independent && folders.size > 1) {
+		const names = new Set(
+			[...folders.keys()].map((name) =>
+				path
+					.normalize(name)
+					.normalize()
+					.toUpperCase()
+					.replace(/[ .]+(?=[/\\]|$)/g, '')
+			)
+		);
+		if (names.size === folders.size) {
+			await mapFiles([...folders], ([folder, value]) => write(folder, value));
+			return;
+		}
+	}
+	for (const [folder, value] of folders) await write(folder, value);
 }
 
 /** Which route has a node as its page, by the number that SvelteKit's client has for the node. */
@@ -70,20 +95,22 @@ export async function writeEntries(
 ) {
 	const { mode, files, php, entries } = site;
 	const endpoints = findEndpoints(site);
+	const matchingRoutes = routeMatcher(builder.routes);
 	const describe = (folder: string, id: string): PageRoute => ({
 		id,
 		endpoint: endpoints.get(folder) ?? endpoints.get(folderOfRoute(id))
 	});
 	const remove = (file: string) => rm(path.join(site.out, file), { force: true });
 
-	let leaves: Map<number, string> | undefined;
+	let leaves: Promise<Map<number, string>> | undefined;
 	/** The route SvelteKit rendered a page with. PHP cannot run a matcher, but the page tells. */
 	async function routeOfPage(folder: string, file: string): Promise<Route | undefined> {
-		const routes = matchingRoutes(builder, '/' + folder);
+		const routes = matchingRoutes('/' + folder);
 		if (routes.length < 2 || !hasMatcher(routes[0].id)) return routes[0];
-		leaves ??= await readLeaves(builder);
+		leaves ??= readLeaves(builder);
+		const idsByLeaf = await leaves;
 		const boot = findBoot(await readFile(path.join(site.out, file), 'utf8'));
-		const id = leaves.get(boot?.page?.nodeIds.at(-1) ?? -1);
+		const id = idsByLeaf.get(boot?.page?.nodeIds.at(-1) ?? -1);
 		const route = routes.find((route) => route.id === id);
 		// The first route without a matcher always matches, so later ones are out of the question.
 		const ids = routes.map((route) => route.id);
@@ -110,14 +137,15 @@ export async function writeEntries(
 		if (other) await remove(page.slash ? page.file : other.file);
 		if (!other || !page.slash) pages.set(folder, page);
 	}
-	for (const [folder, page] of pages) {
+	// PHP pages share load diagnostics and must report them in Kit's order.
+	await writeFolders(pages, php.size === 0, async (folder, page) => {
 		const route = await routeOfPage(folder, page.file);
 		if (route && !routeHasPage(route, files)) {
 			answered.add(folder);
-			continue;
+			return;
 		}
 		await writeRenderedPage(site, { folder, ...page }, describe(folder, route?.id ?? '/' + folder));
-	}
+	});
 
 	/** Write the entry for a page that needs the client, or Node, to show it. */
 	async function writeDynamicPage(folder: string, route: Route) {
@@ -129,7 +157,7 @@ export async function writeEntries(
 	for (const [address, redirect] of builder.prerendered.redirects ?? []) {
 		const folder = folderOfAddress(site, address);
 		if (entries.has(folder)) continue;
-		const route = matchingRoutes(builder, '/' + folder)[0];
+		const route = matchingRoutes('/' + folder)[0];
 		const isPage = route && routeHasPage(route, files);
 		const { endpoint } = describe(folder, route?.id ?? '/' + folder);
 		// JavaScript that PHP replaces sent this redirect. Now it is for PHP to decide.
@@ -153,9 +181,10 @@ export async function writeEntries(
 		if (route.prerender === true) continue;
 		const folder = folderOfRoute(route.id);
 		const isPage = routeHasPage(route, files);
-		const own = foldersUp(route.id)[0];
+		const folders = foldersUp(route.id);
+		const own = folders[0];
 		const scripts = isPage
-			? [`${own}:page`, ...foldersUp(route.id).map((above) => `${above}:layout`)]
+			? [`${own}:page`, ...folders.map((above) => `${above}:layout`)]
 			: [`${own}:endpoint`];
 		for (const key of scripts) if (js.has(key)) needNode.add(js.get(key)!);
 
@@ -168,8 +197,8 @@ export async function writeEntries(
 		}
 	}
 
-	for (const [folder, file] of endpoints) {
-		if (entries.has(folder)) continue;
+	await writeFolders(endpoints, true, async (folder, file) => {
+		if (entries.has(folder)) return;
 		if (answered.has(folder)) {
 			site.warn(
 				`${file.rel} does not run: SvelteKit rendered /${folder} at build time, and that answer stays.`
@@ -178,7 +207,7 @@ export async function writeEntries(
 		} else {
 			await writeEndpoint(site, folder, file);
 		}
-	}
+	});
 
 	if (mode === 'js-ssr') {
 		// Not every server is set up with the router, and the home page should work without it.

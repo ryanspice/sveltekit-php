@@ -35,20 +35,21 @@ the browser.
 ## Set it up
 
 You need PHP 8.1 or newer on the host (use a version that still gets security fixes) and SvelteKit 2 or
-3 in your app. Until this version is on npm, make a package from this repository. It needs
-[Bun](https://bun.sh) for that:
+3 in your app. Until this version is on npm, make a package from this repository. Use Node 24 and
+[pnpm](https://pnpm.io) 11.21.0. The frozen install provides [Bun](https://bun.sh) 1.2.23
+for the adapter bundle.
 
 ```sh
 git clone https://github.com/ryanspice/sveltekit-php
 cd sveltekit-php
-bun install
+pnpm install --frozen-lockfile
 npm pack
 ```
 
 Then install the file in your app:
 
 ```sh
-npm install --save-dev ../sveltekit-php/sveltekit-php-2.0.0-alpha.0.tgz
+pnpm add -D ../sveltekit-php/sveltekit-php-2.0.0-alpha.0.tgz
 ```
 
 **SvelteKit 3** has its config in `vite.config.js`:
@@ -178,7 +179,7 @@ adapter({ mode: 'php-static', out: 'build', fallback: true });
 PHP's own server is enough to look at a finished `php-static` build:
 
 ```sh
-npm run build
+pnpm run build
 SK_ORIGIN=http://127.0.0.1:8080 php -S 127.0.0.1:8080 -t build build/router.php
 ```
 
@@ -227,7 +228,8 @@ server, Apache and nginx. On PHP 8.1, the smaller tests run. The versions of Sve
 
 ## Work on the adapter
 
-`bun install`, then `bun run dev` starts the demo app in `src/` together with a PHP server.
+Run `pnpm install --frozen-lockfile` to link dependencies from pnpm’s shared store. Then run
+`pnpm run dev` to start the demo app in `src/` together with a PHP server.
 [AGENTS.md](AGENTS.md) and [INTENT.md](INTENT.md) say what matters here, [OPERATIONS.md](OPERATIONS.md)
 how to build it, and [TESTING.md](TESTING.md) which checks a change needs. Files under `docs/` that
 start with `AUDIT-`, `CHAT-` or `EXECUTE-`, and those in `docs/security/`, are records of their time and

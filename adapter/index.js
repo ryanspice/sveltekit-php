@@ -1,10 +1,67 @@
 // adapter/src/index.ts
 import { readdir as readdir3, readFile as readFile8, rm as rm3 } from "node:fs/promises";
-import path11 from "node:path";
+import path12 from "node:path";
 
 // adapter/src/build/entries.ts
 import { readFile as readFile4, rm as rm2 } from "node:fs/promises";
-import path5 from "node:path";
+import path6 from "node:path";
+
+// adapter/src/utils/fs.ts
+import { access, readdir } from "node:fs/promises";
+import path from "node:path";
+async function mapFiles(files, work) {
+  const results = [];
+  const limit = 16;
+  for (let i = 0;i < files.length; i += limit) {
+    const batch = await Promise.allSettled(files.slice(i, i + limit).map(work));
+    for (const item of batch) {
+      if (item.status === "rejected")
+        throw item.reason;
+      results.push(item.value);
+    }
+  }
+  return results;
+}
+function directoryReader() {
+  const pending = new Map;
+  return async (root, skip) => {
+    const tree = new Map;
+    let level = [""];
+    while (level.length) {
+      const children = await mapFiles(level, async (folder) => {
+        const dir = path.join(root, folder);
+        let read = pending.get(dir);
+        if (!read) {
+          read = readdir(dir, { withFileTypes: true }).catch(() => []);
+          pending.set(dir, read);
+        }
+        const entries = await read;
+        tree.set(folder, entries);
+        return entries.filter((entry) => entry.isDirectory() && !skip?.has(entry.name)).map((entry) => path.posix.join(folder, entry.name));
+      });
+      level = children.flat();
+    }
+    const ordered = new Map;
+    function visit(folder) {
+      const entries = tree.get(folder);
+      ordered.set(folder, entries);
+      for (const entry of entries) {
+        if (entry.isDirectory() && !skip?.has(entry.name))
+          visit(path.posix.join(folder, entry.name));
+      }
+    }
+    visit("");
+    return ordered;
+  };
+}
+async function exists(p) {
+  try {
+    await access(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 // adapter/src/utils/html.ts
 var TEXT_ELEMENTS = [
@@ -284,18 +341,12 @@ function toPhp(html, edits = []) {
 }
 
 // adapter/src/utils/routing.ts
-import { readdir, readFile } from "node:fs/promises";
-import path from "node:path";
-async function readRouteFiles(root, folder = "") {
-  const files = new Map([[folder, []]]);
-  const entries = await readdir(path.join(root, folder), { withFileTypes: true }).catch(() => []);
-  for (const entry of entries) {
-    const name = path.posix.join(folder, entry.name);
-    if (!entry.isDirectory())
-      files.get(folder).push(entry.name);
-    else
-      for (const [below, names] of await readRouteFiles(root, name))
-        files.set(below, names);
+import { readFile } from "node:fs/promises";
+import path2 from "node:path";
+async function readRouteFiles(root, read = directoryReader()) {
+  const files = new Map;
+  for (const [folder, entries] of await read(root)) {
+    files.set(folder, entries.filter((entry) => !entry.isDirectory()).map((entry) => entry.name));
   }
   return files;
 }
@@ -306,9 +357,46 @@ function foldersUp(routeId) {
   const parts = folderOf(routeId).split("/").filter(Boolean);
   return [...parts.keys(), parts.length].reverse().map((end) => parts.slice(0, end).join("/"));
 }
-function matchingRoutes(builder, address) {
-  const bare = address.replace(/\/$/, "");
-  return builder.routes.filter(({ pattern }) => pattern.test(bare || "/") || pattern.test(bare + "/"));
+
+class RouteIndex {
+  groups = {};
+  depth = 0;
+  add(id, value) {
+    let prefix = "";
+    let depth = 0;
+    for (const part of addressParts(id)) {
+      if (part.includes("[") || /[%?#]/.test(part))
+        break;
+      prefix += "/" + part.normalize();
+      depth++;
+    }
+    this.depth = Math.max(this.depth, depth);
+    (this.groups[prefix] ??= []).push(value);
+  }
+  *candidates(address) {
+    let prefix = "";
+    yield* this.groups[prefix] ?? [];
+    for (const part of address.split("/", this.depth + 1).slice(1)) {
+      if (!part)
+        break;
+      prefix += "/" + part;
+      yield* this.groups[prefix] ?? [];
+    }
+  }
+}
+function routeMatcher(routes) {
+  const index = new RouteIndex;
+  routes.forEach(({ id }, i) => index.add(id, i));
+  return (address) => {
+    const bare = address.replace(/\/$/, "");
+    const matches = [];
+    for (const i of index.candidates(bare)) {
+      const { pattern } = routes[i];
+      if (pattern.test(bare || "/") || pattern.test(bare + "/"))
+        matches.push(i);
+    }
+    return matches.sort((a, b) => a - b).map((i) => routes[i]);
+  };
 }
 function routeHasPage(route, files) {
   if (route.page && route.api)
@@ -357,9 +445,8 @@ function routeParts(id) {
     return { type, content, matched: content.includes("=") };
   }));
 }
-function compareRouteIds(idA, idB) {
-  const segmentsA = routeParts(idA);
-  const segmentsB = routeParts(idB);
+var routeOrder = (id) => ({ id, segments: routeParts(id) });
+function compareRoutes({ id: idA, segments: segmentsA }, { id: idB, segments: segmentsB }) {
   for (let i = 0;i < Math.max(segmentsA.length, segmentsB.length); i++) {
     const segmentA = segmentsA[i] ?? [NO_PART];
     const segmentB = segmentsB[i] ?? [NO_PART];
@@ -403,7 +490,7 @@ function compareRouteIds(idA, idB) {
         return a.type === "required" ? -1 : 1;
     }
   }
-  return idA < idB ? 1 : -1;
+  return idA === idB ? 0 : idA < idB ? 1 : -1;
 }
 function layoutPositions(files, routeId) {
   const positions = [];
@@ -436,7 +523,7 @@ async function readTrailingSlash(root, files, routeId) {
         const name = `+${kind}${suffix}${extension}`;
         if (!files.get(folder)?.includes(name))
           continue;
-        const source = await readFile(path.join(root, folder, name), "utf8");
+        const source = await readFile(path2.join(root, folder, name), "utf8");
         const option = /export\s+const\s+trailingSlash\b[^='"`]*=\s*['"`](never|always|ignore)['"`]/;
         const value = option.exec(source)?.[1];
         if (value)
@@ -450,18 +537,7 @@ async function readTrailingSlash(root, files, routeId) {
 // adapter/src/build/pages.ts
 import { createHash as createHash2 } from "node:crypto";
 import { readFile as readFile3, rm } from "node:fs/promises";
-import path4 from "node:path";
-
-// adapter/src/utils/fs.ts
-import { access } from "node:fs/promises";
-async function exists(p) {
-  try {
-    await access(p);
-    return true;
-  } catch {
-    return false;
-  }
-}
+import path5 from "node:path";
 
 // adapter/src/utils/paths.ts
 function toPhpIdentifier(s) {
@@ -595,7 +671,7 @@ $skScript = ob_get_clean();`,
 
 // adapter/src/build/server-files.ts
 import { readFile as readFile2 } from "node:fs/promises";
-import path2 from "node:path";
+import path3 from "node:path";
 
 // adapter/src/utils/php-handlers.ts
 var HTTP_METHODS = ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD"];
@@ -823,17 +899,17 @@ async function readServerFiles(root, files, mode) {
     conflicts: [],
     warnings: []
   };
-  const read = (rel) => readFile2(path2.join(root, rel), "utf8");
-  const all = [...files].flatMap(([folder, names]) => names.map((name) => ({ folder, name, rel: path2.posix.join("/", folder, name) })));
-  for (const { folder, name, rel } of all) {
-    const match = JS_FILE.exec(name);
-    if (!match || isDevProxy(await read(rel)))
-      continue;
-    found.js.set(`${folder}:${match[1] ?? "endpoint"}`, rel);
+  const read = (rel) => readFile2(path3.join(root, rel), "utf8");
+  const all = [...files].flatMap(([folder, names]) => names.map((name) => ({ folder, name, rel: path3.posix.join("/", folder, name) })));
+  const scripts = all.filter(({ name }) => JS_FILE.test(name));
+  const proxies = await mapFiles(scripts, async ({ rel }) => isDevProxy(await read(rel)));
+  for (const [i, { folder, name, rel }] of scripts.entries()) {
+    if (!proxies[i])
+      found.js.set(`${folder}:${JS_FILE.exec(name)[1] ?? "endpoint"}`, rel);
   }
   const forPages = [];
   const taken = new Set;
-  const functions = new Map;
+  const selected = new Map;
   for (const { folder, name, rel } of all) {
     if (!/^\+.*\.php$/.test(name))
       continue;
@@ -855,25 +931,17 @@ async function readServerFiles(root, files, mode) {
       forPages.push(rel);
       continue;
     }
-    const other = found.php.get(key);
+    const other = selected.get(key);
     if (other) {
       found.conflicts.push(`Multiple PHP modules for ${key}: ${other.rel}, ${rel}`);
       continue;
     }
-    const prefix = fnPrefixForServerFile(rel.replace(/\.server@\.php$/, "@.server.php"));
-    const { source, handlers, runs, helpers, ...calls } = readPhpHandlers(await read(rel), rel, kind, prefix);
-    functions.set(key, calls);
-    found.php.set(key, {
+    selected.set(key, {
       rel,
       folder,
       kind,
       resets: Boolean(match[2] || match[3]),
-      source,
-      copy: copyName(folder, kind, taken),
-      handlers,
-      runs,
-      helpers,
-      uses: {}
+      copy: copyName(folder, kind, taken)
     });
   }
   if (forPages.length) {
@@ -881,11 +949,19 @@ async function readServerFiles(root, files, mode) {
 - ${forPages.join(`
 - `)}`);
   }
-  for (const [key, file] of found.php) {
-    if (!file.handlers.load)
-      continue;
-    const isOpaque = functions.get(key).calls.some((name) => [...functions].some(([other, { declares }]) => other !== key && declares.includes(name)));
-    file.uses = isOpaque ? { url: 1, parent: 1 } : findUses(file.source, file.handlers.load);
+  const declarations = new Set;
+  const modules = await mapFiles([...selected], async ([key, file]) => {
+    const { rel, kind } = file;
+    const prefix = fnPrefixForServerFile(rel.replace(/\.server@\.php$/, "@.server.php"));
+    const { declares, calls, source, handlers, runs, helpers } = readPhpHandlers(await read(rel), rel, kind, prefix);
+    for (const name of declares)
+      declarations.add(name);
+    return { key, file: { ...file, source, handlers, runs, helpers }, calls };
+  });
+  for (const { key, file, calls } of modules) {
+    const { load } = file.handlers;
+    const uses = !load ? {} : calls.some((name) => declarations.has(name)) ? { url: 1, parent: 1 } : findUses(file.source, load);
+    found.php.set(key, { ...file, uses });
   }
   return found;
 }
@@ -910,12 +986,12 @@ function phpFilesOf(php, routeId) {
 
 // adapter/src/build/site.ts
 import { mkdir, writeFile } from "node:fs/promises";
-import path3 from "node:path";
+import path4 from "node:path";
 var depthOf = (folder) => folder.split("/").filter(Boolean).length;
 var phpRequire = (folder, file, once = true) => `require${once ? "_once" : ""} __DIR__ . ${phpValue("/" + "../".repeat(depthOf(folder)) + file)};`;
 async function writeOutput(site, file, text) {
-  const target = path3.join(site.out, file);
-  await mkdir(path3.dirname(target), { recursive: true });
+  const target = path4.join(site.out, file);
+  await mkdir(path4.dirname(target), { recursive: true });
   await writeFile(target, text, "utf8");
 }
 var isMoved = (site) => site.base !== site.builtBase;
@@ -924,6 +1000,8 @@ var isMoved = (site) => site.base !== site.builtBase;
 var warnedLayouts = new WeakMap;
 function planPage(site, id) {
   const files = phpFilesOf(site.php, id);
+  if (!files.length)
+    return { files, loads: [], comesFirst: false, positions: [] };
   const declared = new Map;
   for (const { rel, helpers } of files) {
     for (const name of helpers) {
@@ -961,7 +1039,7 @@ function planPage(site, id) {
   const comesFirst = loads.length > 0 || files.some(({ runs }) => runs);
   return { files, loads, comesFirst, positions };
 }
-var dataFile = (site, folder) => path4.join(site.out, folder, "__data.json");
+var dataFile = (site, folder) => path5.join(site.out, folder, "__data.json");
 var hasServerScript = (site, id) => foldersUp(id).some((folder) => (site.files.get(folder) ?? []).some((name) => (folder === folderOf(id) ? /^\+(?:page|layout)\.server\.[jt]s$/ : /^\+layout\.server\.[jt]s$/).test(name)));
 function clientAsks(site, id, { comesFirst }, hasOwnLoad) {
   if (!comesFirst)
@@ -1010,7 +1088,7 @@ var loadFiles = (folder, files, stop) => [
 ];
 async function writeEntry(site, folder, route, php) {
   const { endpoint } = route;
-  await writeOutput(site, path4.join(folder, endpoint ? "_page.php" : "index.php"), php);
+  await writeOutput(site, path5.join(folder, endpoint ? "_page.php" : "index.php"), php);
   if (endpoint)
     await writeEndpoint(site, folder, endpoint, true);
   site.entries.add(folder);
@@ -1037,7 +1115,7 @@ async function writeEndpoint(site, folder, file, hasPage = false) {
     "sk_endpoint_response($skEndpoint);",
     ""
   ];
-  await writeOutput(site, path4.join(folder, "index.php"), lines.join(`
+  await writeOutput(site, path5.join(folder, "index.php"), lines.join(`
 `));
   site.entries.add(folder);
 }
@@ -1065,7 +1143,7 @@ async function writeData(site, folder, id, page) {
 ${open}
 sk_data_response($skPage, ${answer.map(phpValue).join(", ")});
 `;
-  await writeOutput(site, path4.join(folder, "__data.php"), php);
+  await writeOutput(site, path5.join(folder, "__data.php"), php);
   await rm(file, { force: true });
   site.hasData = true;
 }
@@ -1107,7 +1185,7 @@ function fillPage(site, html, boot, folder, page) {
   return edits;
 }
 async function writeRenderedPage(site, { folder, file, slash }, route) {
-  const source = path4.join(site.out, file);
+  const source = path5.join(site.out, file);
   const html = await readFile3(source, "utf8");
   await rm(source);
   const boot = findBoot(html);
@@ -1175,12 +1253,12 @@ async function writeRedirect(site, folder, { status, location }) {
     `sk_mount(${phpValue(site.base)}, ${depthOf(folder)});`,
     `header('Location: ' . SK_BASE_PATH . ${phpValue(location.slice(site.builtBase.length))}, true, ${status});`
   ] : [`header(${phpValue("Location: " + location)}, true, ${status});`];
-  await writeOutput(site, path4.join(folder, "index.php"), `<?php
+  await writeOutput(site, path5.join(folder, "index.php"), `<?php
 ${lines.join(`
 `)}
 `);
-  for (const file of [`${folder}.html`, path4.join(folder, "index.html")]) {
-    await rm(path4.join(site.out, file), { force: true });
+  for (const file of [`${folder}.html`, path5.join(folder, "index.html")]) {
+    await rm(path5.join(site.out, file), { force: true });
   }
   site.entries.add(folder);
 }
@@ -1196,13 +1274,13 @@ var list = (items) => [...items].map((item) => `- ${item}`).join(`
 function findEndpoints(site) {
   const all = [...site.php.values()].filter(({ kind }) => kind === "endpoint");
   const idOf = ({ folder }) => "/" + folder;
-  const unreachable = all.filter((file) => hasMatcher(idOf(file)));
-  if (unreachable.length) {
-    site.problem(`Parameter matchers are JavaScript and cannot run in PHP, so these endpoints would never answer: ${unreachable.map(idOf).join(", ")}. Use a plain [parameter] and check its value in PHP.`);
+  const unreachable = new Set(all.filter((file) => hasMatcher(idOf(file))));
+  if (unreachable.size) {
+    site.problem(`Parameter matchers are JavaScript and cannot run in PHP, so these endpoints would never answer: ${[...unreachable].map(idOf).join(", ")}. Use a plain [parameter] and check its value in PHP.`);
   }
   const endpoints = new Map;
   for (const file of all) {
-    if (unreachable.includes(file))
+    if (unreachable.has(file))
       continue;
     const folder = folderOfRoute(idOf(file));
     const other = endpoints.get(folder);
@@ -1213,9 +1291,20 @@ function findEndpoints(site) {
   }
   return endpoints;
 }
+async function writeFolders(folders, independent, write) {
+  if (independent && folders.size > 1) {
+    const names = new Set([...folders.keys()].map((name) => path6.normalize(name).normalize().toUpperCase().replace(/[ .]+(?=[/\\]|$)/g, "")));
+    if (names.size === folders.size) {
+      await mapFiles([...folders], ([folder, value]) => write(folder, value));
+      return;
+    }
+  }
+  for (const [folder, value] of folders)
+    await write(folder, value);
+}
 async function readLeaves(builder) {
   const leaves = new Map;
-  const file = path5.join(builder.getServerDirectory?.() ?? "", "manifest-full.js");
+  const file = path6.join(builder.getServerDirectory?.() ?? "", "manifest-full.js");
   const manifest = await readFile4(file, "utf8").catch(() => "");
   const nodes = [...manifest.matchAll(/nodes\/(\d+)\.js/g)].map(([, node]) => Number(node));
   let id = "";
@@ -1230,19 +1319,21 @@ async function readLeaves(builder) {
 async function writeEntries(site, builder, js, hasFallback) {
   const { mode, files, php, entries } = site;
   const endpoints = findEndpoints(site);
+  const matchingRoutes = routeMatcher(builder.routes);
   const describe = (folder, id) => ({
     id,
     endpoint: endpoints.get(folder) ?? endpoints.get(folderOfRoute(id))
   });
-  const remove = (file) => rm2(path5.join(site.out, file), { force: true });
+  const remove = (file) => rm2(path6.join(site.out, file), { force: true });
   let leaves;
   async function routeOfPage(folder, file) {
-    const routes = matchingRoutes(builder, "/" + folder);
+    const routes = matchingRoutes("/" + folder);
     if (routes.length < 2 || !hasMatcher(routes[0].id))
       return routes[0];
-    leaves ??= await readLeaves(builder);
-    const boot = findBoot(await readFile4(path5.join(site.out, file), "utf8"));
-    const id = leaves.get(boot?.page?.nodeIds.at(-1) ?? -1);
+    leaves ??= readLeaves(builder);
+    const idsByLeaf = await leaves;
+    const boot = findBoot(await readFile4(path6.join(site.out, file), "utf8"));
+    const id = idsByLeaf.get(boot?.page?.nodeIds.at(-1) ?? -1);
     const route = routes.find((route2) => route2.id === id);
     const ids = routes.map((route2) => route2.id);
     const candidates = ids.slice(0, ids.findIndex((id2) => !hasMatcher(id2)) + 1 || undefined);
@@ -1262,14 +1353,14 @@ async function writeEntries(site, builder, js, hasFallback) {
     if (!other || !page.slash)
       pages.set(folder, page);
   }
-  for (const [folder, page] of pages) {
+  await writeFolders(pages, php.size === 0, async (folder, page) => {
     const route = await routeOfPage(folder, page.file);
     if (route && !routeHasPage(route, files)) {
       answered.add(folder);
-      continue;
+      return;
     }
     await writeRenderedPage(site, { folder, ...page }, describe(folder, route?.id ?? "/" + folder));
-  }
+  });
   async function writeDynamicPage(folder, route) {
     const slash = folder === "" || await readTrailingSlash(site.routesRoot, files, route.id) === "always";
     await writeShellPage(site, folder, describe(folder, route.id), { slash });
@@ -1278,7 +1369,7 @@ async function writeEntries(site, builder, js, hasFallback) {
     const folder = folderOfAddress(site, address);
     if (entries.has(folder))
       continue;
-    const route = matchingRoutes(builder, "/" + folder)[0];
+    const route = matchingRoutes("/" + folder)[0];
     const isPage = route && routeHasPage(route, files);
     const { endpoint } = describe(folder, route?.id ?? "/" + folder);
     const isOutdated = isPage ? phpFilesOf(php, route.id).some((file) => hasJsTwin(file, files)) : endpoint !== undefined;
@@ -1300,8 +1391,9 @@ async function writeEntries(site, builder, js, hasFallback) {
       continue;
     const folder = folderOfRoute(route.id);
     const isPage = routeHasPage(route, files);
-    const own = foldersUp(route.id)[0];
-    const scripts = isPage ? [`${own}:page`, ...foldersUp(route.id).map((above) => `${above}:layout`)] : [`${own}:endpoint`];
+    const folders = foldersUp(route.id);
+    const own = folders[0];
+    const scripts = isPage ? [`${own}:page`, ...folders.map((above) => `${above}:layout`)] : [`${own}:endpoint`];
     for (const key of scripts)
       if (js.has(key))
         needNode.add(js.get(key));
@@ -1315,16 +1407,16 @@ async function writeEntries(site, builder, js, hasFallback) {
       unanswered.push(route.id);
     }
   }
-  for (const [folder, file] of endpoints) {
+  await writeFolders(endpoints, true, async (folder, file) => {
     if (entries.has(folder))
-      continue;
+      return;
     if (answered.has(folder)) {
       site.warn(`${file.rel} does not run: SvelteKit rendered /${folder} at build time, and that answer stays.`);
       site.used.add(file);
     } else {
       await writeEndpoint(site, folder, file);
     }
-  }
+  });
   if (mode === "js-ssr") {
     if (!entries.has(""))
       await writeShellPage(site, "", { id: "/" });
@@ -1492,37 +1584,58 @@ ${precompress ? compressedHeaders : ""}`;
 }
 
 // adapter/src/build/manifest.ts
-function buildManifest(routeIds, phpEndpoints, entries) {
-  const ids = [...routeIds];
-  for (const id of phpEndpoints) {
-    if (ids.includes(id))
-      continue;
-    const at = ids.findIndex((other) => compareRouteIds(id, other) < 0);
-    ids.splice(at < 0 ? ids.length : at, 0, id);
+function withEndpoints(routeIds, phpEndpoints) {
+  if (!phpEndpoints.length)
+    return routeIds;
+  const known = new Set(routeIds);
+  const extra = [...new Set(phpEndpoints)].filter((id) => !known.has(id));
+  if (!extra.length)
+    return routeIds;
+  const routes = routeIds.map(routeOrder);
+  const endpoints = extra.map(routeOrder);
+  if (!routeIds.some((id) => id.includes("[...")) && !extra.some((id) => id.includes("[...")) && routes.every((route, i) => i === 0 || compareRoutes(routes[i - 1], route) <= 0)) {
+    return routes.concat(endpoints).sort(compareRoutes).map(({ id }) => id);
   }
-  const manifest = [];
-  const later = [];
-  for (const id of ids.reverse()) {
+  for (const endpoint of endpoints) {
+    const at = routes.findIndex((route) => compareRoutes(endpoint, route) < 0);
+    routes.splice(at < 0 ? routes.length : at, 0, endpoint);
+  }
+  return routes.map(({ id }) => id);
+}
+function buildManifest(routeIds, phpEndpoints, entries) {
+  const ids = withEndpoints(routeIds, phpEndpoints);
+  const rows = [];
+  const later = new RouteIndex;
+  const matchesLater = (address) => {
+    for (const pattern of later.candidates(address))
+      if (pattern.test(address))
+        return true;
+    return false;
+  };
+  for (let i = ids.length - 1;i >= 0; i--) {
+    const id = ids[i];
     const folder = addressParts(id).join("/");
-    const { source, phpRegex } = compilePhpRouteMatcher(id);
     const hasParameters = id.includes("[");
     if (entries.has(folder)) {
       if (!hasParameters)
         continue;
-      manifest.push([phpRegex, folder]);
-      later.push(new RegExp(source));
-    } else if (!hasMatcher(id) && later.length) {
-      if (hasParameters || later.some((pattern) => pattern.test("/" + folder))) {
-        manifest.push([phpRegex, null]);
+      const { source, phpRegex } = compilePhpRouteMatcher(id);
+      rows.push([id, phpRegex, folder]);
+      later.add(id, new RegExp(source));
+    } else if (rows.length && !hasMatcher(id)) {
+      if (hasParameters || matchesLater("/" + folder)) {
+        rows.push([id, compilePhpRouteMatcher(id).phpRegex, null]);
       }
     }
   }
-  return manifest.reverse();
+  const manifest = new RouteIndex;
+  rows.reverse().forEach(([id, pattern, folder], i) => manifest.add(id, [i, pattern, folder]));
+  return manifest;
 }
 
 // adapter/src/build/runtime.ts
 import { copyFile, mkdir as mkdir2, readFile as readFile5, writeFile as writeFile2 } from "node:fs/promises";
-import path6 from "node:path";
+import path7 from "node:path";
 import { fileURLToPath } from "node:url";
 async function runtimeFile(name) {
   for (const folder of ["./src/runtime/", "../runtime/"]) {
@@ -1559,9 +1672,9 @@ async function writeRuntime(site, builder, { manifest, fallback }) {
     ...kinds.has("endpoint") ? ["endpoint.php"] : [],
     ...site.mode === "js-ssr" ? ["proxy.php"] : []
   ];
-  await mkdir2(path6.join(site.out, "_runtime"), { recursive: true });
+  await mkdir2(path7.join(site.out, "_runtime"), { recursive: true });
   for (const file of files) {
-    await copyFile(await runtimeFile("php/" + file), path6.join(site.out, "_runtime", file));
+    await copyFile(await runtimeFile("php/" + file), path7.join(site.out, "_runtime", file));
   }
   const compat = await readFile5(await runtimeFile("php/compat.php"), "utf8");
   const origins = `const SK_ORIGINS = ${phpValue(site.origins)};`;
@@ -1571,9 +1684,12 @@ async function writeRuntime(site, builder, { manifest, fallback }) {
   const template = hasTemplate ? await readFile5(errorTemplate, "utf8") : ERROR_TEMPLATE;
   await writeOutput(site, "_runtime/error.html", template);
   await writeOutput(site, "_runtime/route-manifest.php", `<?php
-return [
-${manifest.map((entry) => `	${phpValue(entry)},
-`).join("")}];
+return [${manifest.depth}, [
+${Object.entries(manifest.groups).map(([prefix, entries]) => {
+    const group = entries.length === 1 ? JSON.stringify(entries) : entries;
+    return `	${phpValue(prefix)} => ${phpValue(group)},
+`;
+  }).join("")}]];
 `);
   const app = {
     base: site.base,
@@ -1589,17 +1705,16 @@ if ($skFile !== null) require $skFile;
   await writeOutput(site, "router.php", router);
 }
 async function writeProtectedFiles(site) {
-  const folder = path6.join(site.out, "_protected");
+  const folder = path7.join(site.out, "_protected");
   await mkdir2(folder, { recursive: true });
-  await writeFile2(path6.join(folder, ".htaccess"), `Require all denied
+  await writeFile2(path7.join(folder, ".htaccess"), `Require all denied
 `);
-  for (const file of site.used)
-    await writeFile2(path6.join(folder, file.copy), file.source);
+  await mapFiles([...site.used], (file) => writeFile2(path7.join(folder, file.copy), file.source));
 }
 
 // adapter/src/build/sidecar.ts
 import { readFile as readFile6, writeFile as writeFile3 } from "node:fs/promises";
-import path7 from "node:path";
+import path8 from "node:path";
 var SIDECAR_MARKER = ".sveltekit-php-server";
 async function nodeHandler({ base, origin }, hasInstance) {
   const server = hasInstance ? "import { server } from './instance.js';" : `import { Server } from './index.js';
@@ -1616,18 +1731,18 @@ const server = new Server(manifest);`;
 }
 async function writeSidecar(builder, dir, paths) {
   builder.mkdirp(dir);
-  await writeFile3(path7.join(dir, SIDECAR_MARKER), `sveltekit-php private server output
+  await writeFile3(path8.join(dir, SIDECAR_MARKER), `sveltekit-php private server output
 `);
   builder.writeServer(dir);
   const hasInstance = typeof builder.generateServerInstance === "function";
   if (hasInstance) {
-    builder.generateServerInstance(path7.join(dir, "instance.js"), { serverDirectory: dir });
+    builder.generateServerInstance(path8.join(dir, "instance.js"), { serverDirectory: dir });
   } else {
     const manifest = builder.generateManifest({ relativePath: "." });
-    await writeFile3(path7.join(dir, "manifest.js"), `export const manifest = ${manifest};
+    await writeFile3(path8.join(dir, "manifest.js"), `export const manifest = ${manifest};
 `);
   }
-  const entrypoint = path7.join(dir, "handler.mjs");
+  const entrypoint = path8.join(dir, "handler.mjs");
   await writeFile3(entrypoint, await nodeHandler(paths, hasInstance));
   if (!builder.hasServerInstrumentationFile?.())
     return;
@@ -1640,29 +1755,38 @@ async function writeSidecar(builder, dir, paths) {
   });
   builder.instrument({
     entrypoint,
-    instrumentation: path7.join(dir, "instrumentation.server.js"),
-    start: path7.join(dir, "handler-start.mjs"),
+    instrumentation: path8.join(dir, "instrumentation.server.js"),
+    start: path8.join(dir, "handler-start.mjs"),
     ...initializer ? { initializer } : {},
     module: { exports: [] }
   });
 }
 
 // adapter/src/build/vite.ts
-import path8 from "node:path";
+import path9 from "node:path";
 var DONE = Symbol.for("sveltekit-php.client");
 var shared = globalThis;
 var clientKnowsPhp = () => shared[DONE] === true;
 var ROUTES = /\/generated\/(?:build\/)?client-optimized\/app\.js$/;
 var CLIENT = /\/kit\/src\/runtime\/client\/client\.js$/;
 function describeLoads(files, php) {
-  const pages = [...files].filter(([, names]) => names.some((name) => /^\+page(?:@[^.]*)?\.(?!.*php$)/.test(name))).map(([folder]) => "/" + folder).sort(compareRouteIds);
-  const positionOf = (layout, id) => layoutPositions(files, id).findIndex(({ folder, empty }) => folder === layout && !empty);
-  const leaves = pages.filter((id) => phpFilesOf(php, id).some(({ kind, folder, handlers, runs }) => runs || handlers.load && (kind === "page" || positionOf(folder, id) < 0)));
-  const layouts = [...php.values()].flatMap(({ kind, folder, handlers }) => {
-    if (kind !== "layout" || !handlers.load)
-      return [];
-    const id = pages.find((id2) => positionOf(folder, id2) >= 0);
-    return id === undefined ? [] : [[id, positionOf(folder, id)]];
+  const active = [...php.values()].filter(({ kind, handlers, runs }) => kind !== "endpoint" && (handlers.load || runs));
+  if (!active.length)
+    return "";
+  const pages = [...files].filter(([, names]) => names.some((name) => /^\+page(?:@[^.]*)?\.(?!.*php$)/.test(name))).map(([folder]) => routeOrder("/" + folder)).sort(compareRoutes).map(({ id }) => id);
+  const loaded = active.filter(({ kind, handlers }) => kind === "layout" && handlers.load);
+  const first = new Map;
+  const leaves = pages.filter((id) => {
+    const positions = loaded.length ? layoutPositions(files, id) : [];
+    positions.forEach(({ folder, empty }, i) => {
+      if (!empty && !first.has(folder))
+        first.set(folder, [id, i]);
+    });
+    return phpFilesOf(php, id).some(({ kind, folder, handlers, runs }) => runs || handlers.load && (kind === "page" || !positions.some((p) => !p.empty && p.folder === folder)));
+  });
+  const layouts = loaded.flatMap(({ folder }) => {
+    const example = first.get(folder);
+    return example ? [example] : [];
   });
   if (leaves.length + layouts.length === 0)
     return "";
@@ -1687,12 +1811,12 @@ function phpLoads({ routes = "src/routes" } = {}) {
     apply: "build",
     enforce: "pre",
     async buildStart() {
-      const root = path8.resolve(routes);
+      const root = path9.resolve(routes);
       const files = await readRouteFiles(root);
       const { php } = await readServerFiles(root, files, "php-static");
       loads = describeLoads(files, php);
       for (const { rel } of php.values())
-        this.addWatchFile(path8.join(root, rel));
+        this.addWatchFile(path9.join(root, rel));
     },
     transform(code, id) {
       const file = id.split("?")[0].replaceAll("\\", "/");
@@ -1720,7 +1844,7 @@ function normalizeBuilder(input) {
 }
 
 // adapter/src/utils/guards.ts
-import path9 from "node:path";
+import path10 from "node:path";
 import os from "node:os";
 import { readdir as readdir2, stat, readFile as readFile7 } from "node:fs/promises";
 var DEFAULT_BUILD_IDENTITY_EXTENSIONS = [".php", ".html", ".json"];
@@ -1729,48 +1853,36 @@ var RESERVED_PART = /^(?:_protected|_page\.php|index\.php|__data(?:\.\w+)?|\..*|
 var REMOTE_FUNCTIONS_ALPHA_POLICY_MARKER = "remote-functions-alpha-policy";
 var REMOTE_FUNCTIONS_UNSUPPORTED_MESSAGE = "sveltekit-php: SvelteKit remote functions are not supported by the PHP runtime. Remote functions generate server HTTP endpoints that are not mapped through the PHP router. Disable kit.experimental.remoteFunctions and remove .remote.* files, or use a Node/edge adapter until remote-functions-alpha-policy has fixture proof.";
 var REMOTE_FUNCTION_FILE_RE = /\.remote(?:\.svelte)?\.(?:js|ts|mjs|mts|cjs|cts)$/i;
-var pathKey = (value) => process.platform === "win32" ? path9.resolve(value).toLowerCase() : path9.resolve(value);
+var pathKey = (value) => process.platform === "win32" ? path10.resolve(value).toLowerCase() : path10.resolve(value);
 function isInside(parent, child) {
-  const rel = path9.relative(pathKey(parent), pathKey(child));
-  return rel !== "" && !rel.startsWith("..") && !path9.isAbsolute(rel);
+  const rel = path10.relative(pathKey(parent), pathKey(child));
+  return rel !== "" && !rel.startsWith("..") && !path10.isAbsolute(rel);
 }
 function isInsideOrSame(parent, child) {
   return pathKey(parent) === pathKey(child) || isInside(parent, child);
 }
-async function collectRemoteFunctionFiles(root) {
+var ignoredDirectories = new Set(["node_modules", ".git", ".svelte-kit", "build"]);
+async function collectRemoteFunctionFiles(root, read = directoryReader()) {
   const files = [];
-  const visit = async (dir) => {
-    let entries;
-    try {
-      entries = await readdir2(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
+  for (const [folder, entries] of await read(root, ignoredDirectories)) {
     for (const entry of entries) {
-      const abs = path9.join(dir, entry.name);
-      if (entry.isDirectory()) {
-        if (entry.name === "node_modules" || entry.name === ".git" || entry.name === ".svelte-kit" || entry.name === "build") {
-          continue;
-        }
-        await visit(abs);
-      } else if (entry.isFile() && REMOTE_FUNCTION_FILE_RE.test(entry.name)) {
-        files.push(abs);
+      if (entry.isFile() && REMOTE_FUNCTION_FILE_RE.test(entry.name)) {
+        files.push(path10.join(root, folder, entry.name));
       }
     }
-  };
-  await visit(root);
+  }
   return files;
 }
-async function assertRemoteFunctionsUnsupported(builder) {
+async function assertRemoteFunctionsUnsupported(builder, read = directoryReader()) {
   const kit = builder.config.kit;
   const remoteFunctionsEnabled = kit.experimental?.remoteFunctions === true;
-  const cwd = path9.resolve(process.cwd());
+  const cwd = path10.resolve(process.cwd());
   const roots = Array.from(new Set([
-    path9.join(cwd, "src"),
-    kit.files?.routes ? path9.resolve(kit.files.routes) : "",
-    kit.files?.lib ? path9.resolve(kit.files.lib) : ""
+    path10.join(cwd, "src"),
+    kit.files?.routes ? path10.resolve(kit.files.routes) : "",
+    kit.files?.lib ? path10.resolve(kit.files.lib) : ""
   ].filter(Boolean)));
-  const remoteFiles = (await Promise.all(roots.map((root) => collectRemoteFunctionFiles(root)))).flat().map((file) => path9.relative(cwd, file).replaceAll(path9.sep, "/")).sort();
+  const remoteFiles = (await Promise.all(roots.map((root) => collectRemoteFunctionFiles(root, read)))).flat().map((file) => path10.relative(cwd, file).replaceAll(path10.sep, "/")).sort();
   const uniqueRemoteFiles = Array.from(new Set(remoteFiles));
   if (!remoteFunctionsEnabled && uniqueRemoteFiles.length === 0)
     return;
@@ -1813,10 +1925,10 @@ function normalizeSafeExternalRoots(value) {
   try {
     const parsed = JSON.parse(trimmed);
     if (Array.isArray(parsed)) {
-      return parsed.filter((item) => typeof item === "string").map((item) => item.trim()).filter(Boolean).map((item) => path9.resolve(item));
+      return parsed.filter((item) => typeof item === "string").map((item) => item.trim()).filter(Boolean).map((item) => path10.resolve(item));
     }
   } catch {}
-  return trimmed.split(";").map((item) => item.trim()).filter(Boolean).map((item) => path9.resolve(item));
+  return trimmed.split(";").map((item) => item.trim()).filter(Boolean).map((item) => path10.resolve(item));
 }
 function resolveBuildIdentityContract(buildIdentity) {
   if (buildIdentity === false)
@@ -1849,12 +1961,12 @@ async function verifyBuildIdentityContract(outDir, contract, builder) {
       return;
     }
     for (const entry of entries) {
-      const file = path9.join(dir, entry);
+      const file = path10.join(dir, entry);
       try {
         const info = await stat(file);
         if (info.isDirectory()) {
           await collectTextFiles(file);
-        } else if (info.isFile() && extensions.has(path9.extname(file).toLowerCase())) {
+        } else if (info.isFile() && extensions.has(path10.extname(file).toLowerCase())) {
           textFiles.push(file);
         }
       } catch {}
@@ -1864,7 +1976,7 @@ async function verifyBuildIdentityContract(outDir, contract, builder) {
   let corpus = "";
   for (const file of textFiles) {
     corpus += `
-/* ${path9.relative(outDir, file)} */
+/* ${path10.relative(outDir, file)} */
 `;
     corpus += await readFile7(file, "utf8");
   }
@@ -1907,10 +2019,10 @@ function validateReservedRouteIds(routes, strict, builder) {
   builder.log.warn(message);
 }
 function assertSafeBuildTarget(target, label, sources) {
-  const resolved = path9.resolve(target);
-  const cwd = path9.resolve(process.cwd());
-  const home = path9.resolve(os.homedir());
-  const temp = path9.resolve(os.tmpdir());
+  const resolved = path10.resolve(target);
+  const cwd = path10.resolve(process.cwd());
+  const home = path10.resolve(os.homedir());
+  const temp = path10.resolve(os.tmpdir());
   const kept = [
     "src",
     "static",
@@ -1921,7 +2033,7 @@ function assertSafeBuildTarget(target, label, sources) {
     "tests",
     ...sources
   ];
-  const isKept = (folder) => [path9.parse(folder).root, cwd, home].map(pathKey).includes(pathKey(folder)) || kept.some((source) => isInsideOrSame(source, folder));
+  const isKept = (folder) => [path10.parse(folder).root, cwd, home].map(pathKey).includes(pathKey(folder)) || kept.some((source) => isInsideOrSame(source, folder));
   if (isKept(resolved) || [cwd, ...kept].some((folder) => isInside(resolved, folder))) {
     throw new Error(`Unsafe build target for ${label}: ${resolved}`);
   }
@@ -1933,7 +2045,7 @@ function assertSafeBuildTarget(target, label, sources) {
   }
   const denied = [
     ...process.platform === "win32" ? [process.env.SystemRoot || "C:\\Windows"] : ["/etc", "/usr", "/var", "/opt", "/boot", "/dev", "/proc", "/sys"],
-    ...["Documents", "Downloads", "Desktop", "OneDrive"].map((name) => path9.join(home, name))
+    ...["Documents", "Downloads", "Desktop", "OneDrive"].map((name) => path10.join(home, name))
   ];
   const isDenied = (own) => denied.some((folder) => isInsideOrSame(folder, resolved) && (own === undefined || !isInsideOrSame(folder, own)));
   if (pathKey(resolved) === pathKey(temp)) {
@@ -1950,7 +2062,7 @@ function assertSafeBuildTarget(target, label, sources) {
 }
 
 // adapter/src/utils/options.ts
-import path10 from "node:path";
+import path11 from "node:path";
 var CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/;
 var VALID_MODES = ["php-static", "js-ssr"];
 var VALID_BASE_MODES = ["fixed", "auto"];
@@ -2018,11 +2130,11 @@ function normalizeFallbackOption(value) {
     throw new Error("sveltekit-php: fallback must not have leading or trailing whitespace.");
   }
   assertNoControlCharacters(value, "fallback");
-  if (value.includes("\\") || value.includes("?") || value.includes("#") || path10.posix.isAbsolute(value) || path10.win32.isAbsolute(value) || /^[a-zA-Z][a-zA-Z\d+.-]*:/.test(value)) {
+  if (value.includes("\\") || value.includes("?") || value.includes("#") || path11.posix.isAbsolute(value) || path11.win32.isAbsolute(value) || /^[a-zA-Z][a-zA-Z\d+.-]*:/.test(value)) {
     throw new Error("sveltekit-php: fallback must be a relative URL path without a scheme, drive, query, fragment, or backslash.");
   }
   const decoded = decodeForValidation(value, "fallback");
-  if (decoded.includes("\\") || decoded.includes("?") || decoded.includes("#") || decoded.split("/").length !== value.split("/").length || path10.posix.isAbsolute(decoded) || path10.win32.isAbsolute(decoded)) {
+  if (decoded.includes("\\") || decoded.includes("?") || decoded.includes("#") || decoded.split("/").length !== value.split("/").length || path11.posix.isAbsolute(decoded) || path11.win32.isAbsolute(decoded)) {
     throw new Error("sveltekit-php: fallback must not contain encoded separators or reserved characters.");
   }
   const segments = decoded.split("/");
@@ -2032,10 +2144,10 @@ function normalizeFallbackOption(value) {
   return value;
 }
 function resolveContainedOutputPath(root, relativePath, label) {
-  const resolvedRoot = path10.resolve(root);
-  const resolvedTarget = path10.resolve(resolvedRoot, relativePath);
-  const relative = path10.relative(resolvedRoot, resolvedTarget);
-  if (relative === ".." || relative.startsWith(`..${path10.sep}`) || path10.isAbsolute(relative)) {
+  const resolvedRoot = path11.resolve(root);
+  const resolvedTarget = path11.resolve(resolvedRoot, relativePath);
+  const relative = path11.relative(resolvedRoot, resolvedTarget);
+  if (relative === ".." || relative.startsWith(`..${path11.sep}`) || path11.isAbsolute(relative)) {
     throw new Error(`sveltekit-php: ${label} escaped its output root.`);
   }
   return resolvedTarget;
@@ -2126,9 +2238,10 @@ function sveltekitPhpAdapter(options = {}) {
       if (removed.length) {
         warn(`These adapter options had their last use in version 1 and do nothing now: ${removed.join(", ")}.`);
       }
-      await assertRemoteFunctionsUnsupported(builder);
-      const routesRoot = path11.resolve(kit.files.routes);
-      const files = await readRouteFiles(routesRoot);
+      const read = directoryReader();
+      await assertRemoteFunctionsUnsupported(builder, read);
+      const routesRoot = path12.resolve(kit.files.routes);
+      const files = await readRouteFiles(routesRoot, read);
       const server = await readServerFiles(routesRoot, files, mode);
       for (const { php, js } of server.replaced) {
         const [used, unused] = mode === "js-ssr" ? [js, php] : [php, js];
@@ -2143,8 +2256,8 @@ function sveltekitPhpAdapter(options = {}) {
       const phpEndpoints = [...server.php.values()].filter(({ kind }) => kind === "endpoint");
       const phpEndpointIds = phpEndpoints.map(({ folder }) => "/" + folder);
       validateReservedRouteIds([...builder.routes, ...phpEndpointIds.map((id) => ({ id }))], strict, builder);
-      const outDir = path11.resolve(out);
-      const assetsDir = /^[a-z][a-z\d+.-]*:\/\//i.test(assets) ? outDir : path11.resolve(assets);
+      const outDir = path12.resolve(out);
+      const assetsDir = /^[a-z][a-z\d+.-]*:\/\//i.test(assets) ? outDir : path12.resolve(assets);
       const sidecarDir = mode === "js-ssr" ? `${outDir}-server` : null;
       const { routes, assets: staticFiles = "static", lib = "src/lib" } = kit.files;
       await prepareTargets(outDir, assetsDir, sidecarDir, [routes, staticFiles, lib]);
@@ -2201,7 +2314,7 @@ function sveltekitPhpAdapter(options = {}) {
         fallback: fallback && isMoved(site) ? "_runtime/shell.php" : fallback || null
       });
       await writeProtectedFiles(site);
-      const own = await readFile8(path11.join(assetsDir, ".htaccess"), "utf8").catch(() => "");
+      const own = await readFile8(path12.join(assetsDir, ".htaccess"), "utf8").catch(() => "");
       if (own)
         log.minor("Adding the rules for Apache from .htaccess in the static files");
       const { appDir, hasData } = site;
@@ -2253,8 +2366,8 @@ async function prepareTargets(outDir, assetsDir, sidecarDir, sources) {
 async function writeShell(site, builder, fallback) {
   if (fallback === false && !site.needsShell)
     return;
-  const temporary = path11.join(site.out, "_runtime", "shell.html");
-  builder.mkdirp(path11.dirname(temporary));
+  const temporary = path12.join(site.out, "_runtime", "shell.html");
+  builder.mkdirp(path12.dirname(temporary));
   await builder.generateFallback(temporary);
   const html = await readFile8(temporary, "utf8");
   await rm3(temporary);

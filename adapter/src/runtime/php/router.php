@@ -64,14 +64,18 @@ function sk_decode_fully(string $path): string {
 }
 
 /**
- * The public file at an encoded path, or null. The result of `realpath` is checked as well, so
+ * The public file at an encoded path under the canonical root, or null. Check `realpath` too, so
  * links, letter case and the other names a file system knows for a file make no difference.
  */
-function sk_find_file(string $root, string $path): ?string {
+function sk_find_file(string $root, string $path, ?bool &$exists = null): ?string {
+	$exists = false;
 	// An encoded slash is part of a name, and no file has one in its name.
-	if (preg_match('/%(?:2f|5c)/i', $path)) return null;
-	$root = rtrim((string)realpath($root), '/\\');
-	$file = realpath($root . rawurldecode($path));
+	if (str_contains($path, '%')) {
+		if (preg_match('/%(?:2f|5c)/i', $path)) return null;
+		$path = rawurldecode($path);
+	}
+	$file = realpath($root . $path);
+	$exists = $file !== false;
 	if ($file === false || !is_file($file) || !str_starts_with($file, $root . DIRECTORY_SEPARATOR)) return null;
 	return sk_is_private_path(substr($file, strlen($root) + 1)) ? null : $file;
 }
@@ -103,24 +107,63 @@ function sk_not_found(): never {
 }
 
 /**
+ * Only patterns under a literal prefix of the address can match. For /api/items/42, check the
+ * groups at "", "/api", "/api/items" and so on. The earliest match in Kit's order wins, even
+ * when it has no PHP file or a shorter prefix. Each group is already in that order.
+ */
+function sk_match_route(string $address): ?string {
+	[$depth, $groups] = require __DIR__ . '/route-manifest.php';
+	if (!$groups) return null;
+	$path = sk_decode_pathname($address);
+	$prefix = '';
+	$first = PHP_INT_MAX;
+	$page = null;
+	// The path starts with a slash. Keep one extra part so the last folder is never cut short.
+	foreach (explode('/', $path, $depth + 2) as $i => $part) {
+		if ($i > $depth) break;
+		if ($i) $prefix .= '/' . $part;
+		$group = $groups[$prefix] ?? null;
+		if ($group === null) continue;
+		// Only single-route groups are packed. Larger groups can stop at the first match
+		// without decoding any of the later routes.
+		if (is_string($group)) $group = json_decode($group, true, 512, JSON_THROW_ON_ERROR);
+		foreach ($group as [$order, $pattern, $folder]) {
+			if ($order >= $first) break;
+			if (!preg_match($pattern, $path)) continue;
+			$first = $order;
+			$page = $folder;
+			break;
+		}
+	}
+	return $page;
+}
+
+/**
  * Answer a request. Returns the PHP file that does, for the caller to run, or null when the answer
  * has been sent. `$app` has the base path the app was built for (null when it follows from the
  * folder the app is in), the name of the folder with its assets, the page for unknown addresses,
  * and whether a Node server answers what has no file.
  */
 function sk_route(array $app): ?string {
-	$root = dirname(__DIR__);
+	// Resolve the root once. A single request may try several public files before matching a route.
+	$root = realpath(dirname(__DIR__));
+	if ($root === false) sk_abort(404, '404 Not Found');
+	$root = rtrim($root, '/\\');
 	// The built-in server names the requested address as the running file.
 	sk_mount($app['base'] ?? (PHP_SAPI === 'cli-server' ? '' : null));
 
 	[$path, $query] = sk_request_target();
 	$path = preg_replace('~/{2,}~', '/', $path);
-	if (preg_match('~[\x00-\x1f\x7f]|(?:^|/)\.\.?(?:/|$)~', sk_decode_fully($path))) sk_abort(400, 'Bad Request');
+	$decoded = sk_decode_fully($path);
+	if (preg_match('~[\x00-\x1f\x7f]|(?:^|/)\.\.?(?:/|$)~', $decoded)) sk_abort(400, 'Bad Request');
 
 	$isInside = SK_BASE_PATH === '' || $path === SK_BASE_PATH || str_starts_with($path, SK_BASE_PATH . '/');
-	if ($isInside) $path = substr($path, strlen(SK_BASE_PATH)) ?: '/';
-	if (sk_is_private_path(sk_decode_fully($path))) sk_abort(403, 'Access Denied');
-	$file = sk_find_file($root, $path);
+	if ($isInside && SK_BASE_PATH !== '') {
+		$path = substr($path, strlen(SK_BASE_PATH)) ?: '/';
+		$decoded = sk_decode_fully($path);
+	}
+	if (sk_is_private_path($decoded)) sk_abort(403, 'Access Denied');
+	$file = sk_find_file($root, $path, $exists);
 	if (!$isInside) {
 		if ($path === '/') {
 			sk_route_redirect('/', $query, 308);
@@ -136,12 +179,13 @@ function sk_route(array $app): ?string {
 	$address = $isData ? (substr($path, 0, -strlen('/__data.json')) ?: '/') : $path;
 	$entry = $isData ? '__data.php' : 'index.php';
 	$folder = rtrim($address, '/');
-	$file = sk_find_file($root, $folder . '/' . $entry);
+	// A missing path has no index files. A missing __data.json may still have a PHP handler.
+	$file = $isData || $exists ? sk_find_file($root, $folder . '/' . $entry) : null;
 	if ($file !== null) return sk_answer_with($file);
 
 	$hasSlash = str_ends_with($address, '/');
 	if (!$isData) {
-		$file = sk_find_file($root, $folder . '/index.html');
+		$file = $exists ? sk_find_file($root, $folder . '/index.html') : null;
 		if ($file !== null) {
 			if ($hasSlash) return sk_answer_with($file);
 			// The page's relative links count on the slash.
@@ -161,12 +205,10 @@ function sk_route(array $app): ?string {
 	$isAsset = str_starts_with($path, '/' . $app['assets'] . '/');
 	// A page that exists and has no data here must not get the data of a route with a parameter.
 	$isSettled = $isAsset || ($isData && sk_find_file($root, $folder . '/index.php') !== null);
-	foreach ($isSettled ? [] : require __DIR__ . '/route-manifest.php' as [$pattern, $page]) {
-		if (!preg_match($pattern, sk_decode_pathname($address))) continue;
-		// The first match decides. One without a folder is a route that PHP has no part in.
+	$page = $isSettled ? null : sk_match_route($address);
+	if ($page !== null) {
 		$file = $root . '/' . $page . '/' . $entry;
-		if ($page !== null && is_file($file)) return sk_answer_with($file);
-		break;
+		if (is_file($file)) return sk_answer_with($file);
 	}
 
 	if ($app['proxy']) {

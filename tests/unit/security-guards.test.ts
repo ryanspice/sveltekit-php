@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,6 +11,9 @@ import {
 	validateReservedRouteIds
 } from '../../adapter/src/utils/guards.ts';
 import type { Builder, Route } from '../../adapter/src/types.js';
+import { directoryReader, mapFiles } from '../../adapter/src/utils/fs.ts';
+import { readRouteFiles } from '../../adapter/src/utils/routing.ts';
+import { fixture } from '../helpers/runtime-security.ts';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -121,6 +125,36 @@ describe('validateReservedRouteIds', () => {
 });
 
 describe('assertRemoteFunctionsUnsupported', () => {
+	it('checks overlapping roots once per build and keeps the route scan independent of exclusions', async () => {
+		const { root } = fixture();
+		const routes = path.join(root, 'custom');
+		const lib = path.join(routes, 'deep');
+		mkdirSync(lib, { recursive: true });
+		mkdirSync(path.join(routes, 'build'));
+		writeFileSync(path.join(routes, 'build', 'ignore.remote.ts'), '');
+		writeFileSync(path.join(lib, '+page.svelte'), '');
+		const builder = fakeBuilder([], { files: { routes, lib } });
+		const read = directoryReader();
+		await expect(assertRemoteFunctionsUnsupported(builder, read)).resolves.toBeUndefined();
+		const files = await readRouteFiles(routes, read);
+		expect(files.get('build')).toEqual(['ignore.remote.ts']);
+		expect(files.get('deep')).toEqual(['+page.svelte']);
+
+		writeFileSync(path.join(lib, 'new.remote.ts'), '');
+		await expect(assertRemoteFunctionsUnsupported(builder)).rejects.toThrow(/new\.remote\.ts/);
+	});
+
+	it('finishes outstanding file work before reporting the first failure in input order', async () => {
+		const finished: number[] = [];
+		const work = mapFiles([1, 2, 3], async (item) => {
+			if (item !== 2) await Promise.resolve();
+			finished.push(item);
+			if (item < 3) throw new Error('failure ' + item);
+		});
+		await expect(work).rejects.toThrow('failure 1');
+		expect(finished).toEqual([2, 1, 3]);
+	});
+
 	it('passes when remote functions are disabled and no .remote files exist', async () => {
 		await expect(assertRemoteFunctionsUnsupported(fakeBuilder())).resolves.toBeUndefined();
 	});

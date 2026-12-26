@@ -655,28 +655,33 @@ async function verifyCiWorkflow() {
 	);
 	const requiredMarkers = [
 		'name: Manual Alpha Gate',
+		'pnpm/action-setup@v4',
+		'pnpm install --frozen-lockfile',
 		'workflow_dispatch:',
-		'bun run alpha:gate',
-		'bun run alpha:gate:hosted',
+		'pnpm run alpha:gate',
+		'pnpm run alpha:gate:hosted',
 		'ALPHA_SMOKE_BASE_URL',
 		'shivammathur/setup-php@v2',
-		'bunx playwright install --with-deps',
+		'pnpm exec playwright install --with-deps',
 		'.ai/evidence/alpha/reports/',
 		'include-hidden-files: true'
 	];
 	const requiredCiMarkers = [
 		'name: CI',
-		'bun run build:adapter',
-		'bun run verify:artifacts -- --strict',
-		'bun run check:runtime',
-		'bun run lint',
-		'bun run check',
-		'bun run test:kit-compatibility',
-		'bun run verify:release-prep',
-		'bun run test:unit',
-		'bun run verify:build',
-		'bun run verify:servers',
-		'bun run test:e2e',
+		'pnpm/action-setup@v4',
+		'pnpm install --frozen-lockfile',
+		'pnpm exec playwright install --with-deps',
+		'pnpm run build:adapter',
+		'pnpm run verify:artifacts --strict',
+		'pnpm run check:runtime',
+		'pnpm run lint',
+		'pnpm run check',
+		'pnpm run test:kit-compatibility',
+		'pnpm run verify:release-prep',
+		'pnpm run test:unit',
+		'pnpm run verify:build',
+		'pnpm run verify:servers',
+		'pnpm run test:e2e',
 		'git diff --exit-code -- adapter/index.js adapter/declarations'
 	];
 	const missingMarkers = [

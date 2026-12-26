@@ -6,13 +6,15 @@ to select checks and [OPERATIONS.md](OPERATIONS.md) for setup and known gaps.
 
 ## Prerequisites
 
-The checkout uses Bun, Node.js >=22.17 and a patched PHP branch accepted by `check:runtime` on PATH. Install locked dependencies with
-`bun install --frozen-lockfile`; it downloads packages and runs `prepare`. Browser checks also
-need Playwright browser binaries (`bunx playwright install`; CI adds `--with-deps`). npm is
-needed for registry/package smoke commands. PowerShell is needed only for the runtime-path helper.
+Use pnpm 11.21.0, Node.js >=22.17 and a PHP branch accepted by `check:runtime` on PATH.
+`pnpm install --frozen-lockfile` links dependencies and the pinned Bun 1.2.23 runtime from the shared
+store and runs `prepare`. Browser checks need Playwright browser binaries (`pnpm exec playwright install`,
+with `--with-deps` in CI). npm is needed for registry/package smoke commands. PowerShell is needed
+only for the runtime-path helper.
 
-All names in the tables are `bun run <name>` unless a full command is shown. A check can create
-temporary files or contact a registry even if it does not change tracked source.
+All names in the tables are `pnpm run <name>` unless a full command is shown. A check can create
+temporary files or contact a registry even if it does not change tracked source. Consumer tests
+use isolated pnpm workspaces with the same shared store setting. npm handles packing and registry queries.
 
 ## Development and builds
 
@@ -27,7 +29,7 @@ temporary files or contact a registry even if it does not change tracked source.
 | `preview`                                 | Vite CLI; existing build                                                 | Vite preview only; does not establish PHP host behavior.                                                                                                                                                           |
 | `serve:php`                               | [serve-build.mjs](scripts/serve-build.mjs); existing `build/`            | Serves `build/` at `127.0.0.1:8080` with PHP's server, in `js-ssr` mode together with Node; stays running.                                                                                                         |
 | `build:e2e`                               | [build-e2e.mjs](scripts/build-e2e.mjs)                                   | Builds the adapter and the five builds of the demo in [e2e-builds.mjs](scripts/utils/e2e-builds.mjs); deletes/recreates `build-e2e-*`, writes `.svelte-kit-*`. `--mode=php-static` or `--mode=js-ssr` limits them. |
-| `serve:e2e`                               | The same script; a build of `build:e2e`                                  | Serves one of them to look at it: `bun run serve:e2e build-e2e-js-ssr-root 8080`. Does not build.                                                                                                                  |
+| `serve:e2e`                               | The same script; a build of `build:e2e`                                  | Serves one of them to look at it: `pnpm run serve:e2e build-e2e-js-ssr-root 8080`. Does not build.                                                                                                                 |
 
 ## Local checks
 

@@ -1,6 +1,7 @@
 import path from 'node:path';
 import os from 'node:os';
 import { readdir, stat, readFile } from 'node:fs/promises';
+import { directoryReader } from './fs.js';
 import type { AdapterOptions, Builder, BuildIdentityContract } from '../types.js';
 
 export const DEFAULT_BUILD_IDENTITY_EXTENSIONS = ['.php', '.html', '.json'];
@@ -32,39 +33,24 @@ export function isInsideOrSame(parent: string, child: string): boolean {
 	return pathKey(parent) === pathKey(child) || isInside(parent, child);
 }
 
-export async function collectRemoteFunctionFiles(root: string): Promise<string[]> {
-	const files: string[] = [];
-	const visit = async (dir: string) => {
-		let entries: Array<{ name: string; isDirectory(): boolean; isFile(): boolean }>;
-		try {
-			entries = await readdir(dir, { withFileTypes: true });
-		} catch {
-			return;
-		}
+const ignoredDirectories = new Set(['node_modules', '.git', '.svelte-kit', 'build']);
 
+export async function collectRemoteFunctionFiles(
+	root: string,
+	read = directoryReader()
+): Promise<string[]> {
+	const files: string[] = [];
+	for (const [folder, entries] of await read(root, ignoredDirectories)) {
 		for (const entry of entries) {
-			const abs = path.join(dir, entry.name);
-			if (entry.isDirectory()) {
-				if (
-					entry.name === 'node_modules' ||
-					entry.name === '.git' ||
-					entry.name === '.svelte-kit' ||
-					entry.name === 'build'
-				) {
-					continue;
-				}
-				await visit(abs);
-			} else if (entry.isFile() && REMOTE_FUNCTION_FILE_RE.test(entry.name)) {
-				files.push(abs);
+			if (entry.isFile() && REMOTE_FUNCTION_FILE_RE.test(entry.name)) {
+				files.push(path.join(root, folder, entry.name));
 			}
 		}
-	};
-
-	await visit(root);
+	}
 	return files;
 }
 
-export async function assertRemoteFunctionsUnsupported(builder: Builder) {
+export async function assertRemoteFunctionsUnsupported(builder: Builder, read = directoryReader()) {
 	const kit = builder.config.kit as unknown as {
 		experimental?: { remoteFunctions?: unknown };
 		files?: { routes?: string; lib?: string };
@@ -80,7 +66,9 @@ export async function assertRemoteFunctionsUnsupported(builder: Builder) {
 			].filter(Boolean)
 		)
 	);
-	const remoteFiles = (await Promise.all(roots.map((root) => collectRemoteFunctionFiles(root))))
+	const remoteFiles = (
+		await Promise.all(roots.map((root) => collectRemoteFunctionFiles(root, read)))
+	)
 		.flat()
 		.map((file) => path.relative(cwd, file).replaceAll(path.sep, '/'))
 		.sort();

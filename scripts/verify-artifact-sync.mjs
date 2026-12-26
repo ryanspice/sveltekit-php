@@ -98,7 +98,17 @@ function listFiles(root, current = root) {
 function compareDeclarations() {
 	const tempRoot = mkdtempSync(path.join(os.tmpdir(), 'sk-php-declarations-sync-'));
 	try {
-		runBun(['x', 'tsc', '-p', 'adapter/tsconfig.declarations.json', '--outDir', tempRoot]);
+		execFileSync(
+			'node',
+			[
+				'node_modules/typescript/bin/tsc',
+				'-p',
+				'adapter/tsconfig.declarations.json',
+				'--outDir',
+				tempRoot
+			],
+			{ cwd: repoRoot }
+		);
 		const checkedRoot = path.join(repoRoot, 'adapter', 'declarations');
 		const generatedFiles = listFiles(tempRoot);
 		const checkedFiles = listFiles(checkedRoot);

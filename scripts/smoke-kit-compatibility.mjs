@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PACKAGE_VERSION } from './utils/release-snapshot.mjs';
+import { installConsumer } from './utils/install-consumer.mjs';
 import { createHash } from 'node:crypto';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -125,7 +126,7 @@ async function fixture(root, lane) {
 			2
 		)
 	);
-	await run('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund'], root);
+	await installConsumer(root);
 	const options = `{
 		adapter: adapter({ mode: process.env.FIXTURE_MODE, out: 'build', assets: 'build', fallback: false, precompress: true }),
 		files: { routes: 'src/marketing-routes' },
@@ -163,7 +164,11 @@ async function fixture(root, lane) {
 			files: ['consumer.ts']
 		})
 	);
-	await run('npm', ['exec', '--', 'tsc', '-p', 'tsconfig.consumer.json'], root);
+	await run(
+		process.execPath,
+		['node_modules/typescript/bin/tsc', '-p', 'tsconfig.consumer.json'],
+		root
+	);
 	await put(
 		root,
 		'src/app.html',

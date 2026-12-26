@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { AdapterMode } from '../types.js';
+import { mapFiles } from '../utils/fs.js';
 import { fnPrefixForServerFile } from '../utils/paths.js';
 import { readPhpHandlers, type PhpFileKind, type PhpHandlers } from '../utils/php-handlers.js';
 import { foldersUp, type RouteFiles } from '../utils/routing.js';
@@ -73,15 +74,15 @@ export async function readServerFiles(
 		names.map((name) => ({ folder, name, rel: path.posix.join('/', folder, name) }))
 	);
 
-	for (const { folder, name, rel } of all) {
-		const match = JS_FILE.exec(name);
-		if (!match || isDevProxy(await read(rel))) continue;
-		found.js.set(`${folder}:${match[1] ?? 'endpoint'}`, rel);
+	const scripts = all.filter(({ name }) => JS_FILE.test(name));
+	const proxies = await mapFiles(scripts, async ({ rel }) => isDevProxy(await read(rel)));
+	for (const [i, { folder, name, rel }] of scripts.entries()) {
+		if (!proxies[i]) found.js.set(`${folder}:${JS_FILE.exec(name)![1] ?? 'endpoint'}`, rel);
 	}
 
 	const forPages: string[] = [];
 	const taken = new Set<string>();
-	const functions = new Map<string, { declares: string[]; calls: string[] }>();
+	const selected = new Map<string, Pick<PhpFile, 'rel' | 'folder' | 'kind' | 'resets' | 'copy'>>();
 	for (const { folder, name, rel } of all) {
 		if (!/^\+.*\.php$/.test(name)) continue;
 		const match = PHP_FILE.exec(name);
@@ -104,30 +105,17 @@ export async function readServerFiles(
 			forPages.push(rel);
 			continue;
 		}
-		const other = found.php.get(key);
+		const other = selected.get(key);
 		if (other) {
 			found.conflicts.push(`Multiple PHP modules for ${key}: ${other.rel}, ${rel}`);
 			continue;
 		}
-		const prefix = fnPrefixForServerFile(rel.replace(/\.server@\.php$/, '@.server.php'));
-		const { source, handlers, runs, helpers, ...calls } = readPhpHandlers(
-			await read(rel),
-			rel,
-			kind,
-			prefix
-		);
-		functions.set(key, calls);
-		found.php.set(key, {
+		selected.set(key, {
 			rel,
 			folder,
 			kind,
 			resets: Boolean(match[2] || match[3]),
-			source,
-			copy: copyName(folder, kind, taken),
-			handlers,
-			runs,
-			helpers,
-			uses: {}
+			copy: copyName(folder, kind, taken)
 		});
 	}
 
@@ -137,15 +125,28 @@ export async function readServerFiles(
 		);
 	}
 
-	for (const [key, file] of found.php) {
-		if (!file.handlers.load) continue;
-		// What the functions of other route files read is out of sight here.
-		const isOpaque = functions
-			.get(key)!
-			.calls.some((name) =>
-				[...functions].some(([other, { declares }]) => other !== key && declares.includes(name))
-			);
-		file.uses = isOpaque ? { url: 1, parent: 1 } : findUses(file.source, file.handlers.load);
+	const declarations = new Set<string>();
+	const modules = await mapFiles([...selected], async ([key, file]) => {
+		const { rel, kind } = file;
+		const prefix = fnPrefixForServerFile(rel.replace(/\.server@\.php$/, '@.server.php'));
+		const { declares, calls, source, handlers, runs, helpers } = readPhpHandlers(
+			await read(rel),
+			rel,
+			kind,
+			prefix
+		);
+		for (const name of declares) declarations.add(name);
+		return { key, file: { ...file, source, handlers, runs, helpers }, calls };
+	});
+	for (const { key, file, calls } of modules) {
+		// readPhpHandlers already excludes calls to functions declared in the same file.
+		const { load } = file.handlers;
+		const uses: LoadUses = !load
+			? {}
+			: calls.some((name) => declarations.has(name))
+				? { url: 1, parent: 1 }
+				: findUses(file.source, load);
+		found.php.set(key, { ...file, uses });
 	}
 	return found;
 }

@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import { unflatten } from 'devalue';
-import { compareRouteIds } from '../../adapter/src/utils/routing.ts';
+import { compareRoutes, routeOrder, routeMatcher } from '../../adapter/src/utils/routing.ts';
 import { build, serve, sort_routes } from '../helpers/php-site.ts';
 
 const load = (result: string) =>
@@ -10,6 +10,50 @@ const endpoint = (name: string) =>
 	`<?php\nfunction GET(array $event): array { return ['body' => ['${name}' => $event['params']]]; }\nfunction POST(array $event): array { return ['status' => 201, 'body' => ['posted' => $event['params']]]; }\n`;
 
 describe.each(['', '/sites/demo'])('PHP routes with parameters, base path "%s"', (base) => {
+	it('keeps priority across prefixes, including a route with no PHP entry', async () => {
+		const { ask, json, submit } = await serve(
+			{
+				'[...rest]/+server.php': endpoint('fallback'),
+				'store/[...path]/+server.php': endpoint('store'),
+				'(public)/store/café/[id]/+server.php': endpoint('cafe'),
+				'store/[x+3a]status/[id]/+server.php': endpoint('status'),
+				'store/[[lang]]/products/[id]/+server.php': endpoint('product')
+			},
+			{ '/store/café/reserved': {}, '/store/private/[key]': {} },
+			{ base, fallback: false }
+		);
+		expect(await json('/store/caf%C3%A9/a%2Fb')).toEqual({ cafe: { id: 'a/b' } });
+		expect(await json('/store/:status/ok')).toEqual({ status: { id: 'ok' } });
+		expect(await json('/store/products/8')).toEqual({ product: { id: '8' } });
+		expect(await json('/store/fr/products/8')).toEqual({ product: { lang: 'fr', id: '8' } });
+		expect(await json('/store/other/path')).toEqual({ store: { path: 'other/path' } });
+		expect(await json('/storefront/path')).toEqual({ fallback: { rest: 'storefront/path' } });
+		for (const address of ['/store/caf%C3%A9/reserved', '/store/private/key']) {
+			expect((await ask(address)).status, address).toBe(404);
+			expect((await submit(address)).status, address).toBe(404);
+		}
+	});
+
+	it('still checks sibling files, directories and data handlers before a catch-all', async () => {
+		const { ask, data, json } = await serve(
+			{
+				'news/+page.svelte': '',
+				'news/+page.server.php': load("['latest' => 7]"),
+				'[...rest]/+server.php': endpoint('fallback')
+			},
+			{ '/news': { prerendered: ['/news'] } },
+			{ base, client: { 'archive.html': 'archive', 'manual/index.html': 'manual' } }
+		);
+		expect(await ask('/archive')).toMatchObject({ status: 200, text: 'archive' });
+		expect(await ask('/manual?lang=en')).toMatchObject({
+			status: 301,
+			location: `${base}/manual/?lang=en`
+		});
+		expect((await ask('/manual/')).text).toBe('manual');
+		expect(await data('/news')).toEqual([null, { latest: 7 }]);
+		expect(await json('/unbuilt/path')).toEqual({ fallback: { rest: 'unbuilt/path' } });
+	});
+
 	it('keeps redirects on this site', async () => {
 		const { ask, origin } = await serve(
 			{
@@ -316,6 +360,22 @@ function POST($event) { return ['body' => 'function']; }
 });
 
 describe('route list', () => {
+	it('only tries plausible prerendered routes and keeps the order supplied by Kit', () => {
+		const unrelated = /^\/other\//;
+		const tried = vi.spyOn(unrelated, 'test');
+		const routes = [
+			{ id: '/(shop)/cafe\u0301/[id]', pattern: /^\/café\/[^/]+\/$/ },
+			{ id: '/[[lang]]/café/[item]', pattern: /^(?:\/[^/]+)?\/café\/[^/]+$/ },
+			{ id: '/[x+63]afé/[item]', pattern: /^\/café\/[^/]+$/ },
+			...Array.from({ length: 500 }, (_, i) => ({ id: `/other/${i}/[id]`, pattern: unrelated })),
+			{ id: '/[...rest]', pattern: /^\/.*$/ }
+		].map((route) => ({ ...route, prerender: true }));
+		const match = routeMatcher(routes);
+		expect(match('/café/123/')).toEqual([routes[0], routes[1], routes[2], routes.at(-1)]);
+		expect(match('/')).toEqual([routes.at(-1)]);
+		expect(tried).not.toHaveBeenCalled();
+	});
+
 	it('stops at a PHP endpoint whose parameter needs a JavaScript matcher', async () => {
 		const files = {
 			'api/[id=integer]/+server.php': endpoint('id'),
@@ -360,6 +420,11 @@ describe('route list', () => {
 		}
 		const unique = [...new Set(ids)];
 		const kit = sort_routes(unique.map((id) => ({ id }))).map(({ id }: { id: string }) => id);
-		expect([...unique].sort(compareRouteIds)).toEqual(kit);
+		expect(
+			unique
+				.map(routeOrder)
+				.sort(compareRoutes)
+				.map(({ id }) => id)
+		).toEqual(kit);
 	});
 });

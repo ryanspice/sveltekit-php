@@ -2,7 +2,7 @@ import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Builder } from '../types.js';
-import { exists } from '../utils/fs.js';
+import { exists, mapFiles } from '../utils/fs.js';
 import { phpValue } from '../utils/paths.js';
 import type { RouteManifest } from './manifest.js';
 import { writeOutput, type Site } from './site.js';
@@ -69,7 +69,14 @@ export async function writeRuntime(
 	await writeOutput(
 		site,
 		'_runtime/route-manifest.php',
-		`<?php\nreturn [\n${manifest.map((entry) => `\t${phpValue(entry)},\n`).join('')}];\n`
+		`<?php\nreturn [${manifest.depth}, [\n${Object.entries(manifest.groups)
+			.map(([prefix, entries]) => {
+				// Most prefixes own just one route. Store it as a string so a PHP host without
+				// OPcache doesn't allocate thousands of nested arrays on every request.
+				const group = entries.length === 1 ? JSON.stringify(entries) : entries;
+				return `\t${phpValue(prefix)} => ${phpValue(group)},\n`;
+			})
+			.join('')}]];\n`
 	);
 
 	const app = {
@@ -91,5 +98,5 @@ export async function writeProtectedFiles(site: Site) {
 	const folder = path.join(site.out, '_protected');
 	await mkdir(folder, { recursive: true });
 	await writeFile(path.join(folder, '.htaccess'), 'Require all denied\n');
-	for (const file of site.used) await writeFile(path.join(folder, file.copy), file.source);
+	await mapFiles([...site.used], (file) => writeFile(path.join(folder, file.copy), file.source));
 }

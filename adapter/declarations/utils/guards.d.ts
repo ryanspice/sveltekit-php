@@ -7,8 +7,8 @@ export type ResolvedBuildIdentityContract = Required<Pick<BuildIdentityContract,
 /** Both can be relative to the working directory. */
 export declare function isInside(parent: string, child: string): boolean;
 export declare function isInsideOrSame(parent: string, child: string): boolean;
-export declare function collectRemoteFunctionFiles(root: string): Promise<string[]>;
-export declare function assertRemoteFunctionsUnsupported(builder: Builder): Promise<void>;
+export declare function collectRemoteFunctionFiles(root: string, read?: (root: string, skip?: ReadonlySet<string>) => Promise<Map<string, import("fs").Dirent<string>[]>>): Promise<string[]>;
+export declare function assertRemoteFunctionsUnsupported(builder: Builder, read?: (root: string, skip?: ReadonlySet<string>) => Promise<Map<string, import("fs").Dirent<string>[]>>): Promise<void>;
 export declare function normalizeMarkerList(value: unknown): string[];
 export declare function normalizeSafeExternalRoots(value: string | undefined): string[];
 export declare function resolveBuildIdentityContract(buildIdentity: AdapterOptions['buildIdentity']): ResolvedBuildIdentityContract | null;

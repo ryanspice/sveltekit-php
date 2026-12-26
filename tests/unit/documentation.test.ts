@@ -195,7 +195,9 @@ describe('the lists', () => {
 		const documented = read('SCRIPTS.md');
 		expect(commands.filter((name) => !documented.includes(`\`${name}\``))).toEqual([]);
 		for (const file of fs.globSync('*.md')) {
-			const named = [...read(file).matchAll(/\bbun run ([\w:-]+)/g)].map(([, name]) => name);
+			const named = [...read(file).matchAll(/\b(?:bun|pnpm) run ([\w:-]+)/g)].map(
+				([, name]) => name
+			);
 			expect(commands, file).toEqual(expect.arrayContaining(named));
 		}
 	});

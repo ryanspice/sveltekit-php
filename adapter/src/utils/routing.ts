@@ -1,17 +1,18 @@
-import { readdir, readFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { Builder, Route } from '../types.js';
+import type { Route } from '../types.js';
+import { directoryReader } from './fs.js';
 
 /** File names in every folder of the routes. A folder is `''` for the root, otherwise like `(app)/blog`. */
 export type RouteFiles = Map<string, string[]>;
 
-export async function readRouteFiles(root: string, folder = ''): Promise<RouteFiles> {
-	const files: RouteFiles = new Map([[folder, []]]);
-	const entries = await readdir(path.join(root, folder), { withFileTypes: true }).catch(() => []);
-	for (const entry of entries) {
-		const name = path.posix.join(folder, entry.name);
-		if (!entry.isDirectory()) files.get(folder)!.push(entry.name);
-		else for (const [below, names] of await readRouteFiles(root, name)) files.set(below, names);
+export async function readRouteFiles(root: string, read = directoryReader()): Promise<RouteFiles> {
+	const files: RouteFiles = new Map();
+	for (const [folder, entries] of await read(root)) {
+		files.set(
+			folder,
+			entries.filter((entry) => !entry.isDirectory()).map((entry) => entry.name)
+		);
 	}
 	return files;
 }
@@ -32,12 +33,52 @@ export function foldersUp(routeId: string): string[] {
 	return [...parts.keys(), parts.length].reverse().map((end) => parts.slice(0, end).join('/'));
 }
 
-/** Routes that match an address, by Kit's precedence. The address has no base path. */
-export function matchingRoutes(builder: Builder, address: string): Route[] {
-	const bare = address.replace(/\/$/, '');
-	return builder.routes.filter(
-		({ pattern }) => pattern.test(bare || '/') || pattern.test(bare + '/')
-	);
+/**
+ * The literal folders before the first parameter rule out most routes without running a regex.
+ * Stop at escapes too: their spelling in an address may differ from that in the route ID.
+ * A prefix only narrows the search. It never decides which of the matches takes precedence.
+ */
+export class RouteIndex<T> {
+	readonly groups: Record<string, T[]> = {};
+	depth = 0;
+
+	add(id: string, value: T) {
+		let prefix = '';
+		let depth = 0;
+		for (const part of addressParts(id)) {
+			if (part.includes('[') || /[%?#]/.test(part)) break;
+			prefix += '/' + part.normalize();
+			depth++;
+		}
+		this.depth = Math.max(this.depth, depth);
+		(this.groups[prefix] ??= []).push(value);
+	}
+
+	/** All possible matches, including routes that start with a parameter. */
+	*candidates(address: string) {
+		let prefix = '';
+		yield* this.groups[prefix] ?? [];
+		for (const part of address.split('/', this.depth + 1).slice(1)) {
+			if (!part) break;
+			prefix += '/' + part;
+			yield* this.groups[prefix] ?? [];
+		}
+	}
+}
+
+/** Match prerendered addresses and redirects in Kit's order, using Kit's actual patterns. */
+export function routeMatcher(routes: Route[]) {
+	const index = new RouteIndex<number>();
+	routes.forEach(({ id }, i) => index.add(id, i));
+	return (address: string): Route[] => {
+		const bare = address.replace(/\/$/, '');
+		const matches: number[] = [];
+		for (const i of index.candidates(bare)) {
+			const { pattern } = routes[i];
+			if (pattern.test(bare || '/') || pattern.test(bare + '/')) matches.push(i);
+		}
+		return matches.sort((a, b) => a - b).map((i) => routes[i]);
+	};
 }
 
 export function routeHasPage(route: Route, files: RouteFiles): boolean {
@@ -111,11 +152,15 @@ function routeParts(id: string): RoutePart[][] {
 	);
 }
 
-/** Kit's own order of precedence (`sort_routes`), for routes that Kit does not know. */
-export function compareRouteIds(idA: string, idB: string): number {
-	const segmentsA = routeParts(idA);
-	const segmentsB = routeParts(idB);
+/** Parse each ID once per sort or merge. A watch build must not retain earlier routes. */
+export const routeOrder = (id: string) => ({ id, segments: routeParts(id) });
+type RouteOrder = ReturnType<typeof routeOrder>;
 
+/** Kit's own order of precedence (`sort_routes`), for routes that Kit does not know. */
+export function compareRoutes(
+	{ id: idA, segments: segmentsA }: RouteOrder,
+	{ id: idB, segments: segmentsB }: RouteOrder
+): number {
 	for (let i = 0; i < Math.max(segmentsA.length, segmentsB.length); i++) {
 		const segmentA = segmentsA[i] ?? [NO_PART];
 		const segmentB = segmentsB[i] ?? [NO_PART];
@@ -152,7 +197,7 @@ export function compareRouteIds(idA: string, idB: string): number {
 			if (a.type !== b.type) return a.type === 'required' ? -1 : 1;
 		}
 	}
-	return idA < idB ? 1 : -1;
+	return idA === idB ? 0 : idA < idB ? 1 : -1;
 }
 
 /**

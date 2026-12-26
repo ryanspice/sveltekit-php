@@ -12,7 +12,7 @@ import { isMoved, writeOutput, type Site } from './build/site.js';
 import { clientKnowsPhp, phpLoads } from './build/vite.js';
 import type { AdapterOptions, Builder } from './types.js';
 import { normalizeBuilder } from './utils/builder.js';
-import { exists } from './utils/fs.js';
+import { directoryReader, exists } from './utils/fs.js';
 import {
 	REMOTE_FUNCTIONS_ALPHA_POLICY_MARKER,
 	assertRemoteFunctionsUnsupported,
@@ -109,9 +109,10 @@ export default function sveltekitPhpAdapter(options: AdapterOptions = {}): Adapt
 			}
 
 			// Look for mistakes first, while the last build is still there.
-			await assertRemoteFunctionsUnsupported(builder);
+			const read = directoryReader();
+			await assertRemoteFunctionsUnsupported(builder, read);
 			const routesRoot = path.resolve(kit.files.routes);
-			const files = await readRouteFiles(routesRoot);
+			const files = await readRouteFiles(routesRoot, read);
 			const server = await readServerFiles(routesRoot, files, mode);
 			for (const { php, js } of server.replaced) {
 				const [used, unused] = mode === 'js-ssr' ? [js, php] : [php, js];

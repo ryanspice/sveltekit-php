@@ -40,9 +40,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: '1.2.23'
+      - uses: pnpm/action-setup@v4
       - uses: shivammathur/setup-php@v2
         env:
           update: 'true'
@@ -51,25 +49,25 @@ jobs:
           php-version: '8.5'
           coverage: none
       - name: Install locked dependencies
-        run: bun install --frozen-lockfile
+        run: pnpm install --frozen-lockfile
       - name: Enforce PHP security floor
-        run: bun run check:runtime
+        run: pnpm run check:runtime
       - name: Lint source
-        run: bun run lint 2>&1 | tee .ai/evidence/ci/lint.log
+        run: pnpm run lint 2>&1 | tee .ai/evidence/ci/lint.log
       - name: Build adapter
-        run: bun run build:adapter 2>&1 | tee .ai/evidence/ci/adapter-build.log
+        run: pnpm run build:adapter 2>&1 | tee .ai/evidence/ci/adapter-build.log
       - name: Verify generated artifacts and committed package parity
         run: |
-          bun run verify:artifacts -- --strict
+          pnpm run verify:artifacts --strict
           git diff --exit-code -- adapter/index.js adapter/declarations
       - name: Typecheck
-        run: bun run check 2>&1 | tee .ai/evidence/ci/typecheck.log
+        run: pnpm run check 2>&1 | tee .ai/evidence/ci/typecheck.log
       - name: Unit tests
-        run: bun run test:unit 2>&1 | tee .ai/evidence/ci/unit.log
+        run: pnpm run test:unit 2>&1 | tee .ai/evidence/ci/unit.log
       - name: Verify remote-function exclusion contract
-        run: bun run verify:remote-functions
+        run: pnpm run verify:remote-functions
       - name: Verify local release metadata and templates
-        run: bun run verify:release-prep
+        run: pnpm run verify:release-prep
       - name: Upload source-check logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -94,9 +92,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: '1.2.23'
+      - uses: pnpm/action-setup@v4
       - uses: shivammathur/setup-php@v2
         env:
           fail-fast: 'true'
@@ -104,10 +100,10 @@ jobs:
           php-version: '8.1'
           coverage: none
       - name: Install locked dependencies
-        run: bun install --frozen-lockfile
+        run: pnpm install --frozen-lockfile
       # PHP itself gets no fixes for this version any more, so nothing checks for one here.
       - name: Unit tests
-        run: bun run test:unit
+        run: pnpm run test:unit
 
   runtime:
     name: PHP ${{ matrix.php }} HTTP and browser contracts
@@ -127,9 +123,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: '1.2.23'
+      - uses: pnpm/action-setup@v4
       - uses: shivammathur/setup-php@v2
         env:
           update: 'true'
@@ -138,25 +132,25 @@ jobs:
           php-version: ${{ matrix.php }}
           coverage: none
       - name: Install locked dependencies
-        run: bun install --frozen-lockfile
+        run: pnpm install --frozen-lockfile
       - name: Enforce PHP security floor
-        run: bun run check:runtime
+        run: pnpm run check:runtime
       - name: Build all E2E artifacts once
-        run: bun run build:e2e 2>&1 | tee .ai/evidence/ci/build.log
+        run: pnpm run build:e2e 2>&1 | tee .ai/evidence/ci/build.log
       - name: PHP regression tests for this runtime
-        run: bun run test:php 2>&1 | tee .ai/evidence/ci/php.log
+        run: pnpm run test:php 2>&1 | tee .ai/evidence/ci/php.log
       - name: Install Chromium
-        run: bunx playwright install --with-deps chromium
+        run: pnpm exec playwright install --with-deps chromium
       - name: Check every page, endpoint and private file over HTTP
-        run: bun run verify:build 2>&1 | tee .ai/evidence/ci/http.log
+        run: pnpm run verify:build 2>&1 | tee .ai/evidence/ci/http.log
       - name: Check the same on Apache and nginx
         run: |
           command -v php-cgi || sudo apt-get install --yes php${{ matrix.php }}-cgi
-          bun run verify:servers 2>&1 | tee .ai/evidence/ci/servers.log
+          pnpm run verify:servers 2>&1 | tee .ai/evidence/ci/servers.log
       - name: Verify compatibility router against generated output
-        run: bun run verify:root-router-parity -- --build build-e2e-php-static 2>&1 | tee .ai/evidence/ci/router.log
+        run: pnpm run verify:root-router-parity --build build-e2e-php-static 2>&1 | tee .ai/evidence/ci/router.log
       - name: Run browser tests
-        run: bun run test:e2e -- --output=.ai/evidence/ci/browser-results 2>&1 | tee .ai/evidence/ci/browser.log
+        run: pnpm run test:e2e --output=.ai/evidence/ci/browser-results 2>&1 | tee .ai/evidence/ci/browser.log
       - name: Upload runtime evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -184,9 +178,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: '1.2.23'
+      - uses: pnpm/action-setup@v4
       - uses: shivammathur/setup-php@v2
         env:
           update: 'true'
@@ -195,13 +187,13 @@ jobs:
           php-version: '8.5'
           coverage: none
       - name: Install locked dependencies
-        run: bun install --frozen-lockfile
+        run: pnpm install --frozen-lockfile
       - name: Enforce PHP security floor
-        run: bun run check:runtime
+        run: pnpm run check:runtime
       - name: Build the package candidate
-        run: bun run build:adapter
+        run: pnpm run build:adapter
       - name: Verify pinned consumers, package types and local HTTP
-        run: bun run test:kit-compatibility 2>&1 | tee .ai/evidence/ci/consumers.log
+        run: pnpm run test:kit-compatibility 2>&1 | tee .ai/evidence/ci/consumers.log
       - name: Preserve the consumer receipt in project evidence
         if: always()
         run: |

@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { installConsumer } from './utils/install-consumer.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const keep = process.argv.includes('--keep');
@@ -195,10 +196,8 @@ async function main() {
 
 	try {
 		await writeFixture(tempRoot, packageJson);
-		await run('npm', ['install', '--no-audit', '--no-fund', '--package-lock=false'], {
-			cwd: tempRoot
-		});
-		await run('npm', ['run', 'build'], {
+		await installConsumer(tempRoot);
+		await run('pnpm', ['run', 'build'], {
 			cwd: tempRoot,
 			env: {
 				ADAPTER_MODE: 'php-static',

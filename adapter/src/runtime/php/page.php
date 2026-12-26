@@ -27,6 +27,7 @@ function sk_defer(callable $compute): SK_Deferred {
 
 /** Writes PHP values in the two formats SvelteKit reads, and keeps the deferred ones for later. */
 final class SK_Values {
+	private const MAX_DEPTH = 256;
 	/** @var array<int, Closure> What is still to be computed, by its ID. */
 	public array $deferred = [];
 	/** Whether scripts can follow the page. Otherwise `source` computes deferred values in place. */
@@ -41,19 +42,28 @@ final class SK_Values {
 
 	/** JSON of the flat list that devalue's `unflatten` reads. `__data.json` and actions use it. */
 	public function wire($value): string {
-		$this->list = [];
-		$this->seen = [];
-		$this->add($value, 0);
-		return sk_json_encode($this->list);
+		try {
+			$this->add($value, 0);
+			return sk_json_encode($this->list);
+		} finally {
+			// The stream retains this encoder for later chunks. They each have their own indices.
+			$this->list = [];
+			$this->seen = [];
+		}
 	}
 
 	private function add($value, int $depth): int {
-		$value = self::simplify($value, $depth);
-		if (is_string($value) || is_int($value)) {
-			$key = is_string($value) ? 's' . $value : $value;
-			return $this->seen[$key] ??= array_push($this->list, $value) - 1;
+		if ($depth > self::MAX_DEPTH || !(is_scalar($value) || $value === null)) {
+			$value = self::simplify($value, $depth);
 		}
-		$at = array_push($this->list, $value) - 1;
+		if (is_string($value) || is_int($value)) {
+			// Keep 1 and "1" separate without copying every string to add a type prefix.
+			$type = (int)is_string($value);
+			if (isset($this->seen[$type][$value])) return $this->seen[$type][$value];
+			$this->seen[$type][$value] = count($this->list);
+		}
+		$at = count($this->list);
+		$this->list[] = $value;
 		if ($value instanceof DateTimeInterface) {
 			$this->list[$at] = ['Date', self::isoDate($value)];
 		} elseif ($value instanceof SK_Deferred) {
@@ -68,7 +78,11 @@ final class SK_Values {
 
 	/** JavaScript source, for the data inside the HTML. */
 	public function source($value, int $depth = 0): string {
+		if ($depth <= self::MAX_DEPTH && (is_scalar($value) || $value === null)) return sk_json_encode($value);
 		$value = self::simplify($value, $depth);
+		// Most loads return plain arrays. Encode the whole tree in one pass in PHP's JSON
+		// encoder, after checking for values that need the JavaScript representation below.
+		if ($depth === 0 && is_array($value) && self::plain($value, 0)) return sk_json_encode($value);
 		if ($value instanceof DateTimeInterface) return 'new Date("' . self::isoDate($value) . '")';
 		if ($value instanceof SK_Deferred) {
 			if ($this->streams) return '__sk_php.job(' . $this->defer($value) . ').promise';
@@ -84,6 +98,16 @@ final class SK_Values {
 			$parts[] = sk_json_encode((string)$key) . ':' . $this->source($child, $depth + 1);
 		}
 		return '{' . implode(',', $parts) . '}';
+	}
+
+	private static function plain(array $values, int $depth): bool {
+		if (($depth === self::MAX_DEPTH && $values) || array_key_exists('__proto__', $values)) return false;
+		foreach ($values as $value) {
+			if (is_array($value)) {
+				if (!self::plain($value, $depth + 1)) return false;
+			} elseif (is_object($value) || is_resource($value)) return false;
+		}
+		return true;
 	}
 
 	/** Compute the deferred values, which may hold further ones. `$write` gets ID, success and value. */
@@ -107,7 +131,7 @@ final class SK_Values {
 	}
 
 	private static function simplify($value, int $depth) {
-		if ($depth > 256) throw new LogicException('Data for the browser is nested too deeply, or contains itself');
+		if ($depth > self::MAX_DEPTH) throw new LogicException('Data for the browser is nested too deeply, or contains itself');
 		while ($value instanceof JsonSerializable) $value = $value->jsonSerialize();
 		if ($value instanceof BackedEnum) return $value->value;
 		if (is_resource($value) || (is_object($value) && !$value instanceof stdClass

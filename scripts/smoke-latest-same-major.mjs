@@ -9,14 +9,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { assertPackageExportShape, createAndAssertPackagePack } from './smoke-alpha-consumer.mjs';
+import { installConsumer } from './utils/install-consumer.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const keep = process.argv.includes('--keep');
 
-/** @param {string[]} args @param {import('node:child_process').SpawnOptions} [options] */
-function npm(args, options = {}) {
+/** @param {string} command @param {string[]} args @param {import('node:child_process').SpawnOptions} [options] */
+function run(command, args, options = {}) {
 	return new Promise((resolve, reject) => {
-		const child = spawn('npm', args, {
+		const child = spawn(command, args, {
 			cwd: repoRoot,
 			shell: process.platform === 'win32',
 			...options,
@@ -29,7 +30,7 @@ function npm(args, options = {}) {
 		child.on('close', (code) =>
 			code === 0
 				? resolve(output.trim())
-				: reject(new Error(`npm ${args.join(' ')} exited ${code}\n${output}`))
+				: reject(new Error(`${command} ${args.join(' ')} exited ${code}\n${output}`))
 		);
 	});
 }
@@ -71,7 +72,7 @@ export async function smokeLatest({ lane, majors }) {
 	/** @type {Record<string, string>} */
 	const versions = {};
 	for (const [name, major] of Object.entries(majors)) {
-		versions[name] = await npm(['view', name, 'version', '--silent']);
+		versions[name] = await run('npm', ['view', name, 'version', '--silent']);
 		if (Number(versions[name].split('.')[0]) !== major) {
 			throw new Error(
 				`npm has ${name}@${versions[name]}, and the adapter is checked with ${major}.x. Update the audit first.`
@@ -96,9 +97,9 @@ export async function smokeLatest({ lane, majors }) {
 			await mkdir(path.dirname(path.join(root, name)), { recursive: true });
 			await writeFile(path.join(root, name), text);
 		}
-		await npm(['install', '--no-audit', '--no-fund', '--package-lock=false'], { cwd: root });
+		await installConsumer(root);
 		const env = { ...process.env, NODE_ENV: 'production' };
-		await npm(['exec', '--', 'vite', 'build'], { cwd: root, env });
+		await run('node', ['node_modules/vite/bin/vite.js', 'build'], { cwd: root, env });
 
 		for (const name of [
 			'index.php',

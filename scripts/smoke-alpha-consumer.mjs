@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { installConsumer } from './utils/install-consumer.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const requiredPackFiles = [
@@ -18,7 +19,13 @@ const requiredPackFiles = [
 	'docs/PHP-ROUTES.md',
 	'docs/MIGRATION-2.0.md'
 ];
-const forbiddenPackExactFiles = new Set(['.env', 'bun.lock', 'package-lock.json']);
+const forbiddenPackExactFiles = new Set([
+	'.env',
+	'bun.lock',
+	'package-lock.json',
+	'pnpm-lock.yaml',
+	'pnpm-workspace.yaml'
+]);
 const forbiddenPackPrefixes = [
 	'.svelte-kit/',
 	'build/',
@@ -180,7 +187,7 @@ export async function createAndAssertPackagePack(exportShape) {
 
 /** @param {string} tempRoot @param {string} tarballPath */
 async function installPackedPackage(tempRoot, tarballPath) {
-	// npm adds the newest SvelteKit, which only takes the TypeScript of its time.
+	// The TypeScript consumer imports Kit's types directly.
 	const { devDependencies } = JSON.parse(
 		await readFile(path.join(repoRoot, 'package.json'), 'utf8')
 	);
@@ -190,29 +197,20 @@ async function installPackedPackage(tempRoot, tarballPath) {
 			{
 				name: 'sveltekit-php-alpha-consumer-smoke',
 				private: true,
-				type: 'module'
+				type: 'module',
+				dependencies: {
+					'sveltekit-php': `file:${tarballPath.replaceAll('\\', '/')}`,
+					'@sveltejs/kit': devDependencies['@sveltejs/kit'],
+					typescript: devDependencies.typescript,
+					'@types/node': devDependencies['@types/node']
+				}
 			},
 			null,
 			2
 		)}\n`
 	);
 
-	await run(
-		'npm',
-		[
-			'install',
-			'--ignore-scripts',
-			'--no-audit',
-			'--no-fund',
-			'--package-lock=false',
-			tarballPath,
-			`typescript@${devDependencies.typescript}`,
-			`@types/node@${devDependencies['@types/node']}`
-		],
-		{
-			cwd: tempRoot
-		}
-	);
+	await installConsumer(tempRoot);
 }
 
 async function main() {
@@ -264,7 +262,9 @@ async function main() {
 			path.join(tempRoot, 'tsconfig.json'),
 			`${JSON.stringify({ compilerOptions: { strict: true, module: 'NodeNext', moduleResolution: 'NodeNext', noEmit: true, skipLibCheck: false }, files: ['consumer.ts'] }, null, 2)}\n`
 		);
-		await run('npm', ['exec', '--', 'tsc', '--project', 'tsconfig.json'], { cwd: tempRoot });
+		await run('node', ['node_modules/typescript/bin/tsc', '--project', 'tsconfig.json'], {
+			cwd: tempRoot
+		});
 		console.log('consumer TypeScript API ok');
 		console.log(
 			`Alpha consumer smoke passed for ${exportShape.name}@${exportShape.version} via ${JSON.stringify(exportShape.adapterExport)}.`

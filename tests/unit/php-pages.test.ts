@@ -12,6 +12,49 @@ const page = (body: string, files: Record<string, string> = {}) => ({
 const home = { '/': { prerendered: ['/'] } };
 
 describe('data from PHP', () => {
+	it('round-trips plain nested arrays, sparse keys and numeric strings without closing the script', async () => {
+		const { inline, data, ask } = await serve(
+			page(`return [
+				'text' => "</script><script>alert(1)</script> & ' \\u{2028} café",
+				'rows' => array_fill(0, 40, ['values' => [0, '0', 1, '1', '01', true, null, 1.5, []]]),
+				'sparse' => [2 => 'two', 5 => ['nested' => 'value']]
+			];`),
+			home
+		);
+		const expected = {
+			text: "</script><script>alert(1)</script> & ' \u2028 café",
+			rows: Array.from({ length: 40 }, () => ({
+				values: [0, '0', 1, '1', '01', true, null, 1.5, []]
+			})),
+			sparse: { 2: 'two', 5: { nested: 'value' } }
+		};
+		expect((await ask('/')).text).not.toContain('</script><script>alert(1)');
+		expect(await inline('/')).toEqual([null, expected]);
+		expect(await data('/')).toEqual([null, expected]);
+	});
+
+	it('keeps PHP object keys out of the decoded map when they start with a null byte', async () => {
+		const { data } = await serve(
+			page(`return ['row' => ['name' => 'row', "\\0*\\0field" => 'field']];`),
+			home
+		);
+		expect(await data('/')).toEqual([null, { row: { name: 'row' } }]);
+	});
+
+	it('calls a custom serializer once, even at the end of a long array', async () => {
+		const { inline, data } = await serve(
+			page(`$item = new class implements JsonSerializable {
+				private int $calls = 0;
+				function jsonSerialize(): mixed { return ['calls' => ++$this->calls]; }
+			};
+			return ['items' => [range(1, 100), $item]];`),
+			home
+		);
+		const result = [null, { items: [Array.from({ length: 100 }, (_, i) => i + 1), { calls: 1 }] }];
+		expect(await inline('/')).toEqual(result);
+		expect(await data('/')).toEqual(result);
+	});
+
 	it('is the same in a page and in what the client asks for', async () => {
 		const { inline, data } = await serve(
 			page(`
@@ -52,6 +95,8 @@ describe('data from PHP', () => {
 
 	it.each([
 		['itself', '$a = []; $a["self"] = &$a; return $a;'],
+		['a scalar nested too deeply', '$a = 42; for ($i = 0; $i < 257; $i++) $a = [$a]; return $a;'],
+		['a resource', 'return ["handle" => fopen("php://memory", "r")];'],
 		['an object of a class', 'return ["now" => new ArrayObject()];'],
 		['a key that JavaScript treats as the prototype', 'return ["a" => ["__proto__" => 1]];'],
 		['that key without a value', 'return ["a" => ["__proto__" => null]];'],

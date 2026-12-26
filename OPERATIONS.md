@@ -21,9 +21,10 @@ The expected repository is `ryanspice/sveltekit-php`. Verify the actual remote b
 
 ## Setup and development
 
-Install Bun, Node.js 22.17 or later, and PHP on PATH. The package's `devEngines` enforces the
-Node minimum; CI uses Node 24 and Bun 1.2.23. Another version of Bun writes a different
-`adapter/index.js`, which then fails the check of generated files.
+Use pnpm 11.21.0, Node.js 22.17 or later and PHP on PATH. CI uses Node 24.
+The frozen install also links Bun 1.2.23 from the store for scripts and bundling. Use
+`pnpm run build:adapter` so a different global Bun version cannot change the tracked bundle.
+Check the selected runtime with `pnpm exec bun --version`.
 
 Sites need PHP 8.1. Working here needs a PHP branch that still gets security fixes:
 [scripts/check-php-runtime.php](scripts/check-php-runtime.php) looks at that before `test:php`.
@@ -31,12 +32,17 @@ npm is needed for package and registry checks. Do not change toolchains or crede
 satisfy an unrelated documentation check.
 
 ```powershell
-bun install --frozen-lockfile
-bun run dev
+pnpm install --frozen-lockfile
+pnpm run dev
 ```
 
-Installation runs the `prepare` lifecycle hook (`svelte-kit sync`) and creates local dependencies/generated
-SvelteKit state. A sync failure fails the hook; there is no masking fallback. The Kit 3 application
+The workspace enables pnpm’s global virtual store. Check its location with `pnpm store path`.
+The project keeps dependency links, command shims and local build caches in `node_modules`. Use
+`pnpm install` for dependency updates and commit `pnpm-lock.yaml`. For repeat installs with a warm
+store, add `--offline` to the frozen install. The store path comes from pnpm on each machine.
+
+Installation runs `prepare` (`svelte-kit sync`) to generate SvelteKit state. A sync failure fails
+the hook. The Kit 3 application
 configuration lives in [app.config.mjs](app.config.mjs), shared by the Vite/config entry points.
 
 `dev` builds the adapter and the demo app, then starts Vite on port 5173 and PHP on `127.0.0.1:8080`,
@@ -50,10 +56,10 @@ PHP, and [php-dev.ts](src/lib/server/php-dev.ts) asks it for the data of pages.
 ## Build and generated output
 
 ```powershell
-bun run build:adapter
-bun run build
-bun run verify:artifacts -- --strict
-bun run serve:php
+pnpm run build:adapter
+pnpm run build
+pnpm run verify:artifacts --strict
+pnpm run serve:php
 ```
 
 The authored adapter lives in `adapter/src/`; `adapter/index.js` and `adapter/declarations/` are
@@ -80,7 +86,7 @@ php -S 127.0.0.1:8080 -t build router.php
 ```
 
 It has to end with `return require $router_real;`. The router of a build returns `false` for files that PHP's
-server sends by itself, and that has to arrive. Run `bun run verify:root-router-parity` after changes to one of
+server sends by itself, and that has to arrive. Run `pnpm run verify:root-router-parity` after changes to one of
 the two. It starts a server with each and compares their answers.
 
 ## Variables of the scripts

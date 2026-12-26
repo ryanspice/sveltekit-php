@@ -1,8 +1,9 @@
 import path from 'node:path';
 import {
-	compareRouteIds,
 	layoutPositions,
 	readRouteFiles,
+	compareRoutes,
+	routeOrder,
 	type RouteFiles
 } from '../utils/routing.js';
 import { phpFilesOf, readServerFiles, type PhpFile } from './server-files.js';
@@ -28,26 +29,35 @@ const CLIENT = /\/kit\/src\/runtime\/client\/client\.js$/;
 
 /** What to add to the client's list of routes. */
 function describeLoads(files: RouteFiles, php: Map<string, PhpFile>) {
+	const active = [...php.values()].filter(
+		({ kind, handlers, runs }) => kind !== 'endpoint' && (handlers.load || runs)
+	);
+	if (!active.length) return '';
 	const pages = [...files]
 		.filter(([, names]) => names.some((name) => /^\+page(?:@[^.]*)?\.(?!.*php$)/.test(name)))
-		.map(([folder]) => '/' + folder)
-		.sort(compareRouteIds);
+		.map(([folder]) => routeOrder('/' + folder))
+		.sort(compareRoutes)
+		.map(({ id }) => id);
 
-	const positionOf = (layout: string, id: string) =>
-		layoutPositions(files, id).findIndex(({ folder, empty }) => folder === layout && !empty);
-
+	// One walk of each page gives the first page and position of every PHP layout.
+	const loaded = active.filter(({ kind, handlers }) => kind === 'layout' && handlers.load);
+	const first = new Map<string, [string, number]>();
 	/** Pages for which PHP runs on its own account, and not only for the data of a layout. */
-	const leaves = pages.filter((id) =>
-		phpFilesOf(php, id).some(
+	const leaves = pages.filter((id) => {
+		const positions = loaded.length ? layoutPositions(files, id) : [];
+		positions.forEach(({ folder, empty }, i) => {
+			if (!empty && !first.has(folder)) first.set(folder, [id, i]);
+		});
+		return phpFilesOf(php, id).some(
 			({ kind, folder, handlers, runs }) =>
-				runs || (handlers.load && (kind === 'page' || positionOf(folder, id) < 0))
-		)
-	);
-	/** Positions of layouts that load data, each in one of the pages below. */
-	const layouts = [...php.values()].flatMap(({ kind, folder, handlers }) => {
-		if (kind !== 'layout' || !handlers.load) return [];
-		const id = pages.find((id) => positionOf(folder, id) >= 0);
-		return id === undefined ? [] : [[id, positionOf(folder, id)] as const];
+				runs ||
+				(handlers.load &&
+					(kind === 'page' || !positions.some((p) => !p.empty && p.folder === folder)))
+		);
+	});
+	const layouts = loaded.flatMap(({ folder }) => {
+		const example = first.get(folder);
+		return example ? [example] : [];
 	});
 	if (leaves.length + layouts.length === 0) return '';
 	return `

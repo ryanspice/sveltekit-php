@@ -43,6 +43,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - uses: pnpm/action-setup@v4
       - uses: shivammathur/setup-php@v2
         env:
           update: 'true'
@@ -50,22 +51,19 @@ jobs:
         with:
           php-version: '8.5'
           coverage: none
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: '1.2.23'
       - name: Install locked dependencies
-        run: bun install --frozen-lockfile
+        run: pnpm install --frozen-lockfile
       - name: Enforce PHP security floor
-        run: bun run check:runtime
+        run: pnpm run check:runtime
       - name: Install Chromium
-        run: bunx playwright install --with-deps chromium
+        run: pnpm exec playwright install --with-deps chromium
       - name: Run local alpha release gate
-        run: bun run alpha:gate
+        run: pnpm run alpha:gate
       - name: Run requested hosted proof using this job's local evidence
         if: inputs.alpha_smoke_base_url != ''
         env:
           ALPHA_SMOKE_BASE_URL: ${{ inputs.alpha_smoke_base_url }}
-        run: bun run alpha:gate:hosted -- --skip-local
+        run: pnpm run alpha:gate:hosted --skip-local
       - name: Preserve release reports under project evidence
         if: always()
         run: |

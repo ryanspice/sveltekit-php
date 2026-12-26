@@ -34,6 +34,30 @@ async function transform(files: Record<string, string>, table: string, id = APP)
 }
 
 describe('the list of routes in the client', () => {
+	it('uses the first page that includes each layout and preserves existing server loads', async () => {
+		const files: Record<string, string> = { 'shop/+error.svelte': '' };
+		const dictionary: Record<string, unknown> = {};
+		for (let i = 0; i < 20; i++) {
+			const folder = `shop/area-${i}`;
+			files[`${folder}/+layout.svelte`] = '';
+			files[`${folder}/+layout.server.php`] = load;
+			files[`${folder}/login/+page@.svelte`] = '';
+			dictionary[`/${folder}/login`] = [100 + i];
+			for (const page of ['one', 'two']) {
+				files[`${folder}/${page}/+page.svelte`] = '';
+				dictionary[`/${folder}/${page}`] = [200 + i, [null, i + 2]];
+			}
+		}
+		const result = await transform(
+			files,
+			`export const server_loads = [1, 6, 12];
+export const dictionary = ${JSON.stringify(dictionary)};`
+		);
+		expect(result.server_loads).toEqual(Array.from({ length: 21 }, (_, i) => i + 1));
+		expect(result.dictionary['/shop/area-19/login']).toEqual([~119]);
+		expect(result.dictionary['/shop/area-19/two']).toEqual([219, [null, 21]]);
+	});
+
 	it('marks what loads its data with PHP, like SvelteKit marks its own loads', async () => {
 		const files = {
 			'+layout.svelte': '',
