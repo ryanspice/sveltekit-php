@@ -22,11 +22,27 @@ export function parseParityArgs(argv) {
 	return values;
 }
 
+/** @param {string | undefined} generated @param {string | undefined} root */
+export function parityPorts(generated, root) {
+	const ports = [generated ?? '0', root ?? '0'];
+	if (ports.some((value) => !/^\d+$/.test(value) || Number(value) > 65535)) {
+		throw new Error('Parity ports must be integers between 0 and 65535.');
+	}
+	const [generatedPort, rootPort] = ports.map(Number);
+	if (generatedPort && generatedPort === rootPort) {
+		throw new Error('The two routers require different ports.');
+	}
+	return { generatedPort, rootPort };
+}
+
 /**
  * @typedef {object} ParityResponse
  * @property {number} statusCode
  * @property {string} contentType
  * @property {string} location
+ * @property {string} cacheControl
+ * @property {string} vary
+ * @property {string} allow
  * @property {string} normalizedBodyHash
  * @property {string} normalizedBody
  */
@@ -47,6 +63,15 @@ export function compareResponses(generated, root) {
 			ok: false,
 			reason: `location mismatch ${generated.location || '(none)'} !== ${root.location || '(none)'}`
 		};
+	}
+	for (const [key, name] of /** @type {const} */ ([
+		['cacheControl', 'cache-control'],
+		['vary', 'vary'],
+		['allow', 'allow']
+	])) {
+		if (generated[key] !== root[key]) {
+			return { ok: false, reason: `${name} mismatch ${generated[key]} !== ${root[key]}` };
+		}
 	}
 	if (generated.normalizedBodyHash !== root.normalizedBodyHash) {
 		return {

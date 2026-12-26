@@ -1,6 +1,6 @@
 import app from './vite.config.ts';
 
-/** Settings for `bun run test:unit`. */
+/** Settings for `pnpm run test:unit`. */
 export default {
 	...app,
 	test: {

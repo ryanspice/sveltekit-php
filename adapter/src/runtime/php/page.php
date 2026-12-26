@@ -386,6 +386,9 @@ function sk_document(array $page): SK_Document {
  * asks for the page's data and gets the same error. Without one it is the app's `error.html`.
  */
 function sk_error_page(array $page, array $error): never {
+	// A load may have set a public cache policy before a later guard failed.
+	header('Cache-Control: private, no-store');
+	header('Vary: Accept', false);
 	if (sk_expects_json()) sk_send_json($error, $error['status']);
 	ob_clean();
 	if (!$page['client']) sk_error_document($error['status'], $error['message']);
@@ -462,12 +465,12 @@ function sk_answer_action(array $page): array {
 	}
 	if ($type === 'error') {
 		$error = sk_error_body($result['error'] ?? null, $status >= 400 && $status <= 599 ? $status : 500);
+		header('Cache-Control: private, no-store');
 		if (!$json) {
 			// The app's own error page would ask for the page's data, and find nothing wrong with it.
 			ob_clean();
 			sk_error_document($error['status'], $error['message']);
 		}
-		header('Cache-Control: private, no-store');
 		$location = $enhanced ? ['location' => sk_action_location()] : [];
 		sk_send_json(['type' => 'error', 'status' => $error['status'], 'error' => $error] + $location, $error['status']);
 	}

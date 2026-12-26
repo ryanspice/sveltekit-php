@@ -8,7 +8,7 @@ The project earns attention by making the difficult boundaries visible and verif
 
 ## Current limits
 
-This checkout is `2.0.0-alpha.0`. It is not published: npm has `latest=1.0.1` and no alpha tag, as looked up on December 25, 2026. Its [changelog](CHANGELOG.md) says what changed since version 1, and the [migration notes](docs/MIGRATION-2.0.md) what a site has to do about it.
+This checkout is `2.0.0-alpha.1`. The npm registry listed `latest=1.0.1` and no alpha tag on December 26, 2026 UTC. The [GitHub prerelease](https://github.com/ryanspice/sveltekit-php/releases/tag/v2.0.0-alpha.1) supplies the package and its SHA-256 checksum. Its [changelog](CHANGELOG.md) says what changed since version 1, and the [migration notes](docs/MIGRATION-2.0.md) what a site has to do about it.
 
 Automatic checks cover both modes, at the root and in a folder, on PHP's own server, Apache and nginx, and packed consumers with the versions of SvelteKit in [this list](docs/SVELTEKIT-3-COMPATIBILITY.md). They do not cover a shared host with PHP-FPM behind HTTPS and a proxy; the hosted proof is open for version 2. `php-static` does not render Svelte in PHP. Remote functions remain unsupported.
 

@@ -1457,7 +1457,7 @@ var COMPRESSED = {
   svg: "image/svg+xml",
   txt: "text/plain; charset=utf-8",
   wasm: "application/wasm",
-  xml: "text/xml"
+  xml: "text/xml; charset=utf-8"
 };
 var ANY_COMPRESSED = `\\.(?:${Object.keys(COMPRESSED).join("|")})`;
 var compressedCopies = `
@@ -1499,10 +1499,11 @@ function getHtaccess({
   precompress,
   own = ""
 }) {
+  own = own.trim();
   return `# Written by sveltekit-php, together with the site. The next build replaces it.
 ${own && `
 # From .htaccess in the app's folder for static files:
-${own.trim()}
+${own}
 
 # From sveltekit-php:
 `}Options -MultiViews -Indexes
@@ -1550,7 +1551,7 @@ ${hasData ? data : ""}${precompress ? compressedCopies : ""}
 	RewriteRule ^(?!(?:.*/)?(?:index|__data)$)[\\w./~-]*[\\w~-]$ %{ENV:SK_BASE}/$0.php [L]
 	RewriteCond %{PATH_INFO} ^$
 	RewriteCond %{REQUEST_FILENAME}.html -f
-	RewriteRule ^(?!(?:.*/)?index$)[\\w./~-]*[\\w~-]$ %{ENV:SK_BASE}/$0.html [L]
+	RewriteRule ^(?!(?:.*/)?(?:index|__data)$)[\\w./~-]*[\\w~-]$ %{ENV:SK_BASE}/$0.html [L]
 
 	# The router takes all others: it knows about parameters and special names.
 	RewriteRule .* %{ENV:SK_BASE}/router.php [L]
@@ -1565,8 +1566,8 @@ ${hasData ? data : ""}${precompress ? compressedCopies : ""}
 	AddType image/webp .webp
 	AddType text/csv .csv
 	AddType text/javascript .mjs
-	AddType text/markdown .md
-	AddCharset utf-8 .css .csv .js .md .mjs
+	AddType text/markdown .md .mdx
+	AddCharset utf-8 .css .csv .js .md .mdx .mjs .xml
 </IfModule>
 
 <IfModule mod_headers.c>
@@ -1576,7 +1577,7 @@ ${hasData ? data : ""}${precompress ? compressedCopies : ""}
 	SetEnvIf Request_URI "/${appDir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/immutable/" SK_IMMUTABLE
 	Header set Cache-Control "public, max-age=31536000, immutable" env=SK_IMMUTABLE
 
-	<FilesMatch "^__data\\.json">
+	<FilesMatch "^__data\\.json(?:\\.(?:br|gz))?$">
 		Header set Cache-Control "no-cache"
 	</FilesMatch>
 </IfModule>
@@ -1709,7 +1710,10 @@ async function writeProtectedFiles(site) {
   await mkdir2(folder, { recursive: true });
   await writeFile2(path7.join(folder, ".htaccess"), `Require all denied
 `);
-  await mapFiles([...site.used], (file) => writeFile2(path7.join(folder, file.copy), file.source));
+  const used = [...site.used];
+  await mapFiles(used, (file) => writeFile2(path7.join(folder, file.copy), file.source));
+  const names = used.map((file) => file.copy).sort();
+  await writeFile2(path7.join(folder, ".sveltekit-php.json"), JSON.stringify(names));
 }
 
 // adapter/src/build/sidecar.ts
@@ -2000,9 +2004,10 @@ function isRouteParamSegment(segment) {
   return segment.startsWith("[") && segment.endsWith("]");
 }
 function validateReservedRouteIds(routes, strict, builder) {
+  const appDir = (builder.config.kit.appDir ?? "_app").toLowerCase();
   const conflicts = routes.map((route) => route.id).filter(Boolean).filter((routeId) => {
     const segments = normalizeRouteIdSegments(routeId);
-    return segments.some((segment, i) => !isRouteParamSegment(segment) && (segment.includes("..") || i === 0 && RESERVED_START.test(segment) || RESERVED_PART.test(segment) && !(i === 0 && segment === ".well-known")));
+    return segments.some((segment, i) => !isRouteParamSegment(segment) && (segment.includes("..") || i === 0 && (RESERVED_START.test(segment) || segment.toLowerCase() === appDir) || RESERVED_PART.test(segment) && !(i === 0 && segment === ".well-known")));
   });
   if (conflicts.length === 0)
     return;
@@ -2179,11 +2184,11 @@ function normalizeAdapterOptions(options = {}) {
 }
 
 // adapter/src/index.ts
-var ADAPTER_VERSION = "2.0.0-alpha.0";
+var ADAPTER_VERSION = "2.0.0-alpha.1";
 function sveltekitPhpAdapter(options = {}) {
   const normalized = normalizeAdapterOptions(options);
   const { mode, baseMode, basePath, precompress = false, strict = true, removed } = normalized;
-  const { out = "./build", assets = "./build" } = normalized;
+  const { out = "./build", assets = out } = normalized;
   const fallback = normalized.fallback === true ? "200.html" : normalized.fallback;
   const identity = resolveBuildIdentityContract(normalized.buildIdentity);
   const onlyInNode = (feature, advice) => () => {

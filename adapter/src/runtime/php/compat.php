@@ -223,6 +223,15 @@ function sk_size_limit(string ...$names): int {
 	return 10485760;
 }
 
+/** PHP keeps a separate error code for each file in a nested form field. */
+function sk_check_upload_size($error): void {
+	if (is_array($error)) {
+		foreach ($error as $item) sk_check_upload_size($item);
+	} elseif ($error === UPLOAD_ERR_INI_SIZE || $error === UPLOAD_ERR_FORM_SIZE) {
+		sk_abort(413, 'Payload Too Large');
+	}
+}
+
 /** The raw request body. One that exceeds SK_BODY_SIZE_LIMIT ends the request. */
 function sk_read_limited_body(): string {
 	static $body = null;
@@ -235,9 +244,18 @@ function sk_read_limited_body(): string {
 	}
 	// PHP has a limit of its own, and drops the whole body of a form that exceeds it.
 	if (str_contains(SK_REQUEST_ERROR, 'POST Content-Length')) sk_abort(413, 'Payload Too Large');
+	foreach ($_FILES ?? [] as $file) sk_check_upload_size($file['error'] ?? null);
 	$raw = file_get_contents('php://input', false, null, 0, $limit + 1);
-	$body = is_string($raw) ? $raw : '';
-	if (strlen($body) > $limit) sk_abort(413, 'Payload Too Large');
+	if ($raw === false) sk_abort(400, 'Invalid request body');
+	if (strlen($raw) > $limit) sk_abort(413, 'Payload Too Large');
+	// PHP consumes multipart POSTs before the script runs. The parsed fields and
+	// files alone cannot tell us how many bytes the original form contained.
+	if ($length === '' && $raw === '' && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST'
+		&& sk_content_type() === 'multipart/form-data'
+		&& filter_var(ini_get('enable_post_data_reading'), FILTER_VALIDATE_BOOLEAN)) {
+		sk_abort(411, 'Length Required');
+	}
+	$body = $raw;
 	return $body;
 }
 

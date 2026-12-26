@@ -1,4 +1,4 @@
-/** The builds of the demo app that the checks need. `bun run build:e2e` makes them. */
+/** The builds of the demo app that the checks need. `pnpm run build:e2e` makes them. */
 export const builds = [
 	{ out: 'build-e2e-php-static', mode: 'php-static', base: '', baseMode: 'fixed' },
 	{

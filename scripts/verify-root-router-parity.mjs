@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
 	parseParityArgs,
+	parityPorts,
 	compareResponses,
 	normalizeBodyForComparison
 } from './utils/root-router-parity.mjs';
@@ -15,8 +16,10 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'
 const args = parseParityArgs(process.argv.slice(2));
 const buildDir = path.resolve(repoRoot, args.build ?? process.env.VERIFY_BUILD_DIR ?? 'build');
 const host = args.host ?? process.env.VERIFY_PHP_HOST ?? '127.0.0.1';
-const generatedPort = Number(args.generatedPort ?? process.env.VERIFY_GENERATED_PORT ?? 8091);
-const rootPort = Number(args.rootPort ?? process.env.VERIFY_ROOT_ROUTER_PORT ?? 8092);
+const { generatedPort, rootPort } = parityPorts(
+	args.generatedPort ?? process.env.VERIFY_GENERATED_PORT,
+	args.rootPort ?? process.env.VERIFY_ROOT_ROUTER_PORT
+);
 const basePath = normalizeBasePath(args.basePath ?? process.env.VERIFY_BASE_PATH ?? '');
 
 const generatedRouter = path.join(buildDir, 'router.php');
@@ -42,7 +45,6 @@ await requireFile(rootRouter, 'root compatibility router');
 try {
 	const generated = await startPhpServer('generated', generatedPort, generatedRouter);
 	const root = await startPhpServer('root', rootPort, rootRouter);
-	servers.push(generated, root);
 
 	const fixtures = createFixtures(basePath);
 	const failures = [];
@@ -53,8 +55,10 @@ try {
 		let comparison;
 		// Some answers have the time in them, and that may move on between the two requests.
 		for (let attempt = 0; attempt < 3 && !comparison?.ok; attempt++) {
-			generatedResponse = await request(generated.port, fixture);
-			rootResponse = await request(root.port, fixture);
+			[generatedResponse, rootResponse] = await Promise.all([
+				request(generated.port, fixture),
+				request(root.port, fixture)
+			]);
 			comparison = compareResponses(generatedResponse, rootResponse);
 		}
 
@@ -113,13 +117,13 @@ async function requireFile(filePath, label) {
 }
 
 async function startPhpServer(name, port, routerPath) {
-	const stderr = [];
+	let stderr = '';
 	const proc = spawn(
 		'php',
 		['-d', 'opcache.enable=0', '-S', `${host}:${port}`, '-t', buildDir, routerPath],
 		{
 			cwd: repoRoot,
-			stdio: 'pipe',
+			stdio: ['ignore', 'ignore', 'pipe'],
 			env: {
 				...process.env,
 				SK_BASE_PATH: basePath,
@@ -128,48 +132,39 @@ async function startPhpServer(name, port, routerPath) {
 		}
 	);
 
-	proc.stderr.on('data', (chunk) => {
-		const text = chunk.toString().trim();
-		if (!text) return;
-		stderr.push(text);
-		if (stderr.length > 50) stderr.shift();
-	});
-
-	proc.on('exit', (code) => {
-		if (code !== null && code !== 0) {
-			stderr.push(`${name} php server exited with code ${code}`);
-		}
-	});
-
-	const ready = await waitForServer(port);
-	if (!ready) {
-		proc.kill();
-		throw new Error(
-			`${name} php server did not become ready on ${host}:${port}.\n${stderr.join('\n')}`
-		);
-	}
-
-	return { name, port, proc, stderr };
-}
-
-async function waitForServer(port, timeoutMs = 10000) {
-	const started = Date.now();
-	let attempt = 0;
-	while (Date.now() - started < timeoutMs) {
-		try {
-			const response = await request(port, {
-				name: 'readiness',
-				path: '/__root_router_parity_probe',
-				headers: { accept: 'text/plain' }
+	// Register before waiting so a failed second launch also stops the first server.
+	servers.push(proc);
+	// PHP binds port 0 atomically. Its own startup message proves this process
+	// acquired the port, even when an explicit port has another listener on it.
+	let timer;
+	try {
+		const actual = await new Promise((resolve, reject) => {
+			timer = setTimeout(() => reject(new Error('startup timed out')), 10_000);
+			proc.once('error', reject);
+			proc.once('exit', (code) => reject(new Error('exited with code ' + code)));
+			proc.stderr.setEncoding('utf8').on('data', (chunk) => {
+				stderr = (stderr + chunk).slice(-8192);
+				const started = /Development Server \(http:\/\/[^\n]+:(\d+)\) started/.exec(stderr);
+				if (started) resolve(Number(started[1]));
 			});
-			if (response.statusCode >= 200 && response.statusCode < 500) return true;
-		} catch {
-			// retry
-		}
-		attempt += 1;
-		await delay(Math.min(100 * Math.pow(1.5, attempt), 1000));
+		});
+		if (!actual || (port && actual !== port)) throw new Error('unexpected listening port');
+		return { port: actual };
+	} catch (error) {
+		throw new Error(
+			name +
+				' php server did not start on ' +
+				host +
+				':' +
+				port +
+				': ' +
+				error.message +
+				'\n' +
+				stderr
+		);
+	} finally {
+		clearTimeout(timer);
 	}
-	return false;
 }
 
 function createFixtures(base) {
@@ -182,6 +177,8 @@ function createFixtures(base) {
 
 	const fixtures = [
 		{ name: 'root', path: withBase('/'), headers: { accept: 'text/html' } },
+		{ name: 'head', method: 'HEAD', path: withBase('/status'), headers: { accept: 'text/html' } },
+		{ name: 'form-options', method: 'OPTIONS', path: withBase('/form-basic') },
 		{ name: 'page', path: withBase('/form-basic'), headers: { accept: 'text/html' } },
 		{
 			name: 'data',
@@ -318,6 +315,7 @@ function request(port, fixture) {
 			},
 			(res) => {
 				const chunks = [];
+				res.on('error', reject);
 				res.on('data', (chunk) => chunks.push(chunk));
 				res.on('end', () => {
 					const body = Buffer.concat(chunks);
@@ -326,6 +324,9 @@ function request(port, fixture) {
 						statusCode: res.statusCode ?? 0,
 						contentType: normalizeHeader(res.headers['content-type']),
 						location: normalizeHeader(res.headers.location),
+						cacheControl: normalizeHeader(res.headers['cache-control']),
+						vary: normalizeHeader(res.headers.vary),
+						allow: normalizeHeader(res.headers.allow),
 						bodyLength: body.length,
 						bodyHash: createHash('sha256').update(body).digest('hex'),
 						normalizedBodyHash: createHash('sha256').update(normalizedBody).digest('hex'),
@@ -348,16 +349,10 @@ function normalizeHeader(value) {
 	return value ?? '';
 }
 
-function delay(ms) {
-	return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 function cleanupServers() {
 	if (cleaningUp) return;
 	cleaningUp = true;
-	for (const server of servers) {
-		if (!server.proc.killed) {
-			server.proc.kill();
-		}
+	for (const proc of servers) {
+		if (proc.pid && proc.exitCode === null && proc.signalCode === null && !proc.killed) proc.kill();
 	}
 }

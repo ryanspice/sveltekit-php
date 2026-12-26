@@ -5,6 +5,8 @@ import fs from 'node:fs/promises';
 import fssync from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline/promises';
+import { mapFiles } from '../adapter/src/utils/fs.ts';
+import { archiveFiles, deploymentFiles } from './deploy-files.ts';
 
 type Mode = 'fast' | 'hash';
 
@@ -165,48 +167,14 @@ async function promptYesNo(question: string, def = false): Promise<boolean> {
 	return ans === 'y' || ans === 'yes';
 }
 
-async function run(
-	cmd: string,
-	args: string[],
-	envOverride?: Record<string, string>
-): Promise<number> {
+async function run(cmd: string, args: string[]): Promise<number> {
 	return await new Promise((resolve, reject) => {
 		const p = spawn(cmd, args, {
-			stdio: 'inherit',
-			env: envOverride ? { ...process.env, ...envOverride } : process.env
+			stdio: 'inherit'
 		});
 		p.on('error', reject);
 		p.on('close', (code) => resolve(code ?? 1));
 	});
-}
-
-// Private adapter area. Matches Windows alias forms such as "_protected." and "_protected ".
-function isPrivateDirName(name: string): boolean {
-	return name.replace(/[. ]+$/, '').toLowerCase() === '_protected';
-}
-
-async function walkFiles(rootAbs: string): Promise<string[]> {
-	const out: string[] = [];
-	let skipped = 0;
-	async function rec(dirAbs: string) {
-		const ents = await fs.readdir(dirAbs, { withFileTypes: true });
-		for (const e of ents) {
-			const pAbs = path.join(dirAbs, e.name);
-			if (e.isDirectory()) {
-				if (isPrivateDirName(e.name)) {
-					skipped++;
-					continue;
-				}
-				await rec(pAbs);
-			} else if (e.isFile()) out.push(pAbs);
-		}
-	}
-	await rec(rootAbs);
-	if (skipped > 0)
-		console.log(
-			`Excluded ${skipped} private director${skipped === 1 ? 'y' : 'ies'} (_protected) from the deploy manifest.`
-		);
-	return out;
 }
 
 async function sha256File(fileAbs: string): Promise<string> {
@@ -218,33 +186,6 @@ async function sha256File(fileAbs: string): Promise<string> {
 		s.on('end', () => resolve());
 	});
 	return h.digest('hex');
-}
-
-function limiter(concurrency: number) {
-	let active = 0;
-	const queue: Array<() => void> = [];
-	const runNext = () => {
-		if (active >= concurrency) return;
-		const fn = queue.shift();
-		if (!fn) return;
-		active++;
-		fn();
-	};
-	return async <T>(task: () => Promise<T>): Promise<T> =>
-		await new Promise<T>((resolve, reject) => {
-			queue.push(async () => {
-				try {
-					const res = await task();
-					resolve(res);
-				} catch (e) {
-					reject(e);
-				} finally {
-					active--;
-					runNext();
-				}
-			});
-			runNext();
-		});
 }
 
 function makeProgressPrinter(enabled: boolean) {
@@ -265,36 +206,22 @@ async function buildManifest(
 	mode: Mode,
 	progress: boolean
 ): Promise<Manifest> {
-	const filesAbs = await walkFiles(localRootAbs);
-	const files: Record<string, ManifestFile> = {};
+	const filesAbs = await deploymentFiles(localRootAbs);
+	const files: Record<string, ManifestFile> = Object.create(null);
 	const tick = makeProgressPrinter(progress);
 
-	if (mode === 'fast') {
-		for (let i = 0; i < filesAbs.length; i++) {
-			const abs = filesAbs[i]!;
-			const st = await fs.stat(abs);
-			const rel = toPosixRel(path.relative(localRootAbs, abs));
-			tick('Scanning', i + 1, filesAbs.length, rel);
-			files[rel] = { path: rel, size: st.size, mtimeMs: st.mtimeMs };
-		}
-		if (progress) process.stdout.write('\n');
-	} else {
-		const limit = limiter(6);
-		let done = 0;
-		await Promise.all(
-			filesAbs.map((abs) =>
-				limit(async () => {
-					const st = await fs.stat(abs);
-					const rel = toPosixRel(path.relative(localRootAbs, abs));
-					const sha = await sha256File(abs);
-					files[rel] = { path: rel, size: st.size, mtimeMs: st.mtimeMs, sha256: sha };
-					done++;
-					tick('Hashing', done, filesAbs.length, rel);
-				})
-			)
-		);
-		if (progress) process.stdout.write('\n');
-	}
+	let done = 0;
+	const entries = await mapFiles(filesAbs, async (abs) => {
+		const st = await fs.lstat(abs);
+		const rel = toPosixRel(path.relative(localRootAbs, abs));
+		if (!st.isFile()) throw new Error(`Deployment file changed during the scan: ${rel}`);
+		const entry: ManifestFile = { path: rel, size: st.size, mtimeMs: st.mtimeMs };
+		if (mode === 'hash') entry.sha256 = await sha256File(abs);
+		tick(mode === 'hash' ? 'Hashing' : 'Scanning', ++done, filesAbs.length, rel);
+		return entry;
+	});
+	for (const entry of entries) files[entry.path] = entry;
+	if (progress) process.stdout.write('\n');
 
 	return {
 		version: 2,
@@ -312,7 +239,7 @@ async function loadManifest(p: string): Promise<Manifest | null> {
 
 		// version 1 (older): no mode field, sha required. Convert.
 		if (j?.version === 1 && j?.files) {
-			const files: Record<string, ManifestFile> = {};
+			const files: Record<string, ManifestFile> = Object.create(null);
 			for (const [k, v] of Object.entries(
 				j.files as Record<
 					string,
@@ -377,7 +304,7 @@ function diffManifests(prev: Manifest | null, curr: Manifest, mode: Mode) {
 		const f = currFiles[k]!;
 		totalBytes += f.size;
 
-		const pf = prevFiles[k];
+		const pf = Object.hasOwn(prevFiles, k) ? prevFiles[k] : undefined;
 		if (fileChanged(pf, f, mode)) {
 			changed.push(k);
 			changedBytes += f.size;
@@ -431,7 +358,8 @@ async function ensureRemoteDirs(o: Options, relPaths: string[]): Promise<void> {
 	const chunkSize = 80;
 	for (let i = 0; i < list.length; i += chunkSize) {
 		const chunk = list.slice(i, i + chunkSize);
-		const cmd = `mkdir -p ${chunk.map((d) => `"${d.replace(/"/g, '\\"')}"`).join(' ')}`;
+		const quoted = chunk.map((dir) => "'" + dir.replaceAll("'", "'\\''") + "'");
+		const cmd = `mkdir -p -- ${quoted.join(' ')}`;
 		const code = await run('ssh', [...sshIdentityArgs(o), '-p', String(o.port), sshTarget(o), cmd]);
 		if (code !== 0) process.exit(code);
 	}
@@ -533,7 +461,8 @@ async function fullUploadArchive(o: Options, curr: Manifest): Promise<void> {
 	const remoteLogQ = remoteLogRaw.replace(/"/g, '\\"');
 
 	// Keep list from manifest keys
-	const keepList = Object.keys(curr.files).sort().join('\n') + '\n';
+	const names = Object.keys(curr.files).sort();
+	const keepList = names.join('\n') + '\n';
 	await fs.writeFile(keepLocal, keepList, 'utf8');
 
 	// Cleanup script: delete remote files not in keep list, heartbeat for watchdog
@@ -640,12 +569,10 @@ echo "[runner] end $(ts)" >> "$LOG"
 `;
 	await fs.writeFile(runnerLocal, runnerScript, 'utf8');
 
-	// FAST mode: favor speed over compression ratio
-	const tarEnv = o.mode === 'fast' ? { GZIP: '-1' } : undefined;
-	let code = await run('tar', ['-czf', archiveLocal, '-C', localAbs, '.'], tarEnv);
-	if (code !== 0) process.exit(code);
+	archiveFiles(localAbs, archiveLocal, names, o.mode === 'fast');
+	await wipeRemote(o);
 
-	code = await run('ssh', [
+	let code = await run('ssh', [
 		...sshIdentityArgs(o),
 		'-p',
 		String(o.port),
@@ -707,26 +634,12 @@ echo "[runner] end $(ts)" >> "$LOG"
 }
 
 async function fullUpload(o: Options, curr: Manifest): Promise<void> {
-	await run('ssh', [
-		...sshIdentityArgs(o),
-		'-p',
-		String(o.port),
-		sshTarget(o),
-		`mkdir -p "${o.remote.replace(/"/g, '\\"')}"`
-	]);
-	await wipeRemote(o);
-
 	if (o.archive) {
 		await fullUploadArchive(o, curr);
-		return;
+	} else {
+		await wipeRemote(o);
+		await patchUpload(o, Object.keys(curr.files).sort(), []);
 	}
-
-	const localAbs = path.resolve(o.local);
-	const source = path.join(localAbs, '.');
-	const dest = `${sshTarget(o)}:${o.remote.replace(/\/+$/, '')}/`;
-
-	const code = await run('scp', [...sshIdentityArgs(o), '-P', String(o.port), '-r', source, dest]);
-	if (code !== 0) process.exit(code);
 }
 
 function expandHome(rawPath: string): string {
@@ -940,10 +853,11 @@ async function main() {
 	for (const line of planLines) console.log(line);
 
 	console.log('');
-	const question = o.dryRun
-		? 'Dry run preview complete. Run the upload now?'
-		: 'Proceed with upload?';
-	const proceed = o.yes ? true : await promptYesNo(question, false);
+	if (o.dryRun) {
+		console.log('Dry run complete. No transfer or cache update.');
+		return;
+	}
+	const proceed = o.yes || (await promptYesNo('Proceed with upload?', false));
 
 	if (!proceed) {
 		console.log('Cancelled. No upload performed, cache NOT updated.');

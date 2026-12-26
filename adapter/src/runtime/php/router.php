@@ -23,6 +23,7 @@ const SK_MIME_TYPES = [
 	'json' => 'application/json',
 	'map' => 'application/json',
 	'md' => 'text/markdown; charset=utf-8',
+	'mdx' => 'text/markdown; charset=utf-8',
 	'mjs' => 'text/javascript; charset=utf-8',
 	'mp3' => 'audio/mpeg',
 	'mp4' => 'video/mp4',

@@ -1,6 +1,6 @@
 # Latest Svelte and SvelteKit compatibility audit
 
-Date: 2026-12-24, for 2.0.0-alpha.0. Evidence marker: `latest-sveltekit-compatibility-audit`.
+The original audit covered 2.0.0-alpha.0 on 2026-12-24. The four build package versions were rechecked for 2.0.0-alpha.1 on 2026-12-26 UTC. Evidence marker: `latest-sveltekit-compatibility-audit`.
 
 This audit compares the adapter with the official SvelteKit guidance and with the packages that npm
 had on this date. The audit for 1.0.2-alpha, from 2026-08-24, is in the Git history of this file.
@@ -29,18 +29,18 @@ had on this date. The audit for 1.0.2-alpha, from 2026-08-24, is in the Git hist
 | `@sveltejs/vite-plugin-svelte` | `7.4.0` | `^7.4.0` | Green. Part of the same builds. |
 | `vite` | `8.4.6` | `^8.4.6` | Green. Part of the same builds. |
 
-Packages that use the adapter may have SvelteKit 2 or 3. `bun run test:kit-compatibility` installs
+Packages that use the adapter may have SvelteKit 2 or 3. `pnpm run test:kit-compatibility` installs
 the packed adapter into apps with SvelteKit 3.7.0, 3.1.0 and 2.70.4, builds them in both modes, at
 the root and in a folder, and reads their pages over HTTP.
 
-Latest package snapshot freshness is enforced by `bun run verify:latest-sveltekit-audit`
+Latest package snapshot freshness is enforced by `pnpm run verify:latest-sveltekit-audit`
 (`scripts/verify-latest-sveltekit-audit.mjs`). It compares this table with `npm view`, and fails
 once npm has a newer version.
 
-Latest same-major build compatibility is enforced by `bun run alpha:latest-same-major:smoke`
+Latest same-major build compatibility is enforced by `pnpm run alpha:latest-same-major:smoke`
 (`scripts/smoke-latest-same-major.mjs`, the "Latest same-major fixture smoke"). It packs the
 adapter, installs it next to the latest Svelte 5 and SvelteKit 3, and checks the built page.
-`bun run alpha:latest-vite-major:smoke` (`scripts/smoke-latest-vite-major.mjs`, evidence marker
+`pnpm run alpha:latest-vite-major:smoke` (`scripts/smoke-latest-vite-major.mjs`, evidence marker
 `latest-vite-major-validation`) does the same with the latest Vite 8 and Svelte plugin 7.
 
 ## Official adapter snapshot
@@ -73,7 +73,7 @@ adapter, installs it next to the latest Svelte 5 and SvelteKit 3, and checks the
 ## Live blog consumer evidence
 
 These are observations from July 1, 2026, with version 1 of the adapter. They have not been repeated
-for 2.0.0-alpha.0, and do not replace a hosted test of this version.
+for version 2. A hosted test of this build is still pending.
 
 | Evidence | Result |
 | --- | --- |
@@ -83,6 +83,6 @@ for 2.0.0-alpha.0, and do not replace a hosted test of this version.
 
 ## Before a stable release
 
-- Repeat the hosted test with 2.0.0-alpha.0, on Apache and on the host that will serve it.
+- Repeat the hosted test with 2.0.0-alpha.1, on Apache and on the host that will serve it.
 - Keep remote functions refused until PHP can answer them.
 - Keep the checks above green on the versions of the day.

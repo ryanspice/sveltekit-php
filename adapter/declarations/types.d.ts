@@ -3,7 +3,7 @@ export interface AdapterOptions {
     mode?: AdapterMode;
     /** Generated route/runtime output directory. */
     out?: string;
-    /** Client asset output directory, or an absolute asset URL. */
+    /** Client asset output directory (defaults to out), or an absolute asset URL. */
     assets?: string;
     /** Generate Brotli and gzip variants for emitted assets. */
     precompress?: boolean;

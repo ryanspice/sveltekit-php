@@ -71,7 +71,7 @@ function compareArtifact(artifact) {
 		if (generated !== checkedIn) {
 			return {
 				ok: false,
-				message: `${artifact.artifact} is stale relative to ${artifact.source}. Run \`bun run build:adapter\` and commit the regenerated artifact.`
+				message: `${artifact.artifact} is stale relative to ${artifact.source}. Run \`pnpm run build:adapter\` and commit the regenerated artifact.`
 			};
 		}
 
@@ -115,7 +115,7 @@ function compareDeclarations() {
 		if (JSON.stringify(generatedFiles) !== JSON.stringify(checkedFiles)) {
 			return {
 				ok: false,
-				message: 'adapter/declarations file list is stale. Run `bun run build:adapter:types`.'
+				message: 'adapter/declarations file list is stale. Run `pnpm run build:adapter:types`.'
 			};
 		}
 		for (const relative of generatedFiles) {

@@ -98,5 +98,9 @@ export async function writeProtectedFiles(site: Site) {
 	const folder = path.join(site.out, '_protected');
 	await mkdir(folder, { recursive: true });
 	await writeFile(path.join(folder, '.htaccess'), 'Require all denied\n');
-	await mapFiles([...site.used], (file) => writeFile(path.join(folder, file.copy), file.source));
+	const used = [...site.used];
+	await mapFiles(used, (file) => writeFile(path.join(folder, file.copy), file.source));
+	// Only the generated handlers belong on the host. Keep their names out of the public build stamp.
+	const names = used.map((file) => file.copy).sort();
+	await writeFile(path.join(folder, '.sveltekit-php.json'), JSON.stringify(names));
 }

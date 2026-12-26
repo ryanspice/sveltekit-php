@@ -27,7 +27,7 @@ foreach ($folders as $folder) {
 }
 
 if ($count === 0) {
-	fwrite(STDERR, "There are no generated PHP files. Run `bun run build:e2e` first.\n");
+	fwrite(STDERR, "There are no generated PHP files. Run `pnpm run build:e2e` first.\n");
 	exit(1);
 }
 if ($broken) {

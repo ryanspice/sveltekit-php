@@ -376,7 +376,7 @@ export async function build(
 routes: [${ids.map((id) => `{ id: ${JSON.stringify(id)}, page: { layouts: [0,], errors: [1,], leaf: ${leaves.indexOf(nodesOf(pages[id]).at(-1)!)} } }`)}] };`
 	);
 
-	const instance = adapter({ out, assets: out, ...adapterOptions });
+	const instance = adapter({ out, ...adapterOptions });
 	if (plugin && kitVersion === 3) await buildClient(instance, routes, ids);
 	try {
 		await instance.adapt(builder as unknown as Builder);

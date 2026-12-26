@@ -4,9 +4,15 @@ import { getHtaccess } from '../../adapter/src/build/htaccess.ts';
 
 const everything = getHtaccess({ appDir: '_app', hasData: true, precompress: true });
 
+// Only emulate the unconditional privacy rules. Later file tests depend on the host.
+const privateBlock = everything
+	.split('# Files that only the server may read.')[1]
+	?.split('\n\n')[0];
+const privateRules = [...privateBlock.matchAll(/^\tRewriteRule (\S+) - \[([FL]\S*)\]$/gm)];
+
 /** What the rules for Apache decide about a path, which Apache has decoded and tidied. */
 function apacheRefuses(path: string) {
-	for (const [, pattern, flags] of everything.matchAll(/^\tRewriteRule (\S+) - \[([FL]\S*)\]$/gm)) {
+	for (const [, pattern, flags] of privateRules) {
 		if (new RegExp(pattern, flags.includes('NC') ? 'i' : '').test(path)) return flags[0] === 'F';
 	}
 	return false;
@@ -21,6 +27,25 @@ function routerRefuses(paths: string[]): boolean[] {
 }
 
 describe('the .htaccess file', () => {
+	it('keeps the privacy checks unconditional and the data cache rule specific', () => {
+		expect(
+			privateRules
+				.map(([line]) => line)
+				.join('\n')
+				.trim()
+		).toBe(privateBlock.trim());
+		expect(privateRules).toHaveLength(4);
+		const pattern = everything.match(
+			/<FilesMatch "([^"]+)">\s+Header set Cache-Control "no-cache"/
+		);
+		expect(pattern).not.toBeNull();
+		const data = new RegExp(pattern![1]);
+		for (const suffix of ['', '.gz', '.br']) expect(data.test('__data.json' + suffix)).toBe(true);
+		for (const name of ['__data.jsonp', '__data.json.bak', 'x__data.json', '__data.php']) {
+			expect(data.test(name), name).toBe(false);
+		}
+	});
+
 	it('keeps the same files private as the router', () => {
 		const refused = [
 			'_runtime',

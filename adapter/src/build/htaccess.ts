@@ -10,7 +10,7 @@ const COMPRESSED = {
 	svg: 'image/svg+xml',
 	txt: 'text/plain; charset=utf-8',
 	wasm: 'application/wasm',
-	xml: 'text/xml'
+	xml: 'text/xml; charset=utf-8'
 };
 const ANY_COMPRESSED = `\\.(?:${Object.keys(COMPRESSED).join('|')})`;
 
@@ -71,8 +71,9 @@ export function getHtaccess({
 	/** The app's own rules. They come first, because the rules here end with one for every address. */
 	own?: string;
 }): string {
+	own = own.trim();
 	return `# Written by sveltekit-php, together with the site. The next build replaces it.
-${own && `\n# From .htaccess in the app's folder for static files:\n${own.trim()}\n\n# From sveltekit-php:\n`}Options -MultiViews -Indexes
+${own && `\n# From .htaccess in the app's folder for static files:\n${own}\n\n# From sveltekit-php:\n`}Options -MultiViews -Indexes
 DirectoryIndex index.php index.html
 AddDefaultCharset utf-8
 
@@ -117,7 +118,7 @@ ${hasData ? data : ''}${precompress ? compressedCopies : ''}
 	RewriteRule ^(?!(?:.*/)?(?:index|__data)$)[\\w./~-]*[\\w~-]$ %{ENV:SK_BASE}/$0.php [L]
 	RewriteCond %{PATH_INFO} ^$
 	RewriteCond %{REQUEST_FILENAME}.html -f
-	RewriteRule ^(?!(?:.*/)?index$)[\\w./~-]*[\\w~-]$ %{ENV:SK_BASE}/$0.html [L]
+	RewriteRule ^(?!(?:.*/)?(?:index|__data)$)[\\w./~-]*[\\w~-]$ %{ENV:SK_BASE}/$0.html [L]
 
 	# The router takes all others: it knows about parameters and special names.
 	RewriteRule .* %{ENV:SK_BASE}/router.php [L]
@@ -132,8 +133,8 @@ ${hasData ? data : ''}${precompress ? compressedCopies : ''}
 	AddType image/webp .webp
 	AddType text/csv .csv
 	AddType text/javascript .mjs
-	AddType text/markdown .md
-	AddCharset utf-8 .css .csv .js .md .mjs
+	AddType text/markdown .md .mdx
+	AddCharset utf-8 .css .csv .js .md .mdx .mjs .xml
 </IfModule>
 
 <IfModule mod_headers.c>
@@ -143,7 +144,7 @@ ${hasData ? data : ''}${precompress ? compressedCopies : ''}
 	SetEnvIf Request_URI "/${appDir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/immutable/" SK_IMMUTABLE
 	Header set Cache-Control "public, max-age=31536000, immutable" env=SK_IMMUTABLE
 
-	<FilesMatch "^__data\\.json">
+	<FilesMatch "^__data\\.json(?:\\.(?:br|gz))?$">
 		Header set Cache-Control "no-cache"
 	</FilesMatch>
 </IfModule>

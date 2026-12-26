@@ -219,9 +219,11 @@ it('names the same version everywhere', () => {
 	// The file that the README installs.
 	const packed = read(README).match(/sveltekit-php-\d[^\s`]*?\.tgz/g);
 	expect(packed).toEqual(packed!.map(() => `sveltekit-php-${version}.tgz`));
+	expect(read(README)).toContain(`/releases/download/v${version}/sveltekit-php-${version}.tgz`);
 });
 
 describe('links', () => {
+	const packed = new Set<string>([...JSON.parse(read('package.json')).files, 'package.json']);
 	/** The name that GitHub gives a heading. */
 	const anchor = (heading: string) =>
 		heading
@@ -241,6 +243,9 @@ describe('links', () => {
 			const [name, heading] = link.split('#');
 			const target = name ? path.join(path.dirname(file), name) : file;
 			expect(fs.existsSync(target), link).toBe(true);
+			if (packed.has(file.replaceAll('\\', '/'))) {
+				expect(packed, `Missing package link from ${file}`).toContain(target.replaceAll('\\', '/'));
+			}
 			if (heading) expect(anchors(target), link).toContain(heading);
 		}
 	});

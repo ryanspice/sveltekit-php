@@ -16,23 +16,23 @@ const skipLocal = args.has('--skip-local');
 const steps = [
 	{
 		name: 'Run local alpha release gate',
-		command: 'bun',
+		command: 'pnpm',
 		args: ['run', 'alpha:gate'],
 		local: true
 	},
 	{
 		name: 'Run hosted alpha remote smoke',
-		command: 'bun',
+		command: 'pnpm',
 		args: ['run', 'alpha:remote:smoke']
 	},
 	{
 		name: 'Regenerate alpha report with hosted evidence',
-		command: 'bun',
+		command: 'pnpm',
 		args: ['run', 'alpha:report']
 	},
 	{
 		name: 'Verify alpha report includes hosted evidence',
-		command: 'bun',
+		command: 'pnpm',
 		args: ['run', 'verify:alpha']
 	}
 ].filter((step) => !(skipLocal && step.local));

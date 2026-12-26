@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { createServer } from 'node:http';
+import { promisify } from 'node:util';
+import { fixture } from '../helpers/runtime-security.ts';
+import { put } from '../helpers/php-site.ts';
 import {
 	parseParityArgs,
+	parityPorts,
 	compareResponses,
 	normalizeBodyForComparison
 } from '../../scripts/utils/root-router-parity.mjs';
@@ -12,6 +18,9 @@ function response(body: string, overrides = {}) {
 		statusCode: 200,
 		contentType: 'text/html',
 		location: '',
+		cacheControl: 'private, no-store',
+		vary: 'Accept',
+		allow: '',
 		normalizedBody,
 		normalizedBodyHash: createHash('sha256').update(normalizedBody).digest('hex'),
 		...overrides
@@ -47,6 +56,51 @@ describe('root router parity CLI', () => {
 	});
 	it('allows an explicit empty base path', () => {
 		expect(parseParityArgs(['--basePath=']).basePath).toBe('');
+	});
+
+	it('uses independent ephemeral ports by default and rejects invalid or shared fixed ports', () => {
+		expect(parityPorts(undefined, undefined)).toEqual({ generatedPort: 0, rootPort: 0 });
+		expect(parityPorts('8091', '8092')).toEqual({ generatedPort: 8091, rootPort: 8092 });
+		expect(() => parityPorts('8091', '08091')).toThrow('different ports');
+		for (const port of ['65536', '-1', '5.5', 'xyz', '']) {
+			expect(() => parityPorts(undefined, port)).toThrow('integers');
+		}
+	});
+
+	it('never sends parity fixtures to an unrelated listener on an occupied port', async () => {
+		const { root } = fixture();
+		put(root, 'router.php', '<?php echo "ok";');
+		let requests = 0;
+		const other = createServer((_, res) => {
+			requests++;
+			res.end('ok');
+		});
+		await new Promise<void>((resolve) => other.listen(0, '127.0.0.1', resolve));
+		try {
+			const address = other.address();
+			if (!address || typeof address === 'string') throw new Error('Expected a TCP socket');
+			const probe = promisify(execFile)(
+				process.execPath,
+				[
+					'scripts/verify-root-router-parity.mjs',
+					'--build',
+					root,
+					'--generatedPort',
+					'0',
+					'--rootPort',
+					String(address.port),
+					'--host',
+					'127.0.0.1'
+				],
+				{ timeout: 15_000 }
+			);
+			await expect(probe).rejects.toMatchObject({
+				stderr: expect.stringContaining('root php server did not start')
+			});
+			expect(requests).toBe(0);
+		} finally {
+			await new Promise<void>((resolve) => other.close(() => resolve()));
+		}
 	});
 });
 
@@ -86,7 +140,10 @@ describe('root router parity response comparison', () => {
 	it.each([
 		[{ statusCode: 404 }, 'status mismatch'],
 		[{ contentType: 'application/json' }, 'content-type mismatch'],
-		[{ location: '/another-route' }, 'location mismatch']
+		[{ location: '/another-route' }, 'location mismatch'],
+		[{ cacheControl: 'public' }, 'cache-control mismatch'],
+		[{ vary: '' }, 'vary mismatch'],
+		[{ allow: 'GET' }, 'allow mismatch']
 	])('preserves response metadata differences %j', (overrides, reason) => {
 		expect(compareResponses(response(original), response(original, overrides))).toMatchObject({
 			ok: false,

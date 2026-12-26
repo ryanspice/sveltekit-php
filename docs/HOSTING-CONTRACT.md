@@ -39,6 +39,10 @@ Upload everything that is in `build`, and make sure that your program also sends
 dot: `.htaccess` is one of them. Put it into an empty folder, or in place of the whole last version. Files
 of an older build that stay behind would still answer.
 
+Keep the deny rule and generated PHP handlers together in `_protected/`. The local file
+`_protected/.sveltekit-php.json` lists those handlers for the repository's deployment tool.
+You can omit the list itself on the host.
+
 With a shell on the host, visitors do not see a half-finished upload:
 
 ```sh
@@ -63,7 +67,7 @@ not part of the build. Keep them out of the way when you replace it.
 Private files are refused, but it is better to have nothing secret in them: keep passwords and libraries
 [beside the site](PHP-ROUTES.md#shared-code), not in it.
 
-The first part of an address cannot be `_app`, `_runtime`, `adapter`, `server` or `router.php`. No part can be
+The first part of an address cannot be `_app`, a custom `kit.appDir`, `_runtime`, `adapter`, `server` or `router.php`. No part can be
 `_protected`, `index.php`, `_page.php` or `__data`, contain `.server`, or start with a dot, except for
 `/.well-known`. The build stops if a route has such a name, and the server refuses files in `static/` that do.
 
@@ -187,12 +191,18 @@ claim to be anyone.
 
 ## Size of requests
 
-A request can have 10 MiB. Another limit goes into `SK_BODY_SIZE_LIMIT`, in bytes. Larger ones get the
-status 413. It counts for form actions and for endpoints that read the body with `sk_request_body()` or
-`sk_json_body()`. An endpoint that uses `$_POST` or `php://input` has to look for itself.
+The default is 10 MiB per request. Set `SK_BODY_SIZE_LIMIT` in bytes to change it. PHP checks the body
+before loading a form action or endpoint for methods other than GET, HEAD and OPTIONS. This includes
+handlers that use `$_POST` or `$_FILES` directly. A request over the limit gets 413.
 
-PHP and the web server have limits of their own, and the smallest one counts. For uploads, set PHP's
-`post_max_size` and `upload_max_filesize` as well, for example in `static/.user.ini`.
+PHP and the web server also have limits. Set `post_max_size` for the whole form and `upload_max_filesize`
+for each file, for example in `static/.user.ini`. PHP file size errors also produce 413, even for a file
+in a nested field. Empty optional file inputs are allowed.
+
+The limit includes multipart boundaries and field headers. When PHP has already parsed a multipart
+POST and the raw body is unavailable, the host must provide `Content-Length` or the request gets 411.
+PHP can check raw input as it reads it even without a length. The proxy buffers a bounded request
+before sending it to Node. It can stream the response.
 
 ## All settings
 
@@ -228,11 +238,13 @@ and `SK_SIDECAR_HOST`, which is `127.0.0.1`.
 ## Headers and caches
 
 - Files in `_app/immutable/` may stay in browsers for a year: other content gets another name.
-- Pages have an `ETag`. A browser that still has the page only hears that it is the same.
-- Data from PHP is never stored: `Cache-Control: private, no-store`. A page with data from PHP has no such
-  header. If a cache in front of the site keeps pages, call `$event['setHeaders'](['cache-control' =>
-  'private, no-store'])` in the load of pages that are different for every visitor. PHP does that by itself
-  where it starts a session.
+- The adapter gives static pages and eligible buffered HTML an `ETag`. A matching conditional request can get
+  a `304` response. Request-dependent shells and streaming pages can omit the tag.
+- PHP page data and errors thrown by loads, actions and endpoints use `Cache-Control: private, no-store`.
+  A page error can be HTML or JSON and varies by `Accept`. Prerendered `__data.json` files on Apache use `no-cache`
+  so browsers revalidate them.
+- For personalized HTML, call `$event['setHeaders'](['cache-control' => 'private, no-store'])` in the load.
+  PHP's session headers depend on the host's `session.cache_limiter` setting.
 - `precompress` makes smaller copies of files. For pages, that is up to the server.
 - Apache gets `X-Content-Type-Options: nosniff`. Other security headers depend on your site.
 - SvelteKit's [`csp`](https://svelte.dev/docs/kit/configuration#csp) works. Under such a policy, slow values

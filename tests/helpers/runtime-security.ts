@@ -4,6 +4,7 @@ import { createServer } from 'node:net';
 import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { phpServerFlags } from '../../scripts/utils/php-server.mjs';
 
 const owned: { root: string; processes: ChildProcess[] }[] = [];
 afterEach(async () => {
@@ -49,7 +50,7 @@ export async function start(
 	// Disable it even on hosts that compile it in so these fixtures enforce that contract.
 	const fixtureArgs =
 		/^php(?:\.exe)?$/i.test(path.basename(command)) && args.includes('-n')
-			? ['-d', 'disable_functions=ctype_digit', ...args]
+			? [...phpServerFlags, '-d', 'disable_functions=ctype_digit', ...args]
 			: args;
 	const child = spawn(command, fixtureArgs, {
 		cwd: f.root,

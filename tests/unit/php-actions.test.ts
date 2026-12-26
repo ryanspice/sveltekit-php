@@ -218,7 +218,9 @@ describe('a form that is sent without JavaScript', () => {
 			status: 302,
 			location: '/destination'
 		});
-		expect(await submit('/', { value: 'error' })).toMatchObject({
+		const conflict = await submit('/', { value: 'error' });
+		expect(conflict.headers.get('cache-control')).toBe('private, no-store');
+		expect(conflict).toMatchObject({
 			status: 409,
 			text: '<h1>409: conflict</h1>'
 		});
@@ -348,9 +350,33 @@ describe('requests that no part of the app gets to see', () => {
 		const headers = { origin: site.origin, 'content-type': 'application/json' };
 		const large = await site.request('/', { method: 'POST', headers, body: '12345' });
 		expect(large.status).toBe(413);
+		const chunked = (body: string) =>
+			site.raw('/', {
+				method: 'POST',
+				headers: { ...headers, 'transfer-encoding': 'chunked' },
+				body
+			});
+		expect((await chunked('12345')).status).toBe(413);
 		untouched(site);
+		expect((await chunked('1234')).status).toBe(200);
 		const fits = await site.request('/', { method: 'POST', headers, body: '1234' });
 		expect(fits.status).toBe(200);
+	});
+
+	it('exceed PHP file limits in a nested field, while empty file inputs remain optional', async () => {
+		const site = await serve(files, pages, { php: ['-d', 'upload_max_filesize=4'] });
+		const send = (name: string, content: string, max?: number) => {
+			const data = new FormData();
+			if (max) data.set('MAX_FILE_SIZE', String(max));
+			data.set('docs[items][0]', new Blob(['ok']), 'readme.txt');
+			data.set('docs[items][1]', new Blob([content]), name);
+			return site.submit('/', data);
+		};
+		expect((await send('file.txt', '12345')).status).toBe(413);
+		expect((await send('file.txt', '1234', 3)).status).toBe(413);
+		untouched(site);
+		expect((await send('', '')).status).toBe(200);
+		expect((await send('file.txt', '1234')).status).toBe(200);
 	});
 });
 

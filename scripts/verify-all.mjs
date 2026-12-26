@@ -21,12 +21,12 @@ const folders = builds.filter(({ mode }) => modes.includes(mode)).map(({ out }) 
 
 const commands = [
 	values.skipBuild
-		? 'bun run verify:artifacts -- --strict'
-		: `bun scripts/build-e2e.mjs ${modes.length === 1 ? `--mode=${modes[0]}` : ''}`,
-	!values.skipUnit && 'bun run test:unit',
-	`bun run test:php ${folders.join(' ')}`,
-	`bun run verify:build ${folders.join(' ')}`,
-	!values.skipE2E && `bun run test:e2e ${modes.map((mode) => `--project=${mode}*`).join(' ')}`
+		? 'pnpm run verify:artifacts --strict'
+		: `pnpm run build:e2e ${modes.length === 1 ? `--mode=${modes[0]}` : ''}`,
+	!values.skipUnit && 'pnpm run test:unit',
+	`pnpm run test:php ${folders.join(' ')}`,
+	`pnpm run verify:build ${folders.join(' ')}`,
+	!values.skipE2E && `pnpm run test:e2e ${modes.map((mode) => `--project=${mode}*`).join(' ')}`
 ];
 
 for (const command of commands) {

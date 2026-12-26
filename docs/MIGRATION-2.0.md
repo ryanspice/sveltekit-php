@@ -21,6 +21,21 @@ one setting on the host, and the files that you upload.
 7. **On nginx, replace the rules** with [the new ones](HOSTING-CONTRACT.md#nginx).
 8. **Upload into an empty folder.** Files of version 1, such as `__action.php`, must not stay behind.
 
+## From 2.0.0-alpha.0
+
+If you set only `out`, the adapter now writes the client files there too. To keep them in a separate folder,
+set `assets` explicitly. A custom SvelteKit `appDir` reserves that name at the root of the site.
+
+Rebuild before you use this repository's deployment tool. It reads the list of generated handlers in
+`_protected/.sveltekit-php.json` to keep the required PHP files and exclude unrelated private files.
+The tool's `--dry-run` stops before any transfer, including with `--yes`.
+
+When PHP has already parsed a multipart POST, have the host pass its length through. Without it the
+adapter can return 411. Oversized uploads return 413 before the action or endpoint runs.
+
+To build the adapter from this repository, use Node 24 with `pnpm install --frozen-lockfile` and
+`pnpm run build:adapter`. An app that consumes the package can keep its own package manager.
+
 ## What is different
 
 ### For your PHP files

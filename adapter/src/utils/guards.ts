@@ -242,6 +242,7 @@ export function validateReservedRouteIds(
 	strict: boolean,
 	builder: Builder
 ) {
+	const appDir = (builder.config.kit.appDir ?? '_app').toLowerCase();
 	const conflicts = routes
 		.map((route) => route.id)
 		.filter(Boolean)
@@ -251,7 +252,7 @@ export function validateReservedRouteIds(
 				(segment, i) =>
 					!isRouteParamSegment(segment) &&
 					(segment.includes('..') ||
-						(i === 0 && RESERVED_START.test(segment)) ||
+						(i === 0 && (RESERVED_START.test(segment) || segment.toLowerCase() === appDir)) ||
 						(RESERVED_PART.test(segment) && !(i === 0 && segment === '.well-known')))
 			);
 		});

@@ -67,7 +67,7 @@ async function readBody(req) {
 		throw reject(400, 'Bad Request');
 	}
 	if (size > BODY_SIZE_LIMIT) throw reject(413, 'Payload Too Large');
-	return Buffer.concat(chunks);
+	return chunks.length === 1 ? chunks[0] : Buffer.concat(chunks, size);
 }
 
 /**
@@ -141,7 +141,12 @@ async function send(response, req, res) {
 		const { done, value } = await reader.read();
 		if (done || res.destroyed) break;
 		if (res.write(value)) continue;
-		await new Promise((resume) => {
+		await new Promise((resolve) => {
+			const resume = () => {
+				res.off('drain', resume);
+				res.off('close', resume);
+				resolve(undefined);
+			};
 			res.once('drain', resume);
 			res.once('close', resume);
 		});
@@ -178,15 +183,23 @@ http
 			const status = /** @type {{ status?: number }} */ (error).status;
 			const isRejected = status === 400 || status === 413;
 			if (!isRejected) console.error(error);
+			if (res.destroyed) return;
 			if (res.headersSent) return void res.destroy();
 			const text = isRejected ? /** @type {Error} */ (error).message : 'Internal Server Error';
 			res.writeHead(isRejected ? status : 500, { 'Content-Length': text.length });
-			if (status !== 413) return void res.end(text);
+			if (status !== 413 || req.readableEnded || req.destroyed) return void res.end(text);
 			// Most senders only listen when they are done, and miss it if the connection closes before.
 			res.write(text);
-			req.once('close', () => res.end()).resume();
-			// One that stops in the middle must not keep the connection.
-			req.setTimeout(5000);
+			// Bound inactivity on this upload alone. A socket timeout can cut off the
+			// next pipelined request even after this body has finished draining.
+			const idle = setTimeout(() => req.destroy(), 5000).unref();
+			const progress = () => idle.refresh();
+			req.once('close', () => {
+				clearTimeout(idle);
+				req.off('data', progress);
+				if (!res.destroyed) res.end();
+			});
+			req.on('data', progress).resume();
 		}
 	})
 	.listen(PORT, HOST, () => console.log(`Listening on port ${PORT}`));

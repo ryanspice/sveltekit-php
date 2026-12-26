@@ -7,52 +7,52 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'
 const steps = [
 	{
 		name: 'Generate alpha report and community analytics',
-		command: 'bun',
+		command: 'pnpm',
 		args: ['run', 'alpha:report:full']
 	},
 	{
 		name: 'Verify alpha report/native/community gate',
-		command: 'bun',
+		command: 'pnpm',
 		args: ['run', 'verify:alpha']
 	},
 	{
 		name: 'Verify latest SvelteKit audit freshness',
-		command: 'bun',
+		command: 'pnpm',
 		args: ['run', 'verify:latest-sveltekit-audit']
 	},
 	{
 		name: 'Smoke latest same-major Svelte/SvelteKit consumer build',
-		command: 'bun',
+		command: 'pnpm',
 		args: ['run', 'alpha:latest-same-major:smoke']
 	},
 	{
 		name: 'Verify release-prep safety',
-		command: 'bun',
+		command: 'pnpm',
 		args: ['run', 'verify:release-prep']
 	},
 	{
 		name: 'Run Svelte/TypeScript check',
-		command: 'bun',
+		command: 'pnpm',
 		args: ['run', 'check']
 	},
 	{
 		name: 'Verify generated adapter artifacts',
-		command: 'bun',
-		args: ['run', 'verify:artifacts', '--', '--strict']
+		command: 'pnpm',
+		args: ['run', 'verify:artifacts', '--strict']
 	},
 	{
 		name: 'Build the demo and run unit, PHP, HTTP and browser checks',
-		command: 'bun',
+		command: 'pnpm',
 		args: ['run', 'verify:all']
 	},
 	{
 		name: 'Smoke external consumer adapter import',
-		command: 'bun',
+		command: 'pnpm',
 		args: ['run', 'alpha:consumer:smoke']
 	},
 	{
 		name: 'Smoke native host wrapper handoff',
-		command: 'bun',
+		command: 'pnpm',
 		args: ['run', 'alpha:native:smoke']
 	}
 ];

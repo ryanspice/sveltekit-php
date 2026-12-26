@@ -256,6 +256,12 @@ describe('requests outside of the base path', () => {
 			expect(await get(address), address).toBe(404);
 		}
 		expect(await get('/_protected/x')).toBe(403);
+		// An alternate encoding of the base must not expose generated PHP files.
+		for (const file of ['router.php', '_runtime/compat.php']) {
+			const response = await raw('/%73ites/demo/' + file);
+			expect([403, 404]).toContain(response.status);
+			expect(response.text).not.toContain('<?php');
+		}
 	});
 });
 

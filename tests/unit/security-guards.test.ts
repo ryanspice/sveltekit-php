@@ -99,6 +99,20 @@ describe('validateReservedRouteIds', () => {
 		);
 	});
 
+	it('reserves the configured client directory only at the root', () => {
+		const builder = fakeBuilder([], { appDir: 'client.v2' });
+		expect(() =>
+			validateReservedRouteIds([makeRoute('/(site)/CLIENT.v2/info')], true, builder)
+		).toThrow(/reserved route collision/);
+		expect(() =>
+			validateReservedRouteIds(
+				[makeRoute('/docs/client.v2'), makeRoute('/client-v2')],
+				true,
+				builder
+			)
+		).not.toThrow();
+	});
+
 	it('does not throw for clean routes', () => {
 		expect(() =>
 			validateReservedRouteIds(

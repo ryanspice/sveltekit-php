@@ -19,6 +19,27 @@ afterEach(() => {
 });
 
 describe('the directories of a build', () => {
+	it('keeps the client with a custom output unless a separate destination was requested', async () => {
+		const { platform } = await adapter({ out: 'custom' }).emulate!();
+		expect(await platform!({ config: {}, prerender: false })).toMatchObject({
+			php: { output: { out: 'custom', assets: 'custom' } }
+		});
+
+		const assets = path.join(fixture().root, 'client');
+		const own = 'Header set X-Site "example"';
+		const split = await build(files, pages, {
+			assets,
+			client: { '.htaccess': own, 'robots.txt': 'ok' }
+		});
+		for (const file of [SCRIPT, '_app/version.json', 'robots.txt']) {
+			expect(fs.existsSync(path.join(assets, file)), file).toBe(true);
+			expect(split.has(file), file).toBe(false);
+		}
+		expect(split.has('index.php')).toBe(true);
+		expect(split.read('.htaccess')).toContain(own);
+		expect(split.read('.htaccess')).toContain('RewriteEngine On');
+	});
+
 	it('are emptied first, so that nothing stays from the last build', async () => {
 		const { root } = fixture();
 		const [out, assets] = ['out', 'assets'].map((name) => path.join(root, name));

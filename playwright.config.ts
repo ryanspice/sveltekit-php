@@ -1,6 +1,6 @@
 import { defineConfig, devices } from '@playwright/test';
 
-/** From `bun run build:e2e`. Every worker serves the build of its project, see tests/e2e/site.ts. */
+/** From `pnpm run build:e2e`. Every worker serves the build of its project, see tests/e2e/site.ts. */
 const sites = [
 	{ name: 'php-static', outDir: 'build-e2e-php-static', ignore: ['js-ssr/*'] },
 	{
@@ -15,6 +15,7 @@ const sites = [
 
 export default defineConfig({
 	testDir: 'tests/e2e',
+	outputDir: process.env.PLAYWRIGHT_TEST_OUTPUT_DIR,
 	fullyParallel: true,
 	forbidOnly: !!process.env.CI,
 	retries: process.env.CI ? 1 : 0,

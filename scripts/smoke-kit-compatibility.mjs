@@ -8,6 +8,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PACKAGE_VERSION } from './utils/release-snapshot.mjs';
 import { installConsumer } from './utils/install-consumer.mjs';
+import { assertPackageExportShape, createAndAssertPackagePack } from './smoke-alpha-consumer.mjs';
+import { phpServerFlags } from './utils/php-server.mjs';
 import { createHash } from 'node:crypto';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -24,14 +26,7 @@ const adapterSha256 = createHash('sha256')
 	.digest('hex');
 function run(command, args, cwd, env = {}) {
 	return new Promise((resolve, reject) => {
-		const windowsNpm = command === 'npm' && process.platform === 'win32';
-		const child = spawn(
-			windowsNpm ? process.execPath : command,
-			windowsNpm
-				? [path.join(path.dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js'), ...args]
-				: args,
-			{ cwd, env: { ...process.env, ...env }, windowsHide: true }
-		);
+		const child = spawn(command, args, { cwd, env: { ...process.env, ...env }, windowsHide: true });
 		let output = '';
 		child.stdout.on('data', (data) => {
 			output += data;
@@ -86,7 +81,7 @@ async function serve(command, args, cwd, env, accept) {
 			for (let attempt = 0; attempt < 100; attempt++) {
 				if (failure || child.exitCode !== null) throw failure ?? new Error(logs);
 				try {
-					return await fetch(url);
+					return await fetch(url, { signal: AbortSignal.timeout(5000) });
 				} catch {
 					await new Promise((resolve) => setTimeout(resolve, 100));
 				}
@@ -96,13 +91,14 @@ async function serve(command, args, cwd, env, accept) {
 	} catch (error) {
 		throw new Error(`${error.stack}\n${logs}`);
 	} finally {
-		child.kill();
-		await new Promise((resolve) =>
-			child.exitCode !== null ? resolve() : child.once('exit', resolve)
-		);
+		if (child.pid && child.exitCode === null && child.signalCode === null) {
+			const stopped = new Promise((resolve) => child.once('exit', resolve));
+			child.kill();
+			await stopped;
+		}
 	}
 }
-async function fixture(root, lane) {
+async function fixture(root, lane, tarballPath) {
 	const kit3 = lane.kit.startsWith('3.');
 	await put(
 		root,
@@ -113,7 +109,7 @@ async function fixture(root, lane) {
 				private: true,
 				type: 'module',
 				dependencies: {
-					'sveltekit-php': `file:${path.join(scratch, 'adapter.tgz').replaceAll('\\', '/')}`,
+					'sveltekit-php': `file:${tarballPath.replaceAll('\\', '/')}`,
 					'@sveltejs/kit': lane.kit,
 					svelte: lane.svelte,
 					vite: lane.vite,
@@ -148,7 +144,7 @@ async function fixture(root, lane) {
 	await put(
 		root,
 		'consumer.ts',
-		`import adapter from 'sveltekit-php';\nimport subpath from 'sveltekit-php/adapter';\nimport type { Adapter } from '@sveltejs/kit';\nconst a: Adapter = adapter({ mode: 'php-static' });\nconst b: Adapter = subpath({ mode: 'js-ssr' });\nvoid a; void b;\n// @ts-expect-error invalid mode\nadapter({ mode: 'php_static' });\n`
+		`import adapter from 'sveltekit-php';\nimport subpath, { phpLoads, type PhpLoadsPlugin } from 'sveltekit-php/adapter';\nconst plugin: PhpLoadsPlugin = phpLoads();\nvoid plugin;\nimport type { Adapter } from '@sveltejs/kit';\nconst a: Adapter = adapter({ mode: 'php-static' });\nconst b: Adapter = subpath({ mode: 'js-ssr' });\nvoid a; void b;\n// @ts-expect-error invalid mode\nadapter({ mode: 'php_static' });\n`
 	);
 	await put(
 		root,
@@ -280,7 +276,7 @@ async function acceptance(root, mode, base) {
 	const origin = `http://127.0.0.1:${port}`;
 	await serve(
 		'php',
-		['-S', `127.0.0.1:${port}`, '-t', build, path.join(build, 'router.php')],
+		[...phpServerFlags, '-S', `127.0.0.1:${port}`, '-t', build, path.join(build, 'router.php')],
 		root,
 		{},
 		async (ready) => {
@@ -367,7 +363,14 @@ async function acceptance(root, mode, base) {
 				const phpOrigin = `http://127.0.0.1:${phpPort}`;
 				await serve(
 					'php',
-					['-S', `127.0.0.1:${phpPort}`, '-t', build, path.join(build, 'router.php')],
+					[
+						...phpServerFlags,
+						'-S',
+						`127.0.0.1:${phpPort}`,
+						'-t',
+						build,
+						path.join(build, 'router.php')
+					],
 					root,
 					{ SIDECAR_PORT: String(nodePort), SK_ORIGIN: phpOrigin },
 					async (phpReady) => {
@@ -397,20 +400,15 @@ async function acceptance(root, mode, base) {
 	}
 }
 try {
-	const packOutput = await run(
-		'npm',
-		['pack', '--ignore-scripts', '--json', '--pack-destination', scratch],
-		repo
-	);
-	const packed = JSON.parse(packOutput.slice(packOutput.search(/^\[/m)));
-	await import('node:fs/promises').then(({ rename }) =>
-		rename(path.join(scratch, packed[0].filename), path.join(scratch, 'adapter.tgz'))
+	const { tarballPath } = await createAndAssertPackagePack(
+		await assertPackageExportShape(),
+		scratch
 	);
 	for (const lane of lanes) {
 		const root = path.join(scratch, `kit-${lane.kit}`);
 		await mkdir(root);
 		console.log(`Installing isolated fixture: Kit ${lane.kit}`);
-		await fixture(root, lane);
+		await fixture(root, lane, tarballPath);
 		for (const mode of ['php-static', 'js-ssr']) {
 			if (mode === 'js-ssr') {
 				await put(

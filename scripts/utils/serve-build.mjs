@@ -5,6 +5,7 @@ import { connect, createServer } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { webServers } from './web-servers.mjs';
+import { phpServerFlags } from './php-server.mjs';
 
 /** @returns {Promise<number>} */
 const freePort = () =>
@@ -33,14 +34,19 @@ const isOpen = (port) =>
  *   basePath?: string,
  *   port?: number,
  *   env?: Record<string, string>,
+ *   signal?: AbortSignal,
  *   server?: 'php' | keyof typeof webServers
  * }} [options] The base path is only needed for a build with `baseMode: 'auto'`. Other servers than
  *   PHP's own serve a copy of the build, in the folder that the base path names.
  */
-export async function serveBuild(outDir, { basePath, port, env = {}, server = 'php' } = {}) {
+export async function serveBuild(
+	outDir,
+	{ basePath, port, env = {}, server = 'php', signal } = {}
+) {
+	signal?.throwIfAborted();
 	const stamp = await readFile(path.join(outDir, '_runtime', 'build-stamp.json'), 'utf8').catch(
 		() => {
-			throw new Error(`There is no build in ${outDir}. Run \`bun run build:e2e\` first.`);
+			throw new Error(`There is no build in ${outDir}. Run \`pnpm run build:e2e\` first.`);
 		}
 	);
 	/** @type {{ mode: 'php-static' | 'js-ssr', basePath: string }} */
@@ -63,7 +69,7 @@ export async function serveBuild(outDir, { basePath, port, env = {}, server = 'p
 	async function stop() {
 		await Promise.all(
 			children.map((child) => {
-				if (child.exitCode !== null || child.signalCode !== null) return;
+				if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
 				const gone = new Promise((resolve) => child.once('exit', resolve));
 				child.kill();
 				return gone;
@@ -74,6 +80,7 @@ export async function serveBuild(outDir, { basePath, port, env = {}, server = 'p
 
 	/** @param {string} command @param {string[]} args @param {string} address An URL, or a port. */
 	async function start(command, args, address) {
+		signal?.throwIfAborted();
 		const child = spawn(command, args, {
 			env: { ...process.env, ...settings },
 			stdio: ['ignore', 'pipe', 'pipe']
@@ -83,11 +90,22 @@ export async function serveBuild(outDir, { basePath, port, env = {}, server = 'p
 		for (const stream of [child.stdout, child.stderr]) {
 			stream.on('data', (data) => (log += data));
 		}
-		for (const end = Date.now() + 30_000; Date.now() < end && child.exitCode === null; ) {
-			const answer = address.includes(':')
-				? await fetch(address, { redirect: 'manual' }).catch(() => null)
-				: await isOpen(address);
-			if (answer) return;
+		for (
+			const end = Date.now() + 30_000;
+			Date.now() < end && child.exitCode === null && child.signalCode === null;
+		) {
+			signal?.throwIfAborted();
+			if (address.includes(':')) {
+				const timeout = AbortSignal.timeout(2000);
+				const answer = await fetch(address, {
+					redirect: 'manual',
+					signal: signal ? AbortSignal.any([signal, timeout]) : timeout
+				}).catch(() => null);
+				if (answer) {
+					await answer.body?.cancel();
+					return;
+				}
+			} else if (await isOpen(address)) return;
 			await new Promise((resolve) => setTimeout(resolve, 100));
 		}
 		throw new Error(`${command} does not answer at ${address}:\n${messages()}`);
@@ -104,7 +122,11 @@ export async function serveBuild(outDir, { basePath, port, env = {}, server = 'p
 			// This server cannot tell where the site is.
 			settings.SK_BASE_PATH ??= base || '/';
 			const router = path.join(outDir, 'router.php');
-			await start('php', ['-S', origin.slice(7), '-t', outDir, router], `${origin}${base}/`);
+			await start(
+				'php',
+				[...phpServerFlags, '-S', origin.slice(7), '-t', outDir, router],
+				`${origin}${base}/`
+			);
 		} else {
 			copy = await mkdtemp(path.join(os.tmpdir(), 'sk-host-'));
 			const root = path.join(copy, 'public');

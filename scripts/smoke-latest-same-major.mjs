@@ -80,9 +80,12 @@ export async function smokeLatest({ lane, majors }) {
 		}
 	}
 
-	const { tarballPath } = await createAndAssertPackagePack(await assertPackageExportShape());
 	const root = await mkdtemp(path.join(os.tmpdir(), `sveltekit-php-${lane}-`));
 	try {
+		const { tarballPath } = await createAndAssertPackagePack(
+			await assertPackageExportShape(),
+			root
+		);
 		const { svelte, vite } = devDependencies;
 		const kit = devDependencies['@sveltejs/kit'];
 		const plugin = devDependencies['@sveltejs/vite-plugin-svelte'];
@@ -117,9 +120,8 @@ export async function smokeLatest({ lane, majors }) {
 		console.log(`PASS ${lane}-smoke: the packed adapter builds an app with ${list.join(', ')}.`);
 	} finally {
 		if (keep) {
-			console.log(`Kept ${tarballPath} and ${root}`);
+			console.log(`Kept package and consumer in ${root}`);
 		} else {
-			await rm(tarballPath, { force: true });
 			await rm(root, { recursive: true, force: true });
 		}
 	}

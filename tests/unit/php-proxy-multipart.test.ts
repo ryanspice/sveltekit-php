@@ -21,6 +21,17 @@ import { Readable } from 'node:stream';
 import { appendFileSync } from 'node:fs';
 createServer(async (req,res) => {
  if (req.url === '/__health') { res.end('ok'); return; }
+ if (req.url === '/stall' || req.url === '/short' || req.url === '/empty') {
+  res.setHeader('X-Upstream-Only', 'queued');
+  res.setHeader('Connection', 'close');
+  if (req.url === '/empty') { res.statusCode = 204; res.end(); return; }
+  res.setHeader('Content-Length', '4');
+  res.flushHeaders();
+  if (req.url === '/short') { res.end(); return; }
+  const timer = setTimeout(() => res.end('late'), 3500);
+  res.on('close', () => clearTimeout(timer));
+  return;
+ }
  appendFileSync(new URL('./dispatched.marker', import.meta.url), 'executed');
  const request = new Request('http://capture.test'+req.url,{method:req.method,headers:req.headers,body:Readable.toWeb(req),duplex:'half'});
  try {
@@ -129,6 +140,28 @@ describe('PHP proxy path forwarding', () => {
 				`X-Forwarded-Host|${f.origin.slice(7)}`,
 				'X-Forwarded-Prefix|/shop'
 			]);
+		}
+	);
+});
+
+describe('PHP proxy response failures', () => {
+	it.each(Object.keys(transports))(
+		'reports failures before the first byte over %s',
+		async (transport) => {
+			const f = await proxyFixture('', transport, [], { PROXY_TIMEOUT_MS: '500' });
+			const stall = await fetch(f.origin + '/stall');
+			expect(stall.status).toBe(504);
+			expect(await stall.text()).toBe('Gateway Timeout');
+			expect(stall.headers.get('x-upstream-only')).toBeNull();
+			const short = await fetch(f.origin + '/short');
+			expect(short.status).toBe(502);
+			expect(short.headers.get('x-upstream-only')).toBeNull();
+			expect(await short.text()).toContain('Bad Gateway');
+			const empty = await fetch(f.origin + '/empty');
+			expect(empty.headers.get('x-test-transport')).toBe(transport);
+			expect([empty.status, await empty.text()]).toEqual([204, '']);
+			expect((await fetch(f.origin + '/short', { method: 'HEAD' })).status).toBe(200);
+			expect(await (await fetch(f.origin + '/__health')).text()).toBe('ok');
 		}
 	);
 });
@@ -273,6 +306,26 @@ describe('PHP multipart proxy forwarding', () => {
 			if (size <= 32) expect(JSON.parse(response.body).body.raw).toBe(bytes.toString('base64'));
 		});
 	}
+	it('requires a known size only when PHP has already consumed the multipart body', async () => {
+		const noLength = "unset($_SERVER['CONTENT_LENGTH']);";
+		const body = multipart([{ name: 'name', value: 'demo' }]);
+		const parsed = await proxyFixture('', 'stream', [], {}, noLength);
+		expect((await post(parsed, body)).status).toBe(411);
+		expect(existsSync(path.join(parsed.root, 'dispatched.marker'))).toBe(false);
+
+		const raw = await proxyFixture(
+			'',
+			'stream',
+			['enable_post_data_reading=0'],
+			{
+				MAX_BODY_BYTES: String(body.length)
+			},
+			noLength
+		);
+		expect((await post(raw, Buffer.concat([body, Buffer.from('!')]))).status).toBe(413);
+		expect(existsSync(path.join(raw.root, 'dispatched.marker'))).toBe(false);
+		expect((await post(raw, body)).status).toBe(200);
+	});
 	it('rejects an empty raw multipart request when PHP parsing is disabled', async () => {
 		const f = await proxyFixture('', 'stream', ['enable_post_data_reading=0']);
 		const response = await post(f, Buffer.alloc(0));

@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.0.0-alpha.1 — 2026-12-26 (GitHub prerelease)
+
+- Large sites spend less time finding routes, reading directories and writing build files. PHP skips unrelated
+  route groups and avoids extra work when encoding ordinary page data.
+- A rejected upload no longer times out the next request on the Node connection. Streaming responses release
+  backpressure listeners as they go.
+- PHP rejects oversized files before calling a handler. A multipart POST that PHP has already consumed
+  needs a known length. The proxy reports upstream timeouts and incomplete responses before sending data.
+- Errors from PHP page loads, actions and endpoints override a public cache policy with `private, no-store`.
+  Negotiated page errors also vary by `Accept`.
+- With a custom `out`, the client files now go there too unless you specify `assets`. The adapter checks
+  route collisions against a custom `appDir` and Apache only revalidates the intended data filenames.
+- The deployment tool uses one file list for every transfer and cleanup. It keeps required PHP files
+  and their deny rule. A dry run always stops before uploading or updating the cache.
+- Contributors can use a frozen pnpm install with the shared package store. The install supplies the pinned
+  Bun compiler. The PHP host needs no new tools.
+
 ## 2.0.0-alpha.0 — 2026-12-25 (unpublished)
 
 The build and the PHP runtime are new. Route files stay as they are in most projects. The

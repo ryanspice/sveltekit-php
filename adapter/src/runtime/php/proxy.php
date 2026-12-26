@@ -33,7 +33,8 @@ final class SK_ProxyBody {
 		$this->limit = $limit;
 		$this->type = (string)($_SERVER['CONTENT_TYPE'] ?? '');
 		$length = (string)($_SERVER['CONTENT_LENGTH'] ?? '');
-		$length = sk_is_ascii_digits($length) ? (int)$length : null;
+		if ($length !== '' && !sk_is_ascii_digits($length)) self::fail(400);
+		$length = $length === '' ? null : (int)$length;
 		if ($length !== null && $length > $limit) self::fail(413);
 
 		$isMultipart = (bool)preg_match('~^multipart/form-data(?:\s*;|\s*$)~i', $this->type);
@@ -57,6 +58,7 @@ final class SK_ProxyBody {
 		$this->copy($input);
 		if ($this->size === 0 && $isMultipart) {
 			if (!$isParsed || $length === 0) self::fail(400);
+			if ($length === null) sk_abort(411, 'Length Required');
 			$this->rebuild();
 		}
 		rewind($this->stream);
@@ -250,15 +252,28 @@ function sk_proxy_with_stream(string $url, string $method, array $headers, ?SK_P
 		$log(error_get_last()['message'] ?? 'the request failed');
 		return microtime(true) - $started >= $timeout / 1000 ? 504 : 502;
 	}
-	foreach (stream_get_meta_data($stream)['wrapper_data'] ?? [] as $line) sk_proxy_response_header($line);
+	$length = null;
+	foreach (stream_get_meta_data($stream)['wrapper_data'] ?? [] as $line) {
+		sk_proxy_response_header($line);
+		if (preg_match('~^Content-Length:\s*(\d+)\s*$~iD', $line, $match)) $length = (int)$match[1];
+	}
+	if ($method === 'HEAD' || in_array(http_response_code(), [204, 304], true)) return null;
+	$received = 0;
 	while (!feof($stream)) {
 		$bytes = fread($stream, 16384);
 		if ($bytes === false || $bytes === '') {
-			if (stream_get_meta_data($stream)['timed_out']) $log('the answer stopped before its end');
-			if ($bytes === false || stream_get_meta_data($stream)['timed_out']) break;
+			$timedOut = stream_get_meta_data($stream)['timed_out'];
+			if (!$timedOut && $bytes !== false && feof($stream)) break;
+			$log($timedOut ? 'the answer timed out' : 'could not read the answer');
+			return $timedOut ? 504 : 502;
 		}
+		$received += strlen($bytes);
 		echo $bytes;
 		flush();
+	}
+	if ($length !== null && $received < $length) {
+		$log('the answer stopped before its end');
+		return 502;
 	}
 	return null;
 }

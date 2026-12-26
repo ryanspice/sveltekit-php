@@ -7,9 +7,9 @@ and answer as endpoints. The result is a folder that you can upload to ordinary 
 the browser it is still a SvelteKit app. If pages have to be rendered for each request, the adapter can
 also put PHP in front of a Node server.
 
-> **Status:** `2.0.0-alpha.0`, not on npm yet. npm only has `1.0.1`, which is much older than this
-> page. [Set it up](#set-it-up) shows how to use this version. If you come from version 1, read the
-> [migration notes](docs/MIGRATION-2.0.md).
+> **Status:** `2.0.0-alpha.1` is a [GitHub prerelease](https://github.com/ryanspice/sveltekit-php/releases/tag/v2.0.0-alpha.1).
+> The npm `latest` tag still points to `1.0.1`. [Install this build](#set-it-up) or read the
+> [migration notes](docs/MIGRATION-2.0.md) if you use version 1.
 
 ## Choose a mode
 
@@ -35,12 +35,17 @@ the browser.
 ## Set it up
 
 You need PHP 8.1 or newer on the host (use a version that still gets security fixes) and SvelteKit 2 or
-3 in your app. Until this version is on npm, make a package from this repository. Use Node 24 and
-[pnpm](https://pnpm.io) 11.21.0. The frozen install provides [Bun](https://bun.sh) 1.2.23
-for the adapter bundle.
+3 in your app. Run this in your app to install the GitHub prerelease.
 
 ```sh
-git clone https://github.com/ryanspice/sveltekit-php
+pnpm add -D https://github.com/ryanspice/sveltekit-php/releases/download/v2.0.0-alpha.1/sveltekit-php-2.0.0-alpha.1.tgz
+```
+
+To build the package yourself, use Node 24 and [pnpm](https://pnpm.io) 11.21.0.
+The frozen install provides [Bun](https://bun.sh) 1.2.23 for the adapter bundle.
+
+```sh
+git clone --branch v2.0.0-alpha.1 https://github.com/ryanspice/sveltekit-php
 cd sveltekit-php
 pnpm install --frozen-lockfile
 npm pack
@@ -49,7 +54,7 @@ npm pack
 Then install the file in your app:
 
 ```sh
-pnpm add -D ../sveltekit-php/sveltekit-php-2.0.0-alpha.0.tgz
+pnpm add -D ../sveltekit-php/sveltekit-php-2.0.0-alpha.1.tgz
 ```
 
 **SvelteKit 3** has its config in `vite.config.js`:
@@ -166,7 +171,7 @@ adapter({ mode: 'php-static', out: 'build', fallback: true });
 | --------------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `mode`          | `'php-static'` | `'php-static'` or `'js-ssr'`, see [above](#choose-a-mode).                                                                                                                                      |
 | `out`           | `'./build'`    | The folder for the site. Every build empties it.                                                                                                                                                |
-| `assets`        | `'./build'`    | A different folder for the client's files. An absolute URL leaves them in `out`.                                                                                                                |
+| `assets`        | `out`          | An explicit folder separates client files in `php-static`. In `js-ssr`, they also stay in `out`. An absolute URL leaves files in `out`.                                                         |
 | `fallback`      | `false`        | What answers at an address that is no page: `false` for a 404, `true` for the client, which then shows `+error.svelte` or a page of its own. A string such as `'app.html'` also names the file. |
 | `precompress`   | `false`        | Also write `.br` and `.gz` copies of files, which Apache then sends.                                                                                                                            |
 | `strict`        | `true`         | Stop the build at a mistake in the routes. `false` only warns.                                                                                                                                  |
@@ -230,10 +235,14 @@ server, Apache and nginx. On PHP 8.1, the smaller tests run. The versions of Sve
 
 Run `pnpm install --frozen-lockfile` to link dependencies from pnpm’s shared store. Then run
 `pnpm run dev` to start the demo app in `src/` together with a PHP server.
-[AGENTS.md](AGENTS.md) and [INTENT.md](INTENT.md) say what matters here, [OPERATIONS.md](OPERATIONS.md)
-how to build it, and [TESTING.md](TESTING.md) which checks a change needs. Files under `docs/` that
-start with `AUDIT-`, `CHAT-` or `EXECUTE-`, and those in `docs/security/`, are records of their time and
-no guide to this version.
+
+- [Project goals](https://github.com/ryanspice/sveltekit-php/blob/main/INTENT.md)
+- [Contributor instructions](https://github.com/ryanspice/sveltekit-php/blob/main/AGENTS.md)
+- [Build instructions](https://github.com/ryanspice/sveltekit-php/blob/main/OPERATIONS.md)
+- [Tests for each type of change](https://github.com/ryanspice/sveltekit-php/blob/main/TESTING.md)
+
+Files under `docs/` that start with `AUDIT-`, `CHAT-` or `EXECUTE-`, and those in `docs/security/`,
+record earlier versions.
 
 ## License
 

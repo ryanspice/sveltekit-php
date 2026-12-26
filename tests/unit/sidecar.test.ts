@@ -16,6 +16,10 @@ const answers = {
 	missing: () => new Response(null, { status: 204 }),
 	cookies: () => new Response('ok', { headers: [['set-cookie', 'a=1'], ['set-cookie', 'b=2; Path=/']] }),
 	file: async () => new Response(await read('asset.txt')),
+	delay: async () => {
+		await new Promise((resolve) => setTimeout(resolve, 6000));
+		return new Response('finished');
+	},
 	fail: () => { throw new Error('secret detail'); },
 	wait: (request) => new Promise(() => request.signal.addEventListener('abort', () => mark('aborted'))),
 	break: () => new Response(new ReadableStream({
@@ -256,7 +260,23 @@ describe('a request to the Node server', () => {
 					.on('close', () => resolve({ answer, seconds: (performance.now() - started) / 1000 }))
 					.on('error', reject);
 			});
-		const [stopped, slow] = await Promise.all([send(1), send(7)]);
+		// The drain timeout belongs to the rejected request, even if Node has already
+		// dispatched a second request on the same socket.
+		const head = 'POST / HTTP/1.1\r\nHost: app.example\r\n';
+		const fixed = head + 'Content-Length: 5\r\n\r\n12345';
+		const chunked = head + 'Transfer-Encoding: chunked\r\n\r\n5\r\n12345\r\n0\r\n\r\n';
+		const next = 'GET /delay HTTP/1.1\r\nHost: app.example\r\nConnection: close\r\n\r\n';
+		const [stopped, slow, afterFixed, afterChunked, stalled] = await Promise.all([
+			send(1),
+			send(7),
+			sendRaw(origin, fixed + next),
+			sendRaw(origin, chunked + next),
+			sendRaw(origin, fixed + head + 'Content-Length: 35\r\n\r\n12345')
+		]);
+		for (const answer of [afterFixed, afterChunked]) {
+			expect(answer).toMatch(/Payload Too LargeHTTP\/1\.1 200 [^]+finished/);
+		}
+		expect(stalled.match(/HTTP\/1\.1 413/g)).toHaveLength(2);
 		for (const { answer } of [stopped, slow]) {
 			expect(answer).toMatch(/^HTTP\/1\.1 413 [^]+\r\n\r\nPayload Too Large$/);
 		}
@@ -292,7 +312,7 @@ describe('an answer of the Node server', () => {
 	});
 
 	it('is not computed any further when nobody wants it', async () => {
-		const { origin, marker } = await run();
+		const { origin, marker, log } = await run();
 		const left = new AbortController();
 		const waiting = fetch(`${origin}/wait`, { signal: left.signal }).catch(() => 'left');
 		await new Promise((resolve) => setTimeout(resolve, 100));
@@ -315,6 +335,7 @@ describe('an answer of the Node server', () => {
 		});
 		await vi.waitFor(() => expect(Number(marker('cancelled'))).toBeGreaterThan(5));
 		expect(Number(marker('cancelled'))).toBeLessThan(1500);
+		expect(log()).not.toContain('MaxListenersExceededWarning');
 	});
 
 	it('does not tell what went wrong, but the log does', async () => {

@@ -34,7 +34,7 @@ function GET(array $event) {
 }`),
 			'moved/+server.php': handlers("function GET() { sk_redirect(308, '/new'); }"),
 			'error/+server.php': handlers(
-				"function GET() { sk_error(422, ['message' => 'no', 'field' => 'a']); }"
+				"function GET() { header('Cache-Control: public'); sk_error(422, ['message' => 'no', 'field' => 'a']); }"
 			),
 			'broken/+server.php': handlers("function GET() { throw new Exception('secret'); }"),
 			'careless/+server.php': handlers("function GET() { return ['body' => ['a' => $none]]; }")
@@ -63,7 +63,9 @@ function GET(array $event) {
 		expect(await ask('/moved')).toMatchObject({ status: 308, location: '/new' });
 
 		const error = { status: 422, message: 'no', field: 'a' };
-		expect((await ask('/error')).status).toBe(422);
+		const failed = await ask('/error');
+		expect(failed.status).toBe(422);
+		expect(failed.headers.get('cache-control')).toBe('private, no-store');
 		// SvelteKit sends the error itself. Version 1 of the adapter wrapped it, so both can be read.
 		expect(await json('/error')).toEqual({ ...error, type: 'error', error });
 		const broken = await ask('/broken');
@@ -288,6 +290,51 @@ describe('requests to a PHP endpoint from other sites', () => {
 		expect([large.status, stream.status, has('_protected/ran')]).toEqual([413, 413, false]);
 		expect((await raw('/hook', { ...chunked, body: '1234' })).status).toBe(200);
 		expect((await request('/hook', { method: 'POST', body: '1234' })).status).toBe(200);
+	});
+
+	it('count the multipart envelope and reject PHP upload errors before loading the endpoint', async () => {
+		const encode = (text: string) =>
+			[
+				'--demo',
+				'Content-Disposition: form-data; name="entries[doc]"; filename="file.txt"',
+				'Content-Type: text/plain',
+				'',
+				text,
+				'--demo--',
+				''
+			].join('\r\n');
+		const endpoint = {
+			'hook/+server.php': handlers(
+				"touch(__DIR__ . '/ran'); function POST() { return ['body' => 'ok']; }"
+			)
+		};
+		const site = await serve(
+			endpoint,
+			{},
+			{ env: { SK_BODY_SIZE_LIMIT: String(encode('1234').length) } }
+		);
+		const headers = { 'content-type': 'multipart/form-data; boundary=demo' };
+		const send = (text: string) =>
+			site.request('/hook', { method: 'POST', headers, body: encode(text) });
+		expect((await send('12345')).status).toBe(413);
+		const streamed = await site.raw('/hook', {
+			method: 'POST',
+			headers: { ...headers, 'transfer-encoding': 'chunked' },
+			body: encode('12345')
+		});
+		// PHP may keep the raw bytes, or parse the form and lose its original size.
+		expect([411, 413]).toContain(streamed.status);
+		expect(site.has('_protected/ran')).toBe(false);
+		expect((await send('1234')).status).toBe(200);
+
+		const limited = await serve(endpoint, {}, { php: ['-d', 'upload_max_filesize=3'] });
+		expect(
+			(await limited.request('/hook', { method: 'POST', headers, body: encode('1234') })).status
+		).toBe(413);
+		expect(limited.has('_protected/ran')).toBe(false);
+		expect(
+			(await limited.request('/hook', { method: 'POST', headers, body: encode('123') })).status
+		).toBe(200);
 	});
 
 	it('are cut off at the limit of PHP, which would drop the fields of a form', async () => {

@@ -1,7 +1,8 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { exec, execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { installConsumer } from './utils/install-consumer.mjs';
 
@@ -14,9 +15,14 @@ const requiredPackFiles = [
 	'adapter/declarations/types.d.ts',
 	'adapter/src/runtime/node/handler.mjs',
 	'adapter/src/runtime/php/compat.php',
+	'adapter/src/runtime/php/endpoint.php',
+	'adapter/src/runtime/php/page.php',
+	'adapter/src/runtime/php/proxy.php',
 	'adapter/src/runtime/php/router.php',
+	'adapter/src/runtime/php/static.php',
 	'docs/HOSTING-CONTRACT.md',
 	'docs/PHP-ROUTES.md',
+	'docs/SVELTEKIT-3-COMPATIBILITY.md',
 	'docs/MIGRATION-2.0.md'
 ];
 const forbiddenPackExactFiles = new Set([
@@ -39,53 +45,22 @@ const forbiddenPackPrefixes = [
 	'tests/'
 ];
 
-/**
- * @param {string} command
- * @param {string[]} args
- * @param {{cwd?: string, env?: NodeJS.ProcessEnv}} [options]
- * @returns {Promise<{stdout: string, stderr: string}>}
- */
-function run(command, args, options = {}) {
-	return new Promise((resolve, reject) => {
-		const child = spawn(command, args, {
-			cwd: options.cwd ?? repoRoot,
-			env: {
-				...process.env,
-				...(options.env ?? {})
-			},
-			stdio: 'pipe',
-			shell: process.platform === 'win32'
-		});
-
-		let stdout = '';
-		let stderr = '';
-
-		child.stdout?.on('data', (chunk) => {
-			stdout += String(chunk);
-		});
-		child.stderr?.on('data', (chunk) => {
-			stderr += String(chunk);
-		});
-		child.on('error', reject);
-		child.on('close', (code) => {
-			if (code === 0) {
-				resolve({ stdout, stderr });
-				return;
-			}
-			reject(new Error(`${command} ${args.join(' ')} exited ${code}\n${stdout}\n${stderr}`));
-		});
-	});
-}
+const run = promisify(execFile);
+const packWithNpm = promisify(exec);
 
 export async function assertPackageExportShape(
 	packageJsonPath = path.join(repoRoot, 'package.json')
 ) {
 	const packageJson = JSON.parse(await readFile(packageJsonPath, 'utf8'));
-	const adapterExport = packageJson.exports?.['./adapter'] ?? packageJson.exports?.['.'];
+	const adapterExport = packageJson.exports?.['./adapter'];
 	const files = packageJson.files ?? [];
 
-	if (!adapterExport) {
-		throw new Error('package.json must export ./adapter or . for external consumers.');
+	if (
+		!adapterExport ||
+		!packageJson.exports?.['.'] ||
+		packageJson.exports?.['./package.json'] !== './package.json'
+	) {
+		throw new Error('The package must export ., ./adapter and ./package.json.');
 	}
 
 	if (!files.includes('adapter/index.js')) {
@@ -141,9 +116,18 @@ function parsePackManifest(stdout) {
 	return manifest[0];
 }
 
-/** @param {Awaited<ReturnType<typeof assertPackageExportShape>>} exportShape */
-export async function createAndAssertPackagePack(exportShape) {
-	const result = await run('npm', ['pack', '--json']);
+/**
+ * @param {Awaited<ReturnType<typeof assertPackageExportShape>>} exportShape
+ * @param {string} destination An isolated directory owned by this consumer.
+ */
+export async function createAndAssertPackagePack(exportShape, destination) {
+	// Keep paths out of the shell command, including when npm is npm.cmd.
+	const result = await packWithNpm('npm pack --json', {
+		cwd: repoRoot,
+		env: { ...process.env, npm_config_pack_destination: destination },
+		windowsHide: true,
+		maxBuffer: 10 * 1024 * 1024
+	});
 	const pack = parsePackManifest(result.stdout);
 	const files = (pack.files ?? []).map((file) => String(file.path).replaceAll('\\', '/')).sort();
 
@@ -178,7 +162,7 @@ export async function createAndAssertPackagePack(exportShape) {
 
 	return {
 		filename: pack.filename,
-		tarballPath: path.resolve(repoRoot, pack.filename),
+		tarballPath: path.join(destination, pack.filename),
 		fileCount: files.length,
 		unpackedSize: pack.unpackedSize,
 		files
@@ -216,26 +200,28 @@ async function installPackedPackage(tempRoot, tarballPath) {
 async function main() {
 	const keep = process.argv.includes('--keep');
 	const exportShape = await assertPackageExportShape();
-	const packManifest = await createAndAssertPackagePack(exportShape);
 	const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'sveltekit-php-alpha-consumer-'));
 
 	try {
+		const packManifest = await createAndAssertPackagePack(exportShape, tempRoot);
 		await installPackedPackage(tempRoot, packManifest.tarballPath);
 		const consumerPath = path.join(tempRoot, 'consumer.mjs');
 		await writeFile(
 			consumerPath,
 			[
-				"import adapter from 'sveltekit-php/adapter';",
-				"if (typeof adapter !== 'function') {",
-				"  throw new Error('Expected sveltekit-php/adapter default export to be a function');",
+				"import adapter, { phpLoads } from 'sveltekit-php';",
+				"import subpath from 'sveltekit-php/adapter';",
+				"import metadata from 'sveltekit-php/package.json' with { type: 'json' };",
+				`if (metadata.version !== ${JSON.stringify(exportShape.version)}) throw new Error('Wrong package version');`,
+				"if (adapter !== subpath || typeof adapter !== 'function' || typeof phpLoads !== 'function') {",
+				"  throw new Error('Unexpected adapter or plugin export');",
 				'}',
 				"console.log('consumer import ok');",
 				''
 			].join('\n')
 		);
 
-		const nodeBin = process.execPath;
-		const result = await run(nodeBin, [consumerPath], { cwd: tempRoot });
+		const result = await run('node', ['consumer.mjs'], { cwd: tempRoot });
 		process.stdout.write(result.stdout);
 		process.stderr.write(result.stderr);
 
@@ -243,7 +229,8 @@ async function main() {
 			path.join(tempRoot, 'consumer.ts'),
 			[
 				"import adapter, { type AdapterMode, type AdapterOptions, type BuildIdentityContract } from 'sveltekit-php';",
-				"import adapterFromSubpath from 'sveltekit-php/adapter';",
+				"import adapterFromSubpath, { phpLoads, type PhpLoadsPlugin } from 'sveltekit-php/adapter';",
+				"const plugin: PhpLoadsPlugin = phpLoads({ routes: 'src/routes' });",
 				"import type { Adapter } from '@sveltejs/kit';",
 				"const identity: BuildIdentityContract = { name: 'canopy', required: ['site-shell--canopy'] };",
 				"const mode: AdapterMode = 'php-static';",
@@ -278,12 +265,6 @@ async function main() {
 			);
 		}
 	} finally {
-		if (!keep) {
-			await rm(packManifest.tarballPath, { force: true });
-		} else {
-			console.log(`Kept package tarball: ${packManifest.tarballPath}`);
-		}
-
 		if (!keep) {
 			await rm(tempRoot, { recursive: true, force: true });
 		} else {

@@ -64,6 +64,7 @@ function sk_stop_endpoint(Throwable $error): never {
 		exit;
 	}
 	$error = sk_public_error($error);
+	header('Cache-Control: private, no-store');
 	// SvelteKit sends the error itself. Version 1 of this adapter wrapped it, so both work.
 	sk_send_json($error + ['type' => 'error', 'error' => $error], $error['status']);
 }

@@ -145,10 +145,23 @@ jobs:
         run: pnpm run verify:build 2>&1 | tee .ai/evidence/ci/http.log
       - name: Check the same on Apache and nginx
         run: |
-          command -v php-cgi || sudo apt-get install --yes php${{ matrix.php }}-cgi
+          branch="${{ matrix.php }}"
+          if ! command -v apache2 || ! command -v nginx || ! command -v "php-cgi$branch"; then
+            sudo apt-get install --yes apache2-bin nginx "php$branch-cgi"
+          fi
+          mkdir -p "$TMPDIR/bin"
+          ln -s "$(command -v "php-cgi$branch")" "$TMPDIR/bin/php-cgi"
+          export PATH="$TMPDIR/bin:$PATH"
+          apache2 -v
+          nginx -v
+          php-cgi -v
+          test "$(php-cgi -v | awk 'NR == 1 {print $2}' | cut -d. -f1,2)" = "$branch"
           pnpm run verify:servers 2>&1 | tee .ai/evidence/ci/servers.log
       - name: Verify compatibility router against generated output
-        run: pnpm run verify:root-router-parity --build build-e2e-php-static 2>&1 | tee .ai/evidence/ci/router.log
+        run: |
+          pnpm run verify:root-router-parity --build build-e2e-php-static 2>&1 | tee .ai/evidence/ci/router.log
+          pnpm run verify:root-router-parity --build build-e2e-php-static-fallback --basePath /dev/sveltekit 2>&1 | tee .ai/evidence/ci/router-subdir.log
+          pnpm run verify:root-router-parity --build build-e2e-php-static-base-auto --basePath /test-subdirectory 2>&1 | tee .ai/evidence/ci/router-auto.log
       - name: Run browser tests
         run: pnpm run test:e2e --output=.ai/evidence/ci/browser-results 2>&1 | tee .ai/evidence/ci/browser.log
       - name: Upload runtime evidence

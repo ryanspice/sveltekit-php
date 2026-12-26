@@ -1,7 +1,7 @@
 import { version } from '../../package.json';
 import npmLatest from '../../scripts/snapshots/npm-latest.json';
 
-/** The release that all reports are about, such as `2.0.0-alpha.0`. */
+/** The release that all reports are about, such as `2.0.0-alpha.1`. */
 export const alphaTarget = version;
 /** `2.0.0-alpha`, for everything that is the same for all alphas of a release. */
 export const alphaTrack = version.replace(/\.\d+$/, '');

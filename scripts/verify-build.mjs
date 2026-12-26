@@ -1,6 +1,6 @@
 /**
  * Ask finished builds of the demo app for its pages, its data, its endpoints and its private files.
- * Without arguments these are the builds of `bun run build:e2e`. PHP's own server serves them, or
+ * Without arguments these are the builds of `pnpm run build:e2e`. PHP's own server serves them, or
  * with `--server=apache` and `--server=nginx` the ones that hosts use.
  */
 import { existsSync, globSync } from 'node:fs';
@@ -11,11 +11,23 @@ import { builds } from './utils/e2e-builds.mjs';
 import { serveBuild } from './utils/serve-build.mjs';
 
 const { values, positionals } = parseArgs({
-	options: { server: { type: 'string', multiple: true, default: ['php'] } },
+	options: {
+		server: { type: 'string', multiple: true, default: ['php'] },
+		concurrency: { type: 'string', default: '2' }
+	},
 	allowPositionals: true
 });
 const servers = /** @type {Array<'php' | 'apache' | 'nginx'>} */ (values.server);
+if (servers.some((server) => !['php', 'apache', 'nginx'].includes(server))) {
+	throw new Error('Choose --server=php, --server=apache or --server=nginx.');
+}
+const concurrency = Number(values.concurrency);
+if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 4) {
+	throw new Error('--concurrency must be an integer from 1 to 4.');
+}
 const folders = positionals.length ? positionals : builds.map(({ out }) => out);
+const controller = new AbortController();
+const { signal } = controller;
 
 const JSON_TYPE = 'application/json';
 /** @type {Record<string, string>} */
@@ -44,8 +56,8 @@ const VISITOR = { cookie: 'session=only-for-the-server' };
 
 /** @type {Check[]} */
 const everywhere = [
-	{ at: '/', type: 'text/html', has: 'SvelteKit PHP Adapter' },
 	{ at: '/', method: 'HEAD', type: 'text/html' },
+	{ at: '/_runtime/build-stamp.json', type: JSON_TYPE, has: '"adapterVersion"' },
 	{ at: '/ssr-data/', type: 'text/html', has: 'hello-from-server' },
 	{ at: FORM, method: 'OPTIONS', status: [204], headers: { allow: 'GET, HEAD, OPTIONS, POST' } },
 	{ at: FORM, post: { val: 'hello' }, send: HTML, type: 'text/html' },
@@ -78,7 +90,10 @@ const everywhere = [
 ];
 
 /** What the rules in `static/.htaccess` do. */
-const POLICY = { 'referrer-policy': 'strict-origin-when-cross-origin' };
+const POLICY = {
+	'referrer-policy': 'strict-origin-when-cross-origin',
+	'x-content-type-options': 'nosniff'
+};
 /** @type {Check[]} */
 const onApache = [
 	{ at: '/status', headers: POLICY },
@@ -92,10 +107,14 @@ const onApache = [
 /** @type {Record<string, Check[]>} */
 const inMode = {
 	'php-static': [
-		{ at: '/', has: 'Running SvelteKit on PHP runtime with full SSR support.' },
 		{ at: '/status?code=418', status: [418] },
 		{ at: '/status/', headers: { link: '/status>; rel="canonical"' } },
-		{ at: '/status/__data.json?code=200', type: JSON_TYPE, has: '"type":"data"' },
+		{
+			at: '/status/__data.json?code=200',
+			type: JSON_TYPE,
+			has: '"type":"data"',
+			headers: { 'cache-control': 'private, no-store' }
+		},
 		{ at: '/redirect-me', status: [302], headers: { location: '/ssr-data?redirected_from=' } },
 		{ at: '/redirect-me/__data.json', type: JSON_TYPE, has: '"type":"redirect"' },
 		{ at: '/negotiate', send: HTML, headers: { vary: 'Accept' }, has: 'Negotiated Page' },
@@ -106,7 +125,13 @@ const inMode = {
 			has: 'Negotiated API'
 		},
 		{ at: '/api/cookie?set=1', headers: { 'set-cookie': 'adapter_cookie=1' } },
-		{ at: '/error-throw', send: { accept: JSON_TYPE }, status: [500], type: JSON_TYPE }
+		{
+			at: '/error-throw',
+			send: { accept: JSON_TYPE },
+			status: [500],
+			type: JSON_TYPE,
+			headers: { 'cache-control': 'private, no-store' }
+		}
 	],
 	'js-ssr': [
 		{ at: FORM, post: { val: 'hello' }, send: HTML, has: 'hello' },
@@ -133,6 +158,7 @@ const PRIVATE = [
 	'/negotiate/_page.php',
 	'/x.server.js',
 	'/server/index.js',
+	'/adapter/index.js',
 	'/.server/index.js',
 	'/.htaccess',
 	'/router.php',
@@ -163,6 +189,7 @@ const pages = globSync('src/routes/**/+page.svelte').flatMap((file) => {
 	]);
 });
 
+if (!pages.length) throw new Error('No demo pages found. Run from the repository root.');
 const PHP_MESSAGE = /\b(?:PHP |<b>)(?:Warning|Notice|Deprecated|Fatal error|Parse error)\b/;
 
 /**
@@ -175,7 +202,7 @@ const PHP_MESSAGE = /\b(?:PHP |<b>)(?:Warning|Notice|Deprecated|Fatal error|Pars
 const send = (origin, at, { body, ...init }) =>
 	new Promise((resolve, reject) => {
 		const { hostname, port } = new URL(origin);
-		const request = http.request({ hostname, port, path: at, ...init }, (response) => {
+		const request = http.request({ hostname, port, path: at, signal, ...init }, (response) => {
 			let text = '';
 			const headers = Object.fromEntries(
 				Object.entries(response.headers).map(([name, value]) => [name, String(value)])
@@ -186,12 +213,15 @@ const send = (origin, at, { body, ...init }) =>
 				.on('error', reject)
 				.on('end', () => resolve({ status: response.statusCode ?? 0, headers, text }));
 		});
+		request.setTimeout(15_000, () =>
+			request.destroy(new Error(`Request timed out: ${origin}${at}`))
+		);
 		request.on('error', reject).end(body);
 	});
 
-/** @param {string} folder @param {typeof servers[number]} server */
-async function verify(folder, server) {
-	const site = await serveBuild(folder, { server });
+/** @param {string} folder @param {typeof servers[number]} server @param {string | undefined} basePath */
+async function verify(folder, server, basePath) {
+	const site = await serveBuild(folder, { server, basePath, signal });
 	/** @type {string[]} */
 	const problems = [];
 	let count = 0;
@@ -212,7 +242,7 @@ async function verify(folder, server) {
 		const form = post && {
 			origin: site.origin,
 			'content-type': 'application/x-www-form-urlencoded',
-			'content-length': String(body?.length)
+			'content-length': String(Buffer.byteLength(body ?? ''))
 		};
 		method ??= post ? 'POST' : 'GET';
 		const answer = await send(site.origin, site.base + at, {
@@ -246,7 +276,13 @@ async function verify(folder, server) {
 		if (site.base)
 			await ask({ at: '', status: [301, 308], headers: { location: `${site.base}/` } });
 
-		const { text } = await ask({ at: '/' });
+		const { text } = await ask({ at: '/', type: 'text/html', has: 'SvelteKit PHP Adapter' });
+		if (
+			site.mode === 'php-static' &&
+			!text.includes('Running SvelteKit on PHP runtime with full SSR support.')
+		) {
+			problems.push('/: missing the PHP home page');
+		}
 		/** Files, and how long a browser may keep them. @type {Map<string, string>} */
 		const files = new Map(
 			[...text.matchAll(/(?:href|src)="[^"]*(\/_app\/[^"]+)"/g)].map(([, at]) => [at, 'immutable'])
@@ -281,20 +317,48 @@ async function verify(folder, server) {
 			}
 		}
 
-		if (['server', '.server'].some((name) => existsSync(path.join(folder, name)))) {
+		if (['server', '.server', 'adapter'].some((name) => existsSync(path.join(folder, name)))) {
 			problems.push('The server of the app is in the public folder');
 		}
 		if (PHP_MESSAGE.test(site.messages())) problems.push(`PHP reported:\n${site.messages()}`);
 	} finally {
 		await site.stop();
 	}
-	console.log(`${problems.length ? 'FAIL' : 'ok'} ${folder} (${server}): ${count} requests`);
-	for (const problem of problems) console.log(`  ${problem}`);
-	return problems.length === 0;
+	return { count, problems };
 }
 
-let ok = true;
-for (const server of servers) {
-	for (const folder of folders) ok = (await verify(folder, server)) && ok;
+// Automatic builds must work both at the root and after the very same files move.
+const targets = servers.flatMap((server) =>
+	folders.flatMap((folder) => {
+		const build = builds.find(({ out }) => path.resolve(out) === path.resolve(folder));
+		const bases = build?.baseMode === 'auto' ? ['', build.base] : [undefined];
+		return bases.map((basePath) => ({ folder, server, basePath }));
+	})
+);
+for (const name of /** @type {const} */ (['SIGINT', 'SIGTERM'])) {
+	process.once(name, () => {
+		process.exitCode = name === 'SIGINT' ? 130 : 143;
+		controller.abort();
+	});
 }
-process.exit(ok ? 0 : 1);
+// Keep each server's requests sequential and its logs together. Wait for teardown on failure.
+for (let i = 0; i < targets.length && !signal.aborted; i += concurrency) {
+	const batch = targets.slice(i, i + concurrency);
+	const results = await Promise.allSettled(
+		batch.map(({ folder, server, basePath }) => verify(folder, server, basePath))
+	);
+	for (const [j, result] of results.entries()) {
+		if (signal.aborted) break;
+		const { folder, server, basePath } = batch[j];
+		const label = `${folder} (${server}${basePath ? ' at ' + basePath : ''})`;
+		if (result.status === 'rejected') {
+			console.error(`FAIL ${label}`, result.reason);
+			process.exitCode = 1;
+			continue;
+		}
+		const { count, problems } = result.value;
+		console.log(`${problems.length ? 'FAIL' : 'ok'} ${label}: ${count} requests`);
+		for (const problem of problems) console.log(`  ${problem}`);
+		if (problems.length) process.exitCode = 1;
+	}
+}

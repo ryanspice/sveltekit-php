@@ -8,12 +8,12 @@ import { builds } from './utils/e2e-builds.mjs';
 const { values } = parseArgs({ options: { mode: { type: 'string' } } });
 const wanted = values.mode && normalizeAdapterMode(values.mode);
 
-execSync('bun run build:adapter', { stdio: 'inherit' });
+execSync('pnpm run build:adapter', { stdio: 'inherit' });
 for (const { out, mode, base, baseMode, precompress = false } of builds) {
 	if (wanted && mode !== wanted) continue;
 	console.log(`\nBuilding ${out} (${mode} at ${base || '/'}, baseMode ${baseMode})`);
 	rmSync(out, { recursive: true, force: true });
-	execSync('bun run build', {
+	execSync('pnpm run build', {
 		stdio: 'inherit',
 		env: {
 			...getEnvForMode(mode, base),

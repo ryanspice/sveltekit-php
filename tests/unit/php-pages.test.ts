@@ -254,7 +254,10 @@ describe('redirects and errors of a load', () => {
 				'header/+page.svelte': '',
 				'header/+page.server.php': load("header('Location: /new', true, 302); exit;"),
 				'gone/+layout.svelte': '',
-				'gone/+layout.server.php': load("sk_error(410, ['message' => 'gone', 'code' => 'G']);"),
+				'gone/+layout.server.php': load(
+					"$event['setHeaders'](['Cache-Control' => 'public, max-age=60', 'Vary' => 'Accept-Language']);\n" +
+						"sk_error(410, ['message' => 'gone', 'code' => 'G']);"
+				),
 				'gone/+page.svelte': '',
 				'gone/+page.server.php': load("return ['never' => true];"),
 				'broken/+page.svelte': '',
@@ -282,10 +285,17 @@ describe('redirects and errors of a load', () => {
 			{ type: 'skip' }
 		]);
 		// The client starts without data, asks for it, and shows the app's own error page.
-		const { status, options, count } = await open('/gone');
+		const { status, options, count, headers } = await open('/gone');
 		expect([status, options, count]).toEqual([410, undefined, 1]);
 		const json = await ask('/gone', { headers: { accept: 'application/json' } });
 		expect([json.status, JSON.parse(json.text)]).toEqual([410, gone]);
+		for (const response of [headers, json.headers]) {
+			expect(response.get('cache-control')).toBe('private, no-store');
+			expect(response.get('vary')?.toLowerCase().split(/,\s*/)).toEqual(
+				expect.arrayContaining(['accept-language', 'accept'])
+			);
+		}
+		expect((await ask('/gone/__data.json')).headers.get('cache-control')).toBe('private, no-store');
 
 		for (const address of ['/broken', '/fatal']) {
 			const { status, text } = await ask(address);
@@ -330,7 +340,9 @@ describe('redirects and errors of a load', () => {
 		);
 		// PHP guards such a page too, but the page cannot show the data. The build says so.
 		expect(warnings.join()).toContain('csr = false');
-		expect(await ask('/')).toMatchObject({
+		const denied = await ask('/');
+		expect(denied.headers.get('cache-control')).toBe('private, no-store');
+		expect(denied).toMatchObject({
 			status: 403,
 			text: '<h1>403: No &lt;entry&gt;</h1>'
 		});

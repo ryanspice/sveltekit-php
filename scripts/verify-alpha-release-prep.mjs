@@ -348,12 +348,14 @@ async function verifyPackageMetadata() {
 		'LICENSE',
 		'README.md',
 		'CHANGELOG.md',
+		'docs/ADAPTER-LANDSCAPE.md',
 		'docs/ALPHA-LATEST-SVELTEKIT-AUDIT.md',
 		'docs/ALPHA-RELEASE-CHECKLIST.md',
 		'docs/HOSTING-CONTRACT.md',
 		'docs/MIGRATION-2.0.md',
 		'docs/PHP-ROUTES.md',
 		'docs/REMOTE-FUNCTIONS-ALPHA-POLICY.md',
+		'docs/SVELTEKIT-3-COMPATIBILITY.md',
 		'docs/recipes/composer-bootstrap.md',
 		'docs/recipes/wordpress.md'
 	]) {
@@ -426,19 +428,19 @@ async function verifyAlphaReleaseChecklistDoc() {
 		'hardProofBlockers',
 		'report/alpha-release-checklist.md',
 		'npm publish --tag alpha',
-		'bun run lint',
-		'bun run check',
-		'bun run build:adapter',
-		'bun run verify:all',
-		'bun run verify:servers',
-		'bun run test:kit-compatibility',
-		'bun run verify:root-router-parity',
-		'bun run verify:release-prep',
-		'bun run alpha:gate',
-		'bun run alpha:gate:hosted',
-		'bun run alpha:consumer:smoke',
-		'bun run alpha:published:smoke',
-		'bun run release:npm-state:strict',
+		'pnpm run lint',
+		'pnpm run check',
+		'pnpm run build:adapter',
+		'pnpm run verify:all',
+		'pnpm run verify:servers',
+		'pnpm run test:kit-compatibility',
+		'pnpm run verify:root-router-parity',
+		'pnpm run verify:release-prep',
+		'pnpm run alpha:gate',
+		'pnpm run alpha:gate:hosted',
+		'pnpm run alpha:consumer:smoke',
+		'pnpm run alpha:published:smoke',
+		'pnpm run release:npm-state:strict',
 		'ALPHA_SMOKE_BASE_URL'
 	];
 	const missingMarkers = requiredMarkers.filter((marker) => !checklist.includes(marker));
@@ -1174,7 +1176,7 @@ async function verifyLocalReportPipeline() {
 async function verifyAlphaGateArtifactSyncIsStrict() {
 	const gate = await readFile(path.join(repoRoot, 'scripts', 'run-alpha-release-gate.mjs'), 'utf8');
 	const artifactStepIndex = gate.indexOf("name: 'Verify generated adapter artifacts'");
-	const strictArgsIndex = gate.indexOf("args: ['run', 'verify:artifacts', '--', '--strict']");
+	const strictArgsIndex = gate.indexOf("args: ['run', 'verify:artifacts', '--strict']");
 
 	if (artifactStepIndex === -1 || strictArgsIndex === -1) {
 		throw new Error('Alpha release gate must run verify:artifacts in strict mode.');
@@ -1320,7 +1322,7 @@ async function verifyRootRouterParityContract() {
 		!checklist.includes('bun run verify:root-router-parity') ||
 		!releasePlan.includes('TASK-014') ||
 		!releasePlan.includes('verify-root-router-parity.mjs') ||
-		!alphaReleaseChecklist.includes('bun run verify:root-router-parity') ||
+		!alphaReleaseChecklist.includes('pnpm run verify:root-router-parity') ||
 		!operations.includes('Root compatibility router') ||
 		!operations.includes('return require $router_real')
 	) {

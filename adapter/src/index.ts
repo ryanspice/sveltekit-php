@@ -34,7 +34,7 @@ export { phpLoads } from './build/vite.js';
 export type { PhpLoadsPlugin } from './build/vite.js';
 export type { AdapterMode, AdapterOptions, BuildIdentityContract } from './types.js';
 
-const ADAPTER_VERSION = '2.0.0-alpha.0';
+const ADAPTER_VERSION = '2.0.0-alpha.1';
 
 /** What Kit 3 lets an adapter add to the build of the app. Kit 2 does not look at it. */
 type ViteHook = (context: { config: { files: { routes: string } } }) => { plugins: unknown[] };
@@ -42,7 +42,7 @@ type ViteHook = (context: { config: { files: { routes: string } } }) => { plugin
 export default function sveltekitPhpAdapter(options: AdapterOptions = {}): Adapter {
 	const normalized = normalizeAdapterOptions(options);
 	const { mode, baseMode, basePath, precompress = false, strict = true, removed } = normalized;
-	const { out = './build', assets = './build' } = normalized;
+	const { out = './build', assets = out } = normalized;
 	const fallback = normalized.fallback === true ? '200.html' : normalized.fallback;
 	const identity = resolveBuildIdentityContract(normalized.buildIdentity);
 
